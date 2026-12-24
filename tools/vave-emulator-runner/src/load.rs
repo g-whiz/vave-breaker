@@ -75,6 +75,25 @@ impl BlockCost {
     }
 }
 
+/// Returns the most calibrated cycles that each stage takes in any block.
+///
+/// `blocks` holds the stages of each block. The stages come in the order in which they first
+/// appear. Apart from rounding, no block takes more than their sum. The largest costs can lie in
+/// different blocks, so a block that takes as much need not exist.
+pub fn largest_stages<'a>(
+    blocks: impl IntoIterator<Item = &'a [(Stage, Cost)]>,
+) -> Vec<(Stage, u64)> {
+    let mut largest: Vec<(Stage, u64)> = Vec::new();
+    for (stage, cost) in blocks.into_iter().flatten() {
+        let cycles = cost.calibrated_cycles();
+        match largest.iter_mut().find(|(known, _)| known == stage) {
+            Some((_, most)) => *most = cycles.max(*most),
+            None => largest.push((*stage, cycles)),
+        }
+    }
+    largest
+}
+
 /// What the kernels of an image cost.
 #[derive(Clone, Debug, Default)]
 pub struct ImageCost {

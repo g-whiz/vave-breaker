@@ -1,4 +1,5 @@
-use vave_emulator_runner::{Cost, CostError, Meter, RecordError, measure_cost};
+use vave_emulator_runner::{Cost, CostError, Meter, RecordError, largest_stages, measure_cost};
+use vave_kernels::load::Stage;
 
 /// Runs the instructions in a row, each with the distance to the one that runs
 /// next, and returns their cost.
@@ -141,4 +142,15 @@ fn a_stack_pointer_that_skips_the_reserve_is_found_without_a_write() {
     ];
     let error = measure_cost(&SKIP, 5).unwrap_err().to_string();
     assert!(error.contains("the main stack has fewer"), "{error}");
+}
+
+#[test]
+fn the_largest_cost_of_each_stage_comes_from_any_block() {
+    let moves = |count| cost(&vec![MOVE; count]);
+    let slowest = [(Stage::Modulation, moves(90)), (Stage::Mix, moves(20))];
+    let other = [(Stage::Modulation, moves(10)), (Stage::Mix, moves(30))];
+    let one_more = [(Stage::Mix, moves(25)), (Stage::Delay, moves(5))];
+    let largest = largest_stages([&slowest[..], &other, &one_more]);
+    let expected = [(Stage::Modulation, 90), (Stage::Mix, 30), (Stage::Delay, 5)];
+    assert_eq!(largest, expected);
 }

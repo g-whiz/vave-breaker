@@ -86,8 +86,10 @@ for image in "${release}" "${test}"; do
     printf '\x89\x08\x00\x00' | dd of="${work}/clock-${image##*/}" bs=1 seek=496 conv=notrunc status=none
 done
 
-# Lets the main stack start 10 KiB lower: `sp = 0x01c7c000` becomes `sp = 0x01c79800`.
-replace '\xee\xff\x00\xc0\xc7\x01' '\xee\xff\x00\x98\xc7\x01' "${images}/vave-dsp-check.bin" \
+# Lets the main stack start at the 1,024 bytes that must stay unused, so that the first
+# frame breaks the limit, however little the kernels need: `sp = 0x01c7c000` becomes
+# `sp = 0x01c78400`.
+replace '\xee\xff\x00\xc0\xc7\x01' '\xee\xff\x00\x84\xc7\x01' "${images}/vave-dsp-check.bin" \
     "${work}/stack.bin"
 
 # Lets the recovery core run on the last bytes of the stack of the interrupts from

@@ -443,6 +443,10 @@ Step 3 of Section 5.3 follows after step 2. Half of the voices of the 2 synthesi
 
 The low and the high value of the slowest load are 1,104 to 1,255 at `"s"` and 960 to 1,090 at 3. Those of the busy load are 1,013 to 1,156 and 872 to 992. A block of the slowest load in which no note starts takes at least 1,017 at `"s"` and 893 at 3 by the calibrated value.
 
+These figures also move when only the code around the loads changes. While `vave-engine` grew up to the mixer, the slowest load took between 1,089 and 1,094 at `"s"`, and it computed the same bits. Most of the difference lies in the drum hits. The cause is probably that the compiler inlines other functions once they have a second caller (inferred). A difference of up to 0.5% between two versions therefore says nothing about a kernel.
+
+A stage can cost more in another block than in the slowest one. If each stage took its largest value at once, the slowest load would take 1,092 at `"s"`, and the busy load 1,010 instead of 1,000. The part of CPU0 in the busy load would take 341 instead of 333. No block of the loads takes that much, because the stages need the most in different blocks.
+
 One track costs this much, with its modulation, its three inserts, and its level and pan:
 
 | Track in its slowest form | At `"s"` | At 3 |
@@ -540,6 +544,7 @@ The estimate leaves out these costs, which come on top:
 | Sequencer | 29,600 instructions in the median block while 4 clips play, and 287,000 in the most expensive block known (Section 12 of `docs/design/sequencer.md`). Its cost in cycles is not estimated. |
 | Amplitude envelopes | 12 to 20 cycles per frame for each voice at `"s"`, or 1,500 to 2,600 per block, by the calibrated value. This includes one call of `set` for each tick of 32 frames with unchanged parameters. Times that change in every tick add about 3 (estimated). A release costs the least and an attack the most. A block in which a note takes over from a level above 1 costs 23. |
 | Real synthesizer voices | The voices of the loads are hand-made. They have no amplitude envelope, no glide, no mix of the two oscillators, and no gains for the level and the pan of a note. With the voices of `vave-engine`, the slowest load rises to an estimated 1,145 to 1,165 at `"s"`, which is over the 1,114 of both cores. The busy load, with its 2 synthesizer tracks, rises to 1,108 to 1,147. Both are inferred from the kernel `synthesizer` (Section 4.4 of `docs/design/engine.md`) and not from a load with these voices. The loads stay as they are until the engine itself becomes the load. |
+| Real channels and mixer | The channels, the sum, the calls of both effects, and the limiter of the loads are hand-made. Their levels and sends rest, and they find no peaks. With those of `vave-engine`, the slowest load rises by at most about 57 at `"s"` and 48 at 3, if all levels, pans, sends, mutes, throws, and settings of the effects move at once (calculated, Section 8.2.3 of `docs/design/engine.md`). This comes on top of the row above. The busy load rises by at most as much. |
 | Changes of inserts | Section 8.1 of `docs/design/engine.md` |
 | Safety limiter | 34 cycles per frame at `"s"`, or 4,300 per block, by the calibrated value. The low and the high value are 35 and 43. A NaN in every frame raises the calibrated value to 68. |
 | Note effects | Unknown |

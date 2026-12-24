@@ -54,6 +54,7 @@ mod ramp;
 pub mod reverb;
 mod ring_down;
 mod sine;
+mod switch;
 mod tan;
 pub mod three_bit;
 
@@ -65,6 +66,7 @@ pub use parameter::{Frequency, RangeError};
 pub use ramp::Ramp;
 pub use ring_down::RingDown;
 pub use sine::sine;
+pub use switch::Switch;
 pub use tan::tan;
 
 /// The number of frames in each second of audio, about 44,117.647 Hz.

@@ -5,7 +5,7 @@ use vave_engine::{Recording, SampleFormat};
 
 use super::stage::{PLAIN, Press, Stage, chop, down, parts, recording, up};
 
-const WINDOW: usize = 2048;
+pub(crate) const WINDOW: usize = 2048;
 /// The frame at which the event begins, in the middle of the window.
 const EVENT: u32 = 2048;
 /// The length of the sound in frames, up to the end of the window.
@@ -15,11 +15,11 @@ const LENGTH: usize = EVENT as usize + WINDOW / 2;
 /// 3 bits lies far below a click.
 const SPEED: u16 = 4;
 
-const PHASES: usize = 16;
+pub(crate) const PHASES: usize = 16;
 
 /// The most energy that the end of a replaced chop may put between 500 Hz and 2 kHz, in
 /// decibels relative to all energy.
-const REPLACED: f64 = -54.5;
+pub(crate) const REPLACED: f64 = -54.5;
 const RELEASED: f64 = -44.5;
 
 /// The same for a release that begins with the fade at the end of a chop.
@@ -27,7 +27,7 @@ const RELEASED_AT_THE_END: f64 = -43.5;
 
 /// Returns the energy that an event adds from 500 Hz to 2 kHz, in decibels relative to all
 /// energy of the sound with the event. A Hann window weights both.
-fn click(without: &[f64], with: &[f64]) -> f64 {
+pub(crate) fn click(without: &[f64], with: &[f64]) -> f64 {
     let added: Vec<f64> = without.iter().zip(with).map(|(a, b)| a - b).collect();
     decibels(energies(&added).0, energies(with).1)
 }

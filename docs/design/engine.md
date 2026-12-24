@@ -45,7 +45,7 @@ Section 2 of `docs/design/architecture.md` defines block, control tick, track, i
 | Part | Content | Reads from another part |
 | --- | --- | --- |
 | `Track`, 4 times | `TrackModulation`, instrument, inserts, channel, and its output block | Nothing |
-| `Sum` | The gains with which each track goes to the master and to the sends | The output of all tracks |
+| `Sum` | The gains with which each track goes to the master and to the sends, with mute, solo, and throws | The output of all tracks |
 | `DelaySend`, `ReverbSend` | A kernel, its return level, and its block | The sum |
 | `Master` | Master level and safety limiter | The sum and both sends |
 
@@ -245,14 +245,14 @@ A break at 22.05 kHz with its original pitch has a speed of 0.5, so its shortest
 
 #### 4.2.4. Cost
 
-`just device-cost` estimates the slowest block, by the calibrated value of Section 5.5 of `docs/design/benchmark.md`:
+`just device-cost` estimates these cycles, by the calibrated value of Section 5.5 of `docs/design/benchmark.md`:
 
-| Slowest block | Kernel `sampler` | `load-track-breaks`, without its inserts |
-| --- | --- | --- |
-| Modulation | 79,525 | 38,750 |
-| Sampler | 51,275 | 58,722 |
+| Stage | Kernel `sampler`, first block | Kernel `sampler`, block with a replaced chop | `load-track-breaks`, slowest block without its inserts |
+| --- | --- | --- | --- |
+| Modulation | 79,503 | 32,777 | 38,660 |
+| Sampler | 51,537 | 68,014 | 58,756 |
 
-In the kernel, a chop replaces another one at the largest speed while that one fades out before its end, and its first sample lies 504 samples into a block of the format, which the decoder has to pass first. All 32 connections are used, and all parameters that a modulator can move change in each tick. The hand-made track plays 4 bits, although its decoder is cheaper for each frame. The reason why it still costs more has not been examined. The fastest block of the kernel takes 65,689 cycles for both parts.
+The first block is the slowest one, because the first tick of a new patch costs more modulation than any later one. The sampler itself needs the most in another block. There, a chop replaces another one at the largest speed while that one fades out before its end, and its first sample lies 504 samples into a block of the format, which the decoder has to pass first. All 32 connections are used, and all parameters that a modulator can move change in each tick. The hand-made track plays 4 bits, and its decoder is cheaper for each frame. Its sampler takes about 9,000 cycles less than the replaced chop of the kernel, and the figures of the full load do not include this difference. The fastest block of the kernel takes 65,931 cycles for both parts.
 
 By the call graph of the image, the kernel uses about 1,900 bytes of stack, with 1,144 in its largest frame.
 
@@ -440,7 +440,7 @@ The module `synthesizer` follows these rules, which are proposals:
 | Modulation | 61,607 | 57,669 |
 | Synthesizer | 142,464 | 69,402 |
 
-The slowest block of the kernel is the one in which 4 new notes take over all voices. The kernel first renders a block that it does not report, because the first tick of a new patch costs more modulation than any later one. The kernel does more than the load on purpose. All 32 connections are used, and each parameter that a modulator can move changes in each tick, so every gain, the mix, and the envelope settings move. The load has no amplitude envelope, no glide, no mix, and no gains for the level and the pan of a note. The full load therefore counts too little for a synthesizer until step 17 replaces its hand-made tracks (inferred). The fastest block of the kernel takes 176,443 cycles for both parts. The kernel `synthesizer-unison`, which plays one note on all voices, takes 54,970 and 141,298 in its slowest block.
+The slowest block of the kernel is the one in which 4 new notes take over all voices, and no other block needs more for either stage. The kernel first renders a block that it does not report, because the first tick of a new patch costs more modulation than any later one. The kernel does more than the load on purpose. All 32 connections are used, and each parameter that a modulator can move changes in each tick, so every gain, the mix, and the envelope settings move. The load has no amplitude envelope, no glide, no mix, and no gains for the level and the pan of a note. The full load therefore counts too little for a synthesizer until step 17 replaces its hand-made tracks (inferred). The fastest block of the kernel takes 176,443 cycles for both parts. The kernel `synthesizer-unison`, which plays one note on all voices, takes 54,970 and 141,298 in its slowest block.
 
 By the call graph of the image, the kernels use at most 1,968 bytes of stack. The largest frames are 1,576 bytes in the function that creates the synthesizer and 1,220 in the one that renders a block.
 
@@ -977,7 +977,7 @@ A slot takes 184 bytes with both states and the crossfade (measured on the host)
 | Three slots that change at once | 125,702 | 167,069 |
 | The same with quiet input | 139,769 | 181,135 |
 
-The case with three changes is the kernel `inserts`. The others come from trials with other modules or a quieter input in it, and the creation of the new kernels is part of each case. The modulation of a case with new modules is dearer, because the patch changes too. The cases without a new module leave out the first block. A change of one slot therefore adds about 20,000 cycles to the slots for the length of a fade, and one of all three about 64,000 (calculated).
+The case with three changes is the kernel `inserts`. The others come from trials with other modules or a quieter input in it, and the creation of the new kernels is part of each case. The modulation of a case with new modules is dearer, because the patch changes too. The cases without a new module leave out the first block. In every case, the slots and the modulation need the most in the same block. A change of one slot therefore adds about 20,000 cycles to the slots for the length of a fade, and one of all three about 64,000 (calculated).
 
 Quiet input makes a distortion dearer, because it takes another path when the driven input changes by less than 0.01 from one frame to the next. The full load plays loud tracks. Section 5.5 of `docs/design/benchmark.md` lists the quiet passage as a trial beside the load, and an estimate of the worst case has to add it. The kernel uses at most 1,188 bytes of stack.
 
@@ -1006,12 +1006,85 @@ A project stores the mixer as one shared module: shared place 0, kind 0, with th
 
 Shared places 1 to 7 stay empty in the first version. A shared module holds at most 12 parameters, so the EQ and the compressor of the master chain (OD-9) become modules in places of their own. `MixerChange` then also gets the place.
 
-- A mute fades the track out and in with the fade kernel.
+- The channel sets the level and the pan of a track and gives the levels of its two sends to the mixer. The gains and the sends move in a straight line over each tick.
 - The sends take the signal after the level, pan, and mute of the channel, so a quieter track also sends less.
-- The return of the reverb has a fixed factor of 0.25. Full-scale noise at the longest decay gave a peak of 3.1 (Section 3.2 of `docs/design/benchmark.md`), which this factor brings below 1.
-- The tempo is the difference between the positions of the first and the last tick of a block, divided by the ticks between them. The sequencer changes the tempo only at frame 0 of a block and a jump lies before the first of these positions, so the engine needs no further event.
-- A synchronized delay longer than the line is halved until it fits. The delay kernel glides to each new time by itself.
+- The return of the reverb has a fixed factor of 0.25. Full-scale noise at the longest decay gave a peak of 3.1 (Section 3.2 of `docs/design/benchmark.md`), which this factor brings below 1 for one track that sends at full level. Several tracks together can exceed 1, and the limiter then lowers the output.
+- The tempo is the difference between the positions of the first and the last tick of a block, divided by the ticks between them. The sequencer changes the tempo only at frame 0 of a block and a jump lies before the first of these positions, so the engine needs no further event. The positions go on while playback is stopped. If they do not move, the last tempo stays.
+- A synchronized delay longer than the line is halved until it fits. The delay kernel glides to each new time by itself. A change below 0.25 frames is left out, because the measured tempo of a steady song differs a little from block to block.
 - The mixer sets its kernels once per block.
+- `Delay level`, `Reverb level`, and `Master level` move to a new value in a straight line over the 128 frames of the next block (proposal). A turned knob gives a new value in each block, so the line goes on without a break.
+
+The level of the mix gives these clicks in the measure of Section 12.1 (measured on the host). The limit is -54.5 dB. The second column applies to a line over the first 32 frames of the block, which was rejected:
+
+| Turn of `Master level` | Line over 128 frames | Line over 32 frames |
+| --- | --- | --- |
+| One step of 0.5 dB | -65.2 dB | -50.9 dB |
+| One step of 1 dB | -59.2 dB | -44.9 dB |
+| One step of 2 dB | -53.4 dB | -39.0 dB |
+| Slow turn, 0.1 dB in each of 8 blocks, which is 34 dB/s | -82.0 dB | -62.7 dB |
+| Fast turn, 1 dB in each of 8 blocks, which is 345 dB/s | -61.8 dB | -43.1 dB |
+| Very fast turn, 2 dB in each of 8 blocks, which takes 87 ms for the whole range | -55.7 dB | -37.5 dB |
+| From 0 to -60 dB at once | -37.4 dB | -23.0 dB |
+
+A single step of more than about 1.7 dB therefore exceeds the limit (calculated). Such a step comes from a jump of the value and not from a turned knob, so the engine does not smooth it further.
+
+#### 8.2.1. Mute, Solo, and Throws
+
+The mixer has a mute and a solo for each track, and a throw of a track to the delay or to the reverb, which is meant to last while a key is held. These functions and all rules of this section are proposals.
+
+| State | Effect | Belongs to |
+| --- | --- | --- |
+| Mute | The track is silent. | The project, as parameters 8 to 11 of the mixer |
+| Solo | While any track is solo, every track that is not solo is silent. Several tracks can be solo. | The performance |
+| Delay throw, reverb throw | The track goes to the effect at 0 dB, whatever its send is. | The performance |
+
+- A mute wins over a solo and over a throw. A track that is mute and solo is therefore silent, and the others that are not solo are silent too.
+- A throw goes to the top of the range of the send, so it never lowers a send. When it ends, the send returns to its present value, which a modulator may have moved meanwhile.
+- Mute, solo, and throws act on what the effects hear. The repeats of the delay and the echoes of the reverb ring on, also while another track is solo. The rejected alternative silences the returns of both effects, which cuts the tail that a performer wants to keep after a mute.
+- `Performance` holds solo and throws. The firmware passes the whole state with each block and does not send changes, so a lost job leaves no key stuck. After a load it starts as `Performance::NONE`.
+
+Each of these states moves its gain along the curve of the fade kernel, in 256 frames or 5.8 ms. The kernel `Switch` of `vave-dsp` holds that gain. Its value moves in a straight line between points that are 32 frames apart. If a state changes during a movement, that movement ends first, and then only the last choice counts. A key that is pressed and released within 5.8 ms can therefore do nothing. The first block starts with the present states and without a movement.
+
+The loudest click of a mute and of a solo is -55.0 dB, and that of a throw from a send of 0.25 is -54.9 dB, in the measure of Section 12.1 (measured on the host). The limit is -54.5 dB. The figures hold for a gain that begins to fall in the middle of the window of the measure. The end of a mute also gives -55.0 dB, for a gain that has risen fully in the middle of the window, which is the mirror image. Elsewhere in the window, the same movement gives other values, because the measure compares it with the energy of the sound that the window holds. A send that falls to 0 in a straight line over one tick exceeds the limit by more than 20 dB.
+
+#### 8.2.2. Level Meters
+
+`TrackAudio::finish` finds the largest absolute value of each channel of a track once for each block and stores it in `TrackReport`. The value is taken after level and pan and before mute and solo, so a performer sees that a silent track plays (proposal).
+
+The engine has no decay. The screen is slower than the blocks, so the firmware on CPU0 keeps the largest value since the last drawing, and lets the bar fall as time passes (proposal).
+
+#### 8.2.3. Cost
+
+The kernel `mixer` plays 8 blocks of noise on four tracks. Level, pan, and sends move in each tick. In two of the blocks, the mutes and throws of all tracks and all parameters of the mixer move at once. `just device-cost` estimates these cycles by the calibrated value. The columns of the kernel give the largest value of each stage in any of its blocks, and the others give the slowest block of the full load:
+
+| Stage | At `"s"` | Hand-made stage of the full load | At 3 | Hand-made stage at 3 |
+| --- | --- | --- | --- | --- |
+| Four channels, with the peaks | 28,272 | 19,488 | 20,362 | 15,144 |
+| `Sum` | 38,702 | 16,717 | 40,817 | 16,717 |
+| `DelaySend` | 84,979 | 76,766 | 54,030 | 48,689 |
+| `ReverbSend` | 115,616 | 101,295 | 90,010 | 80,377 |
+| `Master` | 12,605 | 9,059 | 11,305 | 7,457 |
+| All | 280,174 | 223,325 | 216,524 | 168,384 |
+
+The columns for 3 raise `vave-dsp`, `vave-mod`, and `vave-engine` to `opt-level = 3`. The hand-made stages belong to `vave-kernels`, which stays at `"s"`.
+
+With the real stages, the slowest block of the full load therefore costs at most about 57,000 cycles more at `"s"` and 48,000 more at 3 (calculated from the table, and not from a load with these stages). That is the worst case of the kernel, in which all gains, the decay, and all levels move, and it adds up stages that need the most in different blocks. `Sum` uses a shorter loop for each bus whose gains rest, adds without a product while no track is muted, and clears a bus to which no track goes.
+
+These changes saved cycles without a change of any bit of the output. The figures are for the slowest block of an earlier version of the kernel, in which no mute moved, so they are lower than those of the first table:
+
+| Change | At `"s"` | At 3 |
+| --- | --- | --- |
+| `Sum`: groups of four frames, no copied tables, and no call for a switch that rests | 50,691 to 34,217 | 32,469 to 30,946 |
+| Peaks in groups of four samples | 31,104 to 26,884 | 24,560 to 19,692 |
+| Sum of the effects in `Master`, in groups of four frames | 13,377 to 12,438 | 13,945 to 11,066 |
+
+These ideas were rejected:
+
+- Both channels of a bus in one pass, so that each gain is added up once: 34,059 cycles in place of 34,217, because the values do not fit into the registers.
+- Peaks from every second frame: a tone at a quarter of the sample rate can have all samples of one half at 0, so the error has no limit. The check for samples that are not finite needs every sample too.
+- The level of an effect as a factor in `Master`: it saves nothing in a block in which the user turns that level, so the worst case stays.
+
+The kernel needs 2,688 bytes of stack, and its largest frame, that of the reverb, has 1,420 bytes (counted in the disassembly). Both keep the limits of Section 11.1.
 
 ### 8.3. Safety Limiter
 
@@ -1157,7 +1230,7 @@ The limits leave room for what exists. These depths include every function below
 | `Synthesizer::render`, with the frame of the kernel `synthesizer`, into which the compiler puts it | 1,640 |
 | The function of that kernel that creates a synthesizer | 1,624 |
 
-The deepest kernel of `vave-dsp-check` uses 6,572 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,140 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
+The deepest kernel of `vave-dsp-check` uses 4,844 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,140 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
 
 No check measures the engine alone. `just check-device-stack-depth` covers its calls on CPU0 once the firmware contains it.
 
@@ -1206,12 +1279,14 @@ The tests drive the engine with a real `Sequencer`, because only `vave-seq` can 
 - Glide: both curves start and end at the exact pitches, a changed time causes no jump, and a takeover during a glide goes on from the present pitch. For the stairs of a glide of 2 octaves in 20 ms, a listening test decides (question 3 in Section 16).
 - Sampler: each chop starts at its exact sample, plays nothing from its end on at any speed and with any movement of the pitch, and falls silent at most one tick and the rounding of the fade before its end. A changed chop changes no other and no sounding one. Samples after the end change no bit of the output, and a chop gives the same bits as a recording that ends at the same sample. With `Follow tempo`, a recording lasts its bars to within 0.1% at 60, 120, and 180 BPM.
 - Waveforms: each column holds the lowest and the highest of its samples, as the decoder plays them, from a whole break down to one sample for each column.
-- Limiter: for random input up to 1,000 times full scale, NaN, and infinities, the output is finite and stays within the ceiling.
+- Mixer: every combination of mute and solo gives the tracks that Section 8.2.1 names, on the master and in both sends. A turned level of the mix does not click, and the levels of both effects and the decay act after the first block. A send that is not finite is gone after the next tick. A throw raises only its own send, and both effects ring on after a mute and a solo. The delay repeats at each note length at 20, 120, 173, and 300 beats per minute, to within 2 frames, and a steady tempo leaves its time at rest.
+- Output block: a block with a NaN or an infinity at any place becomes silent and is counted.
+- Limiter: for random input up to the largest `f32`, with random changes of the mixer and of the tempo, every sample stays within the ceiling. `vave-dsp` tests the kernel with NaN and infinities.
 - Changes: random patches, modules, and mixer changes in every block for 60 s keep the output finite, and a refused change is counted. After a change to another instrument, no note of the new one is lost, apart from those that Section 5 drops. After a `load` with the same instrument, no voice goes on, and each one that sounded ends.
 - Overload: each pressure keeps its limits, also while notes start in every tick and the removed voices still fade, and the return to 0 allows all voices again.
 - Extremes (TEST-16, TEST-18): silence, all parameters at their ends, truncated recordings, and a step index above 88 cause no panic.
 
-`vave-kernels` gets one kernel for each instrument and one for a song on 4 tracks, which play for 2 s with changes of modules. The kernels `synthesizer` and `sampler` exist. Each plays 8 blocks and changes no module. The kernel `inserts` runs three slots for 16 blocks and changes all of them at once. The kernel `waveform` checks the columns of Section 4.2.5. `just check-device-dsp` compares their digests with target code. The song kernel then replaces the hand-made tracks of the full load in the benchmark, so that `just device-cost` estimates the code that will ship. Until then, both exist.
+`vave-kernels` gets one kernel for each instrument and one for a song on 4 tracks, which play for 2 s with changes of modules. The kernels `synthesizer` and `sampler` exist. Each plays 8 blocks and changes no module. The kernel `inserts` runs three slots for 16 blocks and changes all of them at once. The kernel `waveform` checks the columns of Section 4.2.5, and the kernel `mixer` the channels and the mixer (Section 8.2.3). `just check-device-dsp` compares their digests with target code. The song kernel then replaces the hand-made tracks of the full load in the benchmark, so that `just device-cost` estimates the code that will ship. Until then, both exist.
 
 ### 12.3. Tests of the Noise Kernel
 
@@ -1297,11 +1372,36 @@ impl<'a> TrackInput<'a> {
 impl Mixer {
     pub const fn new() -> Self;
     pub fn apply(&mut self, change: MixerChange) -> Result<(), MixerError>;
-    pub fn split(&mut self) -> (&mut Sum, &mut DelaySend, &mut ReverbSend, &mut Master);
-    pub fn mix(&mut self, tracks: [&TrackAudio; TRACKS], events: &BlockOutput, lines: &mut Lines<'_>, output: &mut StereoBlock);
+    pub const fn split(&mut self) -> (&mut Sum, &mut DelaySend, &mut ReverbSend, &mut Master);
+    pub fn mix(&mut self, tracks: [&TrackAudio; TRACKS], performance: &Performance, events: &BlockOutput, lines: &mut Lines<'_>, output: &mut StereoBlock);
+}
+impl Performance {
+    pub const NONE: Self;
+    pub fn with_solo(self, track: TrackIndex, is_solo: bool) -> Self;
+    pub fn with_delay_throw(self, track: TrackIndex, is_thrown: bool) -> Self;
+    pub fn with_reverb_throw(self, track: TrackIndex, is_thrown: bool) -> Self;
+}
+impl Channel {
+    pub fn new(patch: &Patch) -> Self;
+    pub fn process(&mut self, modulation: &TrackModulation, tick: &mut TickAudio<'_>);
+}
+impl TrackAudio {
+    pub const SILENT: Self;
+    pub fn ticks_mut(&mut self) -> impl Iterator<Item = (TickIndex, TickAudio<'_>)>;
+    pub const fn channels(&self) -> [&[f32]; 2];
+    pub fn finish(&mut self, report: &mut TrackReport) -> bool;
+}
+impl TickAudio<'_> {
+    pub const fn channels(&mut self) -> [&mut TickBuffer; 2];
+    pub const fn set_sends(&mut self, sends: [f32; 2]);
+}
+impl StereoBlock {
+    pub const SILENT: Self;
+    pub const fn left(&self) -> &[f32; 128];
+    pub const fn right(&self) -> &[f32; 128];
 }
 impl Sum {
-    pub fn run(&mut self, tracks: [&TrackAudio; TRACKS]);
+    pub fn run(&mut self, tracks: [&TrackAudio; TRACKS], performance: &Performance);
     pub const fn dry(&self) -> &StereoBlock;
     pub const fn delay(&self) -> &StereoBlock;
     pub const fn reverb(&self) -> &StereoBlock;
@@ -1370,7 +1470,7 @@ pub fn check_instruments(kinds: [Option<ModuleKind>; TRACKS]) -> Result<(), Inst
 ```
 
 - `TrackAudio` and `StereoBlock` hold plain numbers, are `Clone`, and contain no reference. The firmware can therefore copy them through the mailbox with a check word (HW-6, HW-7), and the engine accepts the copy.
-- `TrackAudio` holds the block after the channel and the two send levels for the end of each tick. It also suits the 4 USB tracks of OD-20.
+- `TrackAudio` holds the block after the channel and the two send levels for the end of each tick. It also suits the 4 USB tracks of OD-20. `finish` stores the peaks and checks the block (Section 10.2). It returns `false` for a block that it made silent, after which the track starts its instrument and its inserts anew.
 - `Sum::run` writes three blocks: the sum for the master and the inputs of the two sends. `output` of a send holds its sound after its return level. The units take blocks and not each other, so the firmware can copy a block to the other core.
 - `DelaySend::run` reads the tempo from the positions in `events`.
 - `Lines` holds the longest delay of 44,100 frames and the 8 more samples that the kernel asks for. The caller fills both lines with zeros before the first block and lends the same memory each time.
@@ -1408,9 +1508,10 @@ The rejected alternative was a division by voices, which balances better but nee
 | `context`, `note` | `TickContext` and `ParameterTable`, and the values and the pan of a note |
 | `sampler`, `kit`, `synthesizer` | The instruments. The glide is a submodule of `synthesizer`. |
 | `insert`, `slot` | The inserts, and the slot that holds two of them |
+| `audio`, `channel` | The blocks that go to the mixer, and the last step of a track |
 | `track`, `mixer`, `engine` | The units of work and their owner |
 
-The modules `chops`, `waveform`, `voices`, `context`, `note`, `sampler`, `kit`, `synthesizer`, and `slot` are public (proposal). The tests of the crate use its public interface and test each instrument before a track exists.
+The modules `chops`, `waveform`, `voices`, `context`, `note`, `sampler`, `kit`, `synthesizer`, `slot`, `channel`, and `mixer` are public (proposal). The tests of the crate use its public interface and test each instrument before a track exists.
 
 ## 15. Order of Implementation
 
@@ -1425,12 +1526,12 @@ Each step is a change of its own that passes `just check`, is reviewed, and is m
 | 5 | `vave-dsp`: the kernel `limiter`, which exists | 2 |
 | 6 | `vave-dsp`: `Filter::process_mono` and `StereoGain`, which exist | 2 |
 | 7 | `vave-mod`: `TrackModulation::load`, and the indices of a place in one pass with `Patch::parameters`, which exist | 3 |
-| 8 | `vave-engine`: `counts`, `recording`, `report`, the tables, and `voices` with tails, which exist. Also `context`, `note`, and empty modules for steps 9 to 11. `DELAY_SAMPLES` comes with step 13, and `Pressure` with step 15. | 1, 3, 4 |
+| 8 | `vave-engine`: `counts`, `recording`, `report`, the tables, and `voices` with tails, which exist. Also `context`, `note`, and empty modules for steps 9 to 11. `Pressure` comes with step 15. | 1, 3, 4 |
 | 9 | Module `synthesizer`, with takeover, glide, and unison, which exists | 6, 7, 8 |
 | 10 | Module `kit`, with the ring-down of `vave-dsp`, which exists, and the drum models: their entries of `Sample`, the table of each model, and the shared oscillators | 6, 7, 8, 18, 19 |
 | 11 | Modules `sampler`, `chops`, and `waveform`, which exist | 6, 7, 8 |
 | 12 | Modules `insert` and `slot`, with the crossfade, which exist | 7, 8 |
-| 13 | Module `mixer`, with sends and limiter | 5, 8 |
+| 13 | Modules `audio`, `channel`, and `mixer`, with sends and limiter, which exist | 5, 8 |
 | 14 | Module `track`: the order of a tick, one instrument of each kind, the inserts, the channel, and the counters | 9 to 12. A first part needs only 9. |
 | 15 | Changes of modules and patches during playback, the overload levels, and what a `load` does while a tail sounds (Section 9) | 14, complete |
 | 16 | Module `engine`: the four tracks with the mixer, and the tests for any split | 13, 14. A first part needs 13 and the first part of 14. |

@@ -12,9 +12,9 @@ use std::{
 use vave_emulator_runner::{
     BlockCost, Cost, ImageCost, Package, RamTimingCheck, SILENT_FRAMES, StopAt, TONE_FRAMES,
     check_block, check_ram_reader, check_ram_timing, check_recovery, check_results, check_tone,
-    describe_log, holds_log_register, measure_cost, record, report_ram_timing,
+    describe_log, holds_log_register, largest_stages, measure_cost, record, report_ram_timing,
 };
-use vave_kernels::{BLOCK_FRAMES, RESULTS_END, TONE_LINE};
+use vave_kernels::{BLOCK_FRAMES, RESULTS_END, TONE_LINE, load::Stage};
 use vave_ram_timing::{CASES, FIRST_COMMAND, IMAGE_START, RESULT_WORDS, RESULTS_START, Results};
 
 const USAGE: &str = "usage: vave-emulator-runner CHECK IMAGE ...
@@ -33,7 +33,8 @@ FM-1 emulator and checks what they do. CHECK is one of:
                   image does not hold the address of the log register
   results IMAGE   the kernel results in the log match those of this computer
   cost IMAGE      an estimate of the cycles that each block of the full load and
-                  of the modulation takes, without misses of the caches
+                  of the modulation takes, without misses of the caches,
+                  and the largest cost of each stage in any block
   recovery RELEASE TEST
                   the recovery core of a release build and of a test build
                   resets a build that hangs, asks for download mode when it
@@ -295,7 +296,7 @@ fn tone(image: &[u8], expected_log: &str) -> Result<String, String> {
 fn cost(image: &[u8]) -> Result<String, String> {
     let costs = measure_cost(image, LIMIT_MS).map_err(|error| error.to_string())?;
     let mut lines = vec![format!(
-        "estimated cycles of the slowest block of 128 frames\n{:<26} {:>12} {:>9} {:>9} {:>10} {:>9} {:>7} {:>8} {:>7} {:>6}",
+        "estimated cycles of the slowest block of 128 frames, and the largest calibrated ones of each stage in any block\n{:<26} {:>12} {:>9} {:>9} {:>10} {:>9} {:>7} {:>8} {:>7} {:>6} {:>10}",
         "kernel",
         "instructions",
         "low",
@@ -305,17 +306,22 @@ fn cost(image: &[u8]) -> Result<String, String> {
         "waits",
         "branches",
         "calls",
-        "lines"
+        "lines",
+        "largest"
     )];
     for (name, blocks) in costs.loads() {
         let Some(slowest) = blocks.iter().max_by_key(|block| block.total().cycles()) else {
             continue;
         };
-        lines.push(block_line(name, slowest));
-        lines.extend(stages(slowest));
-        if let Some(fastest) = blocks.iter().min_by_key(|block| block.total().cycles())
-            && slowest.stages().len() > 1
-        {
+        let largest = largest_stages(blocks.iter().map(BlockCost::stages));
+        if largest.len() < 2 {
+            lines.push(block_line(name, slowest));
+            continue;
+        }
+        let sum: u64 = largest.iter().map(|(_, cycles)| cycles).sum();
+        lines.push(format!("{} {sum:>10}", block_line(name, slowest)));
+        lines.extend(stages(slowest, &largest));
+        if let Some(fastest) = blocks.iter().min_by_key(|block| block.total().cycles()) {
             lines.push(block_line("  (fastest block)", fastest));
         }
     }
@@ -359,15 +365,19 @@ fn decoders(costs: &ImageCost) -> Vec<String> {
     [header].into_iter().chain(lines).collect()
 }
 
-/// Describes the stages of a block that has more than one.
-fn stages(block: &BlockCost) -> Vec<String> {
-    match block.stages() {
-        [_] => Vec::new(),
-        stages => stages
-            .iter()
-            .map(|(stage, cost)| line(&format!("  {stage:?}"), cost))
-            .collect(),
-    }
+/// Describes the stages of a block, each with its largest cost in any block.
+fn stages(block: &BlockCost, largest: &[(Stage, u64)]) -> Vec<String> {
+    let describe = |(stage, cycles): &(Stage, u64)| {
+        let mut stages = block.stages().iter();
+        let cost = stages.find(|(known, _)| known == stage);
+        let cost = cost.map_or_else(Cost::default, |(_, cost)| *cost);
+        format!(
+            "{} {:>6} {cycles:>10}",
+            line(&format!("  {stage:?}"), &cost),
+            ""
+        )
+    };
+    largest.iter().map(describe).collect()
 }
 
 fn block_line(name: &str, block: &BlockCost) -> String {

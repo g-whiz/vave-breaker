@@ -74,17 +74,14 @@ impl TrackReport {
         self.counts.get(fault as usize).copied().unwrap_or(0)
     }
 
-    /// Stores the peaks of a block, in place of those of the block before.
-    ///
-    /// The function is safe to call in the audio path.
-    pub fn set_peaks(&mut self, left: &[f32], right: &[f32]) {
-        self.peaks = [left, right].map(|samples| {
-            let levels = samples.iter().map(|sample| sample.abs());
-            levels.fold(0.0, f32::max)
-        });
+    pub(crate) const fn set_peaks(&mut self, peaks: [f32; 2]) {
+        self.peaks = peaks;
     }
 
     /// Returns the largest absolute value on the left and on the right in the last block.
+    ///
+    /// [`TrackAudio::finish`](crate::TrackAudio::finish) stores them. A level meter takes the
+    /// largest of the blocks since it was last drawn.
     #[must_use]
     pub const fn peaks(&self) -> [f32; 2] {
         self.peaks

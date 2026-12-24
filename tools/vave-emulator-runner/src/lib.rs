@@ -48,7 +48,7 @@ mod unit;
 
 pub use block::{BlockError, check_block};
 pub use cost::{Cost, Meter};
-pub use load::{BlockCost, CostError, ImageCost, measure_cost};
+pub use load::{BlockCost, CostError, ImageCost, largest_stages, measure_cost};
 pub use machine::{RecordError, Recording, StopAt, describe_log, holds_log_register, record};
 pub use package::{Package, PackageError};
 pub use ram_reader::{RamReaderError, check_ram_reader};

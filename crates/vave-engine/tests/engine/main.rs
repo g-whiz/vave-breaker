@@ -1,6 +1,8 @@
 //! Integration tests of `vave-engine` through its public interface.
 
 #[cfg(test)]
+mod channel;
+#[cfg(test)]
 mod chops;
 #[cfg(test)]
 mod clicks;
@@ -14,6 +16,8 @@ mod instruments;
 mod kit;
 #[cfg(test)]
 mod limits;
+#[cfg(test)]
+mod mixer;
 #[cfg(test)]
 mod model;
 #[cfg(test)]
