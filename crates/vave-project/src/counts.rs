@@ -1,3 +1,4 @@
+use vave_engine::chops::Chops;
 use vave_mod::{
     CHANNEL_PARAMETERS, CONNECTIONS, INSERT_PARAMETERS, INSERTS, INSTRUMENT_PARAMETERS, LANES,
     NOTE_EFFECT_PARAMETERS, SLOT_PARAMETERS, STEPS,
@@ -66,11 +67,15 @@ pub(crate) const STEP_VALUES: usize = 1 + STEPS * VALUE;
 const CONNECTION_RECORD: usize = 7;
 const CLIP_RECORD: usize = 6;
 const LANE_RECORD: usize = 15;
+const CHOP_RECORD: usize = 8;
+
+/// The bytes of the section with every chop of a track.
+pub(crate) const CHOPS: usize = SECTION_HEADER + Chops::COUNT * CHOP_RECORD;
 
 const PROJECT_SECTIONS: usize = 4;
 const TRACK_SECTIONS: usize = 4;
 
-/// The bytes of a body whose lists are full, without its modules and slots.
+/// The bytes of a body whose lists are full, without its modules, slots, and chops.
 pub(crate) const FULL_LISTS: usize = SETTINGS
     + USER_TUNINGS * TUNING_RECORD
     + SCENES * SCENE_RECORD
@@ -91,8 +96,8 @@ const _: () = {
         + module_record(CHANNEL_PARAMETERS);
     let slots = FORMAT_SLOTS * (SLOT_RECORD + SLOT_PARAMETERS * VALUE + STEP_VALUES);
     let shared = SHARED_PLACES * module_record(SHARED_PARAMETERS);
-    let largest = FULL_LISTS + TRACKS * (modules + slots) + shared;
-    assert!(largest == 14_124, "the largest body has another size");
+    let largest = FULL_LISTS + TRACKS * (modules + slots) + shared + CHOPS;
+    assert!(largest == 14_256, "the largest body has another size");
     assert!(largest <= BODY_BYTES, "the largest body does not fit");
     assert!(
         TRACKS == 4 && CLIPS == 4 && SCENES == 4,

@@ -1,5 +1,7 @@
 use vave_project::{PLACES, PROJECTS};
 
+use super::memory::slots_of;
+
 /// What a copy is worth to the user. The label of a deletion mark says nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Label {
@@ -209,7 +211,7 @@ impl State {
     }
 
     /// Returns the state in which slots, sequence numbers, and marks that behave
-    /// alike are the same.
+    /// alike are the same. A slot that the store remembers keeps its number.
     pub(super) fn normal(mut self, slots: u8) -> Self {
         for entry in &mut self.contents {
             *entry = entry.filter(|copy| copy.header != Part::Absent);
@@ -226,7 +228,10 @@ impl State {
             let mut copies = self.contents.iter();
             copies.position(|copy| copy.is_some_and(|copy| copy.slot == slot))
         };
-        let mut order: Vec<u8> = (0..slots).collect();
+        let remembered = slots_of(self.memory);
+        let mut order: Vec<u8> = (0..slots)
+            .filter(|slot| !remembered.contains(slot))
+            .collect();
         order.sort_by_key(|slot| {
             let may_be_empty = self.may_be_empty[usize::from(*slot)];
             let is_damaged = self.damaged == Some(*slot);
@@ -236,6 +241,9 @@ impl State {
                 is_damaged,
             )
         });
+        for slot in remembered {
+            order.insert(slot.into(), slot);
+        }
         let renamed = |slot: u8| {
             let place = order.iter().position(|old| *old == slot);
             place.map_or(slot, |place| place.try_into().unwrap())

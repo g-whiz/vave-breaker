@@ -67,8 +67,8 @@ const fn module(kind: u8, table: &'static [Descriptor]) -> ModuleDescriptor {
 
 /// An instrument for every track, with as many parameters as the place holds.
 pub(crate) static SYNTHESIZER: ModuleDescriptor = module(0, &FULL_PARAMETERS);
-/// An instrument for one track, whose numbers have gaps.
-pub(crate) static BREAKS: ModuleDescriptor = module(1, &GAP_PARAMETERS);
+/// An instrument with chops for one track, whose numbers have gaps.
+pub(crate) static SAMPLER: ModuleDescriptor = module(1, &GAP_PARAMETERS);
 /// An instrument for two tracks, whose record is longer than 255 bytes.
 pub(crate) static KIT: ModuleDescriptor = module(7, &KIT_PARAMETERS);
 /// An effect with as many parameters as the place holds.
@@ -84,7 +84,7 @@ pub(crate) static MIXER: ModuleDescriptor = module(9, &INSERT_PARAMETERS);
 
 const INSTRUMENTS: &[Instrument] = &[
     Instrument::new(&SYNTHESIZER, 4),
-    Instrument::new(&BREAKS, 1),
+    Instrument::new(&SAMPLER, 1).with_chops(),
     Instrument::new(&KIT, 2),
 ];
 const INSERTS: &[&ModuleDescriptor] = &[&FILTER, &MUTE];

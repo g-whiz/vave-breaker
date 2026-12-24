@@ -1,3 +1,4 @@
+use vave_engine::chops::{Chop, Chops};
 use vave_mod::{
     Access, Amount, Connection, ConnectionIndex, Curve, Descriptor, LANES, LaneIndex, Modulator,
     ModulatorKind, ModuleKind, Norm, ParameterIndex, Patch, PatchChange, Place, StepIndex,
@@ -24,6 +25,8 @@ pub(crate) trait Target {
     fn start_track(&mut self, track: TrackIndex);
     /// Returns the patch of the track that began last.
     fn patch(&mut self) -> &mut Patch;
+    /// Sets a chop of the track that began last.
+    fn set_chop(&mut self, number: u8, chop: Chop);
     /// Applies an edit, and returns whether the song took it.
     fn edit(&mut self, edit: &Edit) -> bool;
 }
@@ -44,6 +47,8 @@ impl Target for Check<'_> {
     fn patch(&mut self) -> &mut Patch {
         self.0
     }
+
+    fn set_chop(&mut self, _: u8, _: Chop) {}
 
     fn edit(&mut self, _: &Edit) -> bool {
         true
@@ -77,6 +82,10 @@ impl Target for Transfer<'_> {
 
     fn patch(&mut self) -> &mut Patch {
         self.project.patch_mut(self.track)
+    }
+
+    fn set_chop(&mut self, number: u8, chop: Chop) {
+        self.project.set_chop(self.track, number, chop);
     }
 
     fn edit(&mut self, edit: &Edit) -> bool {
@@ -242,6 +251,11 @@ impl<'a> Input<'a> {
         Ok(u16::from_le_bytes(self.take()?))
     }
 
+    fn three_bytes(&mut self) -> Result<u32, LoadError> {
+        let [low, middle, high] = self.take()?;
+        Ok(u32::from_le_bytes([low, middle, high, 0]))
+    }
+
     /// Reads a byte and turns it into a value, or reports that it is out of range.
     fn code<T>(&mut self, value: impl FnOnce(u8) -> Option<T>) -> Result<T, LoadError> {
         let byte = self.byte()?;
@@ -347,6 +361,7 @@ impl Reader<'_> {
             Section::Slots(_) => self.slots(),
             Section::Connections(_) => self.connections(),
             Section::Clips(track) => self.clips(track),
+            Section::Chops(track) => self.chops(track),
         }
     }
 
@@ -626,6 +641,27 @@ impl Reader<'_> {
             let value = self.input.in_range(value::read(curve, stored))?;
             let edit = Edit::Value(clip, lane, step, Some(value));
             self.edit(&edit, LoadFault::PoolFull)?;
+        }
+        Ok(())
+    }
+
+    fn chops(&mut self, track: TrackIndex) -> Result<(), LoadError> {
+        let instrument = self.instruments.get(usize::from(track.number()));
+        let instrument = instrument.copied().flatten();
+        if !instrument.is_some_and(|kind| self.catalogue.has_chops(kind)) {
+            return Err(self.input.error(LoadFault::RefusedChops));
+        }
+        let mut last = None;
+        while !self.input.is_at_end() {
+            let input = &mut self.input;
+            let number = input.number(&mut last, |number| {
+                (usize::from(number) < Chops::COUNT).then_some(number)
+            })?;
+            let recording =
+                input.code(|recording| (recording < Chop::MAX_RECORDINGS).then_some(recording))?;
+            let (start, end) = (input.three_bytes()?, input.three_bytes()?);
+            let chop = input.in_range(Chop::new(recording, start, end).ok())?;
+            self.target.set_chop(number, chop);
         }
         Ok(())
     }

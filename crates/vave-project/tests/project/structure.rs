@@ -137,6 +137,12 @@ fn clip(random: &mut Random, clip: u8) -> Vec<u8> {
     content
 }
 
+fn chop(random: &mut Random, number: u8) -> Vec<u8> {
+    let recording = small(random, 64);
+    let length = u8::from(!is_faulty(random));
+    vec![number, recording, 0, 0, 9, 0, length, 9]
+}
+
 fn records(
     random: &mut Random,
     count: u8,
@@ -202,6 +208,19 @@ fn section(random: &mut Random, code: u8) -> Section {
     (code, content)
 }
 
+/// Adds chops to most tracks with a sampler, and rarely to another one.
+fn add_chops(random: &mut Random, sections: &mut Vec<Section>) {
+    for track in 1..5 {
+        let modules = sections.iter().find(|(code, _)| *code == track << 4 | 1);
+        let has_sampler = modules.is_some_and(|(_, content)| content.starts_with(&[0, 1]));
+        if has_sampler && random.chance(60) || is_faulty(random) {
+            let after = |(code, _): &Section| *code >> 4 > track;
+            let place = sections.iter().position(after).unwrap_or(sections.len());
+            sections.insert(place, (track << 4 | 5, records(random, 16, 50, chop)));
+        }
+    }
+}
+
 fn random_body(random: &mut Random) -> Vec<u8> {
     let tracks = (1..5).flat_map(|track| TRACK_SECTIONS.map(|section| track << 4 | section));
     let mut codes: Vec<u8> = [1, 2, 3, 4].into_iter().chain(tracks).collect();
@@ -213,7 +232,8 @@ fn random_body(random: &mut Random) -> Vec<u8> {
         let (first, second) = (random.place(codes.len()), random.place(codes.len()));
         codes.swap(first, second);
     }
-    let sections: Vec<_> = codes.iter().map(|code| section(random, *code)).collect();
+    let mut sections: Vec<_> = codes.iter().map(|code| section(random, *code)).collect();
+    add_chops(random, &mut sections);
     let mut body = body(&sections);
     if random.chance(2) {
         body.truncate(random.place(body.len()));
@@ -273,6 +293,7 @@ fn random_structures_reach_every_fault_of_the_body() {
         LoadFault::TooManyTracks,
         LoadFault::RefusedConnection,
         LoadFault::RefusedLane,
+        LoadFault::RefusedChops,
         LoadFault::PoolFull,
         LoadFault::StepFull,
         LoadFault::LaterFeature,

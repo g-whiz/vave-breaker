@@ -146,6 +146,9 @@ pub struct Store<F> {
     copies: [Option<Copy>; PLACES],
     /// The places in which a write has failed since the start.
     failed: [bool; PLACES],
+    /// The slot of the copy that the store has tried to erase in a place, as long as that
+    /// copy can still come back.
+    left_over: [Option<ProjectSlot>; PLACES],
     /// Whether no place without a valid header can hold one that comes back.
     pub(crate) is_clean: bool,
     /// The place that the store has written to the end, until the next write
@@ -161,6 +164,7 @@ impl<F: ProjectFlash> Store<F> {
             flash,
             copies: [None; PLACES],
             failed: [false; PLACES],
+            left_over: [None; PLACES],
             is_clean: false,
             finished: None,
         };
@@ -316,6 +320,29 @@ impl<F: ProjectFlash> Store<F> {
             *entry = true;
         }
         self.is_clean = false;
+    }
+
+    /// Remembers which copy the erase of a place is about to remove. A copy whose
+    /// header reads as invalid does not replace what is known from before.
+    pub(crate) fn begin_erase(&mut self, place: FlashPlace) {
+        let owner = self.copy(place).map(|copy| copy.header.slot);
+        if let Some(entry) = self.left_over.get_mut(usize::from(place.number())) {
+            *entry = owner.or(*entry);
+        }
+    }
+
+    /// Remembers that the old copy in a place is gone for good.
+    pub(crate) fn end_erase(&mut self, place: FlashPlace) {
+        if let Some(entry) = self.left_over.get_mut(usize::from(place.number())) {
+            *entry = None;
+        }
+    }
+
+    /// Returns whether an old copy of a slot can come back in another place than this
+    /// one.
+    pub(crate) fn has_left_over(&self, slot: ProjectSlot, except: FlashPlace) -> bool {
+        let mut places = FlashPlace::all().zip(self.left_over);
+        places.any(|(place, owner)| place != except && owner == Some(slot))
     }
 
     /// Returns the highest sequence number in the headers of a slot.

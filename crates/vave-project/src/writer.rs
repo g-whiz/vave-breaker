@@ -99,7 +99,6 @@ impl<F: ProjectFlash> Store<F> {
             replace,
             header: Header::new(slot, 0, (length, crc), project.name()),
             project: Some(project),
-            old_copies: [false; PLACES],
             stage: Stage::Check,
         })))
     }
@@ -125,7 +124,6 @@ impl<F: ProjectFlash> Store<F> {
             replace,
             header: Header::new(slot, 0, (0, Crc::of(&[])), &ProjectName::EMPTY),
             project: None,
-            old_copies: [false; PLACES],
             stage: Stage::Clean(Cleaning::START),
         }))
     }
@@ -271,9 +269,6 @@ struct Writer<'a, F> {
     /// The header of the new copy. Its sequence number follows with the place.
     header: Header,
     project: Option<&'a Project>,
-    /// The places with a copy of the project that the write has tried to erase, and that
-    /// can still come back.
-    old_copies: [bool; PLACES],
     stage: Stage,
 }
 
@@ -416,9 +411,7 @@ impl<F: ProjectFlash> Writer<'_, F> {
     /// between. A write that is dropped there would leave the old header if the zeros do
     /// not hold.
     fn erase_first(&mut self, place: FlashPlace, mut next: Next) -> Stage {
-        if self.store.has_copy_of(self.header.slot, place) {
-            self.remember_old_copy(place, true);
-        }
+        self.store.begin_erase(place);
         let _is_written = self
             .store
             .flash
@@ -438,17 +431,11 @@ impl<F: ProjectFlash> Writer<'_, F> {
                 next,
             };
         }
-        self.remember_old_copy(place, false);
+        self.store.end_erase(place);
         match next {
             Next::Clean(cleaning) => Stage::Clean(cleaning),
             Next::Copy => self.after_sector(place, SectorIndex::FIRST),
             Next::EraseCopies(erasing) => Stage::EraseCopies(erasing),
-        }
-    }
-
-    fn remember_old_copy(&mut self, place: FlashPlace, can_come_back: bool) {
-        if let Some(entry) = self.old_copies.get_mut(usize::from(place.number())) {
-            *entry = can_come_back;
         }
     }
 
@@ -527,7 +514,7 @@ impl<F: ProjectFlash> Writer<'_, F> {
             });
         }
         if !has_failed {
-            self.remember_old_copy(place, false);
+            self.store.end_erase(place);
         }
         self.store.rescan();
         match next {
@@ -563,8 +550,9 @@ impl<F: ProjectFlash> Writer<'_, F> {
             });
         };
         let is_last = erasing.places.iter().all(Option::is_none);
-        let is_newest = is_last && self.store.has_copy_of(self.header.slot, place);
-        if is_newest && self.old_copies.contains(&true) {
+        let slot = self.header.slot;
+        let is_newest = is_last && self.store.has_copy_of(slot, place);
+        if is_newest && self.store.has_left_over(slot, place) {
             return Stage::Ended(Err(Stop::NotErased));
         }
         self.erase_first(place, Next::EraseCopies(erasing))

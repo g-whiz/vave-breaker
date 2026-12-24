@@ -1,4 +1,5 @@
-use vave_mod::{Curve, Descriptor, ModuleDescriptor, Norm, Patch, PatchChange, PatchError};
+use vave_engine::chops::{Chop, Chops};
+use vave_mod::{Curve, Descriptor, ModuleDescriptor, Norm, Patch, PatchChange, PatchError, Place};
 use vave_seq::{
     Edit, EditError, Key, LaunchQuantization, Mode, Song, Swing, SwingGrid, TRACKS, Tempo,
     TrackIndex,
@@ -339,7 +340,7 @@ impl SharedModule {
 
 /// Everything that a save writes and a load fills.
 ///
-/// The value takes about 14 KiB. A constant or a static holds the result of
+/// The value takes about 15 KiB. A constant or a static holds the result of
 /// [`new`](Self::new) without the temporary copies that a call at run time puts
 /// on the stack.
 ///
@@ -361,6 +362,7 @@ impl SharedModule {
 pub struct Project {
     song: Song,
     patches: [Patch; TRACKS],
+    chops: [Chops; TRACKS],
     shared: [SharedModule; SHARED_PLACES],
     settings: Settings,
     name: ProjectName,
@@ -379,6 +381,7 @@ impl Project {
         Self {
             song: Song::new(),
             patches: [const { Patch::new() }; TRACKS],
+            chops: [const { Chops::new() }; TRACKS],
             shared: [SharedModule::EMPTY; SHARED_PLACES],
             settings: Settings::new(),
             name: ProjectName::EMPTY,
@@ -408,6 +411,12 @@ impl Project {
         &self.patches
     }
 
+    /// Returns the chops of each track, of which only a sampler plays any.
+    #[must_use]
+    pub const fn chops(&self) -> &[Chops; TRACKS] {
+        &self.chops
+    }
+
     /// Returns the settings.
     #[must_use]
     pub const fn settings(&self) -> &Settings {
@@ -434,7 +443,8 @@ impl Project {
     }
 
     /// Changes the sound of a track, and removes the automation lanes whose parameter
-    /// goes away.
+    /// goes away. Choosing an instrument, even the same one again, or none also empties the
+    /// chops of the track.
     ///
     /// # Errors
     ///
@@ -445,8 +455,34 @@ impl Project {
         track: TrackIndex,
         change: &PatchChange,
     ) -> Result<(), PatchError> {
-        let patch = patch_of(&mut self.patches, track.number());
-        self.song.change_patch(track, patch, change)
+        let patch = of_track(&mut self.patches, track.number());
+        self.song.change_patch(track, patch, change)?;
+        if matches!(change, PatchChange::Module(Place::Instrument, _)) {
+            *self.chops_mut(track) = Chops::new();
+        }
+        Ok(())
+    }
+
+    /// Returns the chops of a track, for a change.
+    ///
+    /// The project does not know which instruments play chops, so every track takes them.
+    /// Only a save refuses a project with chops on a track without a sampler.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_engine::chops::Chop;
+    /// use vave_project::Project;
+    /// use vave_seq::TrackIndex;
+    ///
+    /// let mut project = Project::new();
+    /// let chop = Chop::new(2, 1000, 6000)?;
+    /// project.chops_mut(TrackIndex::new(1)?).set(7, Some(chop))?;
+    /// assert_eq!(project.chops()[1].get(7), Some(chop));
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    pub const fn chops_mut(&mut self, track: TrackIndex) -> &mut Chops {
+        of_track(&mut self.chops, track.number())
     }
 
     /// Returns the settings, for a change.
@@ -467,13 +503,19 @@ impl Project {
         for patch in &mut self.patches {
             patch.clone_from(PATCH);
         }
+        self.chops = [const { Chops::new() }; TRACKS];
         self.shared = [SharedModule::EMPTY; SHARED_PLACES];
         self.settings = Settings::new();
         self.name = ProjectName::EMPTY;
     }
 
     pub(crate) const fn patch_mut(&mut self, track: u8) -> &mut Patch {
-        patch_of(&mut self.patches, track)
+        of_track(&mut self.patches, track)
+    }
+
+    pub(crate) fn set_chop(&mut self, track: u8, number: u8, chop: Chop) {
+        let chops = of_track(&mut self.chops, track);
+        let _is_set = chops.set(number, Some(chop)).is_ok();
     }
 
     pub(crate) fn set_shared(&mut self, place: SharedPlace, module: SharedModule) {
@@ -491,8 +533,8 @@ impl Project {
     }
 }
 
-const fn patch_of(patches: &mut [Patch; TRACKS], track: u8) -> &mut Patch {
-    let [first, second, third, fourth] = patches;
+const fn of_track<T>(items: &mut [T; TRACKS], track: u8) -> &mut T {
+    let [first, second, third, fourth] = items;
     match track {
         0 => first,
         1 => second,

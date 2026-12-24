@@ -8,15 +8,15 @@
 
 ## Abstract
 
-A project is stored as a header of fixed layout and a body of tagged sections, each with its length. The body of the largest project takes 14,124 bytes, so 4 projects and one free place fit in 80 KiB. The firmware saves only when the user asks for it. A save writes to a free place, then programs the header, and then confirms it on a page of its own, so a power cut leaves the old project or the new one. A load checks every byte before it changes the open project, and refuses a project as a whole.
+A project is stored as a header of fixed layout and a body of tagged sections, each with its length. The body of the largest project takes 14,256 bytes, so 4 projects and one free place fit in 80 KiB. The firmware saves only when the user asks for it. A save writes to a free place, then programs the header, and then confirms it on a page of its own, so a power cut leaves the old project or the new one. A load checks every byte before it changes the open project, and refuses a project as a whole.
 
 ## 1. Introduction
 
-The owner decided on a project format that runs on the host (OD-2), 4 projects (OD-58), saving only on request and while playback is stopped (OD-18, OD-59), a list of projects at power-on (OD-60), and names for projects only (OD-61). The owner also decided what a project holds: 4 tracks (OD-4), 4 clips per track (OD-37), 4 scenes (OD-32, OD-56), notes with three values (OD-16), lanes with a phantom step (OD-15, OD-41), 4 modulators (OD-55), 32 connections, and 4 macros per track (OD-43), 3 inserts and shared sends (OD-6), a mixer and a master chain (OD-9), user tunings (OD-30) that each track selects (OD-45), and one random seed, frozen by default (OD-40).
+The owner decided on a project format that runs on the host (OD-2), 4 projects (OD-58), saving only on request and while playback is stopped (OD-18, OD-59), a list of projects at power-on (OD-60), and names for projects only (OD-61). The owner also decided what a project holds: 4 tracks (OD-4), 4 clips per track (OD-37), 4 scenes (OD-32, OD-56), notes with three values (OD-16), lanes with a phantom step (OD-15, OD-41), 4 modulators (OD-55), 32 connections, and 4 macros per track (OD-43), 3 inserts and shared sends (OD-6), a mixer and a master chain (OD-9), user tunings (OD-30) that each track selects (OD-45), and one random seed, frozen by default (OD-40), and 16 chops for a sampler (OD-91).
 
 Everything else here is a proposal. Section 3 of `docs/design/architecture.md` holds the decisions, and its Section 5 the proposals cited as PROP.
 
-These are out of scope: the instruments and effects themselves (`vave-engine`, specified in `docs/design/engine.md`), the code that erases and programs flash (`vave-hal`), the content of the sample area, settings of the unit that belong to no project, and the layout of the screens.
+These are out of scope: the instruments and effects themselves (`vave-engine`, specified in `docs/design/engine.md`), the code that erases and programs flash (`vave-hal`), the content of the sample area, and the layout of the screens.
 
 ## 2. Terminology
 
@@ -48,8 +48,11 @@ The type `Project` holds everything that a save writes and a load fills:
 | Name | `ProjectName`, new | At most 12 characters (Section 5.2) |
 | Clips, scenes, user tunings, seed | `Song` of `vave-seq` | 16 clips with their notes and lanes, 4 scenes, 4 user tunings, and the seed |
 | Sound of each track | 4 x `Patch` of `vave-mod` | The modules in their places (instrument, 3 inserts, note effects, and channel) with the base value of each parameter, 4 slots, and 32 connections. The channel holds the mixer settings, the send levels, and the 4 macros. The note effects hold the tuning, the key, and the mode of the track. |
+| Chops of each track | 4 x `Chops` of `vave-engine` | 16 chops, each with a recording, a start, and an end, or not set |
 | Settings | `Settings`, new | Tempo, swing grid and share, key and mode of the project, and launch quantization |
 | Shared modules | 8 x `SharedModule`, new | The mixer with the send effects, and later the master chain, as modules with up to 12 parameters each |
+
+The chops lie beside the `Patch`, because they are no parameters (Section 4.2.2 of `docs/design/engine.md`). Every track has room for them, although only a sampler plays them, so that the type needs no rule about instruments. Each choice of an instrument for a track empties its chops, as it removes the lanes of the old one. This is so even if the same sampler is chosen again.
 
 `Settings` is needed because `Song` does not hold these values. `Sequencer` takes them as commands, and its status returns the tempo, the swing, and the launch quantization, but the key and mode only as they apply to a track. After a load, the firmware calls `Sequencer::reset` and then sends the settings as commands.
 
@@ -68,9 +71,12 @@ This document does not choose instruments, effects, or parameters. It needs the 
 5. For each parameter that is added later, a default that leaves the sound of older projects as it was.
 6. A way to give CPU1 a whole `Patch` while the audio is silent, because a load replaces the `Patch` of every track.
 7. A defined behaviour for an empty place, and for a note that names no hit or chop.
-8. Later, the identity of the samples that a sampler or a drum kit uses. Question 5 in Section 10 of `docs/design/architecture.md` has to be answered first. Section identifiers `0x15`, `0x25`, `0x35`, and `0x45` are reserved for it.
+8. Numbers of recordings that never change their meaning, for the chops of a sampler and for the `Sample` parameters of a drum kit. Section 4.2.2 of `docs/design/engine.md` has the rule.
+9. A mark on each instrument that plays chops, which `Instrument::with_chops` sets in the catalogue.
 
-The first version stores only the value of each `Sample` parameter, which is `Off` or a number from 1 to 64 (Section 7.2 of `docs/design/engine.md`). If the sample set on the unit changes, the project opens without a warning and plays whatever recording now has that number. A number without a recording is silent. In the drum kit, the parameter can also be `Noise`, with the index 65, or one of the drum models from 66 to 80, which need no recording (OD-63, OD-93). The meaning of the other numbers of a hit then follows from the model, and their stored form stays the same, because no model turns a value into a choice (Section 7.2 of `docs/design/engine.md`).
+A project stores the numbers of its recordings and nothing else about them. A chop names one from 0 to 63, and the `Sample` of a drum hit is `Off`, a number from 1 to 64, `Noise` with the index 65, or one of the drum models from 66 to 80. `Noise` and the models need no recording (Section 7.2 of `docs/design/engine.md`, OD-63, OD-93). The meaning of the other numbers of a hit follows from the model, and their stored form stays the same, because no model turns a value into a choice.
+
+A project whose recording is missing still loads (proposal). This crate does not know the recordings, so it neither checks that one exists nor that it is long enough for a chop. The engine does that when a note plays: a missing recording is silent, and a chop ends at the latest with its recording. No project is thus lost because of a sample, and it plays completely again in a firmware that has the recording. The rejected alternative was to refuse such a project and to name the sample.
 
 ### 3.3. Features That Come Later
 
@@ -83,7 +89,8 @@ The first version stores only the value of each `Sample` parameter, which is `Of
 | FM, wavetable, and physical modelling (OD-13, OD-57), other inserts and filters (OD-7, OD-8) | New kinds in the catalogue |
 | Envelope follower (OD-44) and other modulators | A new `ModulatorKind` with its number |
 | More clips or scenes (OD-37) | Their numbers have room in the records. The size has to be calculated again. |
-| Sample references, chops, wavetables | The reserved section of each track |
+| Wavetables, and other data of an instrument | The reserved section of each track, `0x16` to `0x46` |
+| More chops, or more than 64 recordings | Their numbers have room in the record of a chop. The size has to be calculated again. |
 | Interface modes, performance effects (OD-34) | A new section |
 
 Tracks, clips, and scenes have no names (OD-61). The screen shows the instrument of a track and the number of a clip or a scene.
@@ -98,29 +105,30 @@ The largest body follows from the counts in `vave-seq` and `vave-mod`, with 4 sl
 | Shared modules | 8 x (3 + 12 x 2) | 216 | 27 |
 | User tunings | 4 x (1 + 12 x 2) | 100 | 0 |
 | Scenes | 4 x 7 | 28 | 28 |
-| Modules of the tracks | 4 x ((3 + 128 x 2) + 3 x (3 + 12 x 2) + (3 + 36 x 2) + (3 + 8 x 2)) | 1,736 | 544 |
+| Modules of the tracks | 4 x ((3 + 128 x 2) + 3 x (3 + 12 x 2) + (3 + 36 x 2) + (3 + 8 x 2)) | 1,736 | 552 |
 | Slots | 4 x 4 x (4 + 8 x 2 + 1 + 16 x 2) | 848 | 272 |
 | Connections | 4 x 32 x 7 | 896 | 224 |
 | Clip records | 16 x 6 | 96 | 48 |
 | Notes | 512 x 12 | 6,144 | 1,536 |
 | Lane records | 16 x 8 x 15 | 1,920 | 240 |
 | Lane values | 64 x 16 x 2 | 2,048 | 256 |
-| Section headers | 20 x 4 | 80 | 76 |
-| Body | | 14,124 | 3,263 |
-| Flash place, with 512 bytes for the pages of the header and the confirmation | | 14,636 | 3,775 |
+| Chops | 16 x 8 | 128 | 128 |
+| Section headers | 21 x 4 | 84 | 80 |
+| Body | | 14,256 | 3,403 |
+| Flash place, with 512 bytes for the pages of the header and the confirmation | | 14,768 | 3,915 |
 
-`Catalogue::new` calculates the largest body for the real modules. The slots above count the 8 parameters that a slot may have. The step modulator has the largest record of all kinds and only 5 parameters, so with otherwise full places the calculation gives 14,028 bytes.
+`Catalogue::new` calculates the largest body for the real modules. The slots above count the 8 parameters that a slot may have. The step modulator has the largest record of all kinds and only 5 parameters, so with otherwise full places the calculation gives 14,160 bytes. Only one track can have a sampler (OD-49), so the chops count once. With chops on all 4 tracks, the body would take 14,652 bytes and still fit.
 
 The typical project is an assumption, because no project exists yet. Its modules are those of `docs/design/engine.md`:
 
-- A sampler with 8 values, a drum kit with 127, and 2 synthesizers with 21 each. Each track has a filter with 4 values, a distortion with 3, and a channel with 8. The synthesizer tracks also have the 4 values of `MELODIC_EFFECTS`.
+- A sampler with 6 values and all 16 chops, a drum kit with 127, and 2 synthesizers with 24 each. Each track has a filter with 4 values, a distortion with 3, and a channel with 8. The synthesizer tracks also have the 4 values of `MELODIC_EFFECTS`.
 - 2 LFOs, 2 envelopes, and 8 connections per track.
 - 8 clips in all, each with 16 notes and 2 lanes of 8 values.
 - The mixer with 12 values, and no user tuning.
 
 The drum kit is the largest module of the first version. Its numbers go up to 126 and have 6 gaps, so its record takes 3 + 127 x 2 = 257 bytes for 121 parameters.
 
-A flash place has 4 sectors, which is 16,384 bytes, so its body can take 15,872. The largest body leaves 1,748 bytes. The name is in the header page and takes none of them. A flash place of 3 sectors would be too small, because its body could take only 11,776 bytes.
+A flash place has 4 sectors, which is 16,384 bytes, so its body can take 15,872. The largest body leaves 1,616 bytes. The name is in the header page and takes none of them. A flash place of 3 sectors would be too small, because its body could take only 11,776 bytes.
 
 The store has 5 flash places, for 4 projects (OD-58) and 1 free place. That is 20 sectors, or 80 KiB. A typical project fits in one sector. Section 7.2 of `docs/design/architecture.md` proposes a use for the other 16 KiB of the 96 KiB that were planned before.
 
@@ -131,7 +139,7 @@ If later counts exceed 15,872 bytes, these are the options, in the order in whic
 3. A larger store at the cost of samples or code. Five flash places of 5 sectors take 100 KiB. This changes the allow-list in Section 9.2 of `docs/design/device-access.md`, so the owner decides.
 4. Fewer projects. Four flash places of 5 sectors take 80 KiB and hold 3 projects.
 
-In RAM, `Project` takes about 14 KiB on the device: 10,240 bytes for `Song`, 4 x 944 for the `Patch` of each track, and about 260 for the rest. Saving and loading also need one `Patch` for checks. The buffers on the stack are in Section 9.
+In RAM, `Project` takes about 14.7 KiB on the device: 10,240 bytes for `Song`, 4 x 944 for the `Patch` and 4 x 192 for the chops of each track, and about 260 for the rest. Saving and loading also need one `Patch` for checks. The buffers on the stack are in Section 9.
 
 No buffer holds a whole project, so most of the room that Section 4 of `docs/design/sequencer.md` leaves free in the 48 KiB of the open project stays free.
 
@@ -207,9 +215,10 @@ Identifiers are strictly ascending, so none appears twice. The upper four bits a
 | `0x12`, `0x22`, `0x32`, `0x42` | Slots of a track | All slots are empty |
 | `0x13`, `0x23`, `0x33`, `0x43` | Connections of a track | There are none |
 | `0x14`, `0x24`, `0x34`, `0x44` | Clips of a track | All clips are empty |
-| `0x15`, `0x25`, `0x35`, `0x45` | Reserved for samples and other data of the instrument | |
+| `0x15`, `0x25`, `0x35`, `0x45` | Chops of a track | No chop is set |
+| `0x16`, `0x26`, `0x36`, `0x46` | Reserved for other data of the instrument, such as wavetables | |
 
-The order lets one pass check a track: a slot is known before a connection reads it, and a module before a lane moves its parameter.
+The order lets one pass check a track: a slot is known before a connection reads it, a module before a lane moves its parameter, and an instrument before its chops.
 
 A firmware refuses a project that has an unknown or a reserved section, or a newer format version. It does not skip the section, because the next save would then delete the data without telling the user. The copy in flash stays as it is, and a newer firmware can still open it.
 
@@ -226,10 +235,12 @@ Each record starts with its number, and the numbers in a section are strictly as
 | Modules | Place (1), kind (1), count n (1), n values (2 each) | 3 + 2 n |
 | Slots | Slot 0 to 3 (1), kind (1), scope (1), count n (1), n values (2 each). The step modulator adds the number of steps, 16 (1), and an amount per step (2 each). | 4 + 2 n, or 37 + 2 n |
 | Connections | Number 0 to 31 (1), source (1), scaling source or 0 (1), place of the target (1), parameter number of the target (1), amount (2) | 7 |
+| Chops | Number 0 to 15 (1), recording (1), start (3), end (3) | 8 |
 | Clips | Clip 0 to 3 (1), steps (1), step length (1), swing (1), number of notes (1), number of lanes (1), then the notes and the lanes | 6 + notes + lanes |
 | Note, in a clip | The 12 bytes of `Note::to_bytes`, in ascending order of step and then pitch byte | 12 |
 | Lane, in a clip | Lane 0 to 7 (1), place (1), parameter number (1), interpolation (1), phantom step (1), its own value or 0 (2), a bit per step (8), a value for each set bit in ascending order (2 each) | 15 + 2 per value |
 
+- The start and the end of a chop count samples of its recording. The end is the sample after the last one.
 - A clip that is missing has 16 steps of a sixteenth note, follows the swing, and is empty, as after `Edit::Clear`.
 - A tuning in equal temperament and a scene that changes nothing are empty items.
 - In the step bits of a lane, bit s modulo 8 of byte s / 8 stands for step s. Notes and values after the last step of a clip are stored too, because the `Song` keeps them.
@@ -289,6 +300,7 @@ The alternative of decoding straight into the open project needs no scratch memo
 | Slot | The number is 0 to 3, the kind exists, and the step modulator has 16 steps. |
 | Connection | `Patch::apply` accepts it, which checks the target, the slot order, and the 16 connections per voice |
 | Clip | At most 128 notes, 8 per step, and 8 lanes |
+| Chop | The instrument of the track plays chops, by its entry in the catalogue. The number is 0 to 15, the recording below 64, and the end at least 256 samples after the start. |
 | Lane | The parameter exists and is not `Fixed`, and no other lane of the clip moves it. `Song` does not check the first two, so this crate does. |
 | Pools | All clips together take at most 64 note chunks and 64 lane pages. A clip with n notes takes n / 8 chunks, rounded up. A lane takes a page for each group of 16 steps with a value. |
 | Later features | Micro-timing, repeats, and the seed mode have their neutral values: 0, `Repeats::ONCE`, and frozen |
@@ -312,12 +324,13 @@ A parameter that the project does not name takes its default. Every loop is boun
 | `UnknownModule`, `UnknownParameter` | This firmware does not have the kind of the module or slot, or the parameter number |
 | `TooManyTracks` | An instrument is on more tracks than it allows |
 | `RefusedModule`, `RefusedConnection`, `RefusedLane` | The item breaks a rule of `Patch` or of the lanes. For a module, that is a channel in the catalogue without the 4 macros, which `Catalogue::new` accepts. |
+| `RefusedChops` | The track has a section with chops, but no instrument that plays them |
 | `PoolFull` | The notes or the lane values do not fit in the pools |
 | `StepFull` | More than 8 notes are on a step |
 | `LaterFeature` | A field has a value that this firmware does not support yet |
 | `Unstable` | The two passes read different bytes |
 
-The first version does not check samples, because it stores only their numbers (Section 3.2). Once the section for samples exists, a project that needs a sample that the unit does not have is refused, and the screen names the sample (proposal). The fault `MissingSample` comes with it. Projects without that section keep the meaning of the bare numbers.
+The checks of a chop are those of `Chop::new` in `vave-engine`, so the format and the sampler have the same limits. No check asks whether a recording exists (Section 3.2).
 
 ## 7. Project Store
 
@@ -489,7 +502,7 @@ After two interruptions, a project can be lost, or an older version or a deleted
 - A completed save of another project can do the last damage, because it may erase the only sound copy.
 - An older version can come back even if the project was saved without a fault between the two interruptions.
 
-If both cuts come at a random moment of a save, the chance that the first hits step 7 and the second hits the zeros of step 1 is 1.70 / 45 x 1.70 / 45 = 0.14% for the typical project. For the largest one, it is 1.70 / 172 x 1.70 / 172 = 0.01% (calculated from Section 7.7). The weak bits then still have to change in the wrong order. A low battery or a failing sector makes such interruptions repeat, so they are not independent.
+If both cuts come at a random moment of a save, the chance that the first hits step 7 and the second hits the zeros of step 1 is 1.70 / 47 x 1.70 / 47 = 0.13% for the typical project. For the largest one, it is 1.70 / 172 x 1.70 / 172 = 0.01% (calculated from Section 7.7). The weak bits then still have to change in the wrong order. A low battery or a failing sector makes such interruptions repeat, so they are not independent.
 
 Accepting this gap is a proposal. Programming the confirmation again at the next start was rejected, because an interruption of that write could weaken a sound confirmation. The firmware reduces the risk instead (proposal): it starts no save and no deletion while the battery count is below a limit. It can read the count (Section 8 of `docs/research/hardware.md`), but no measurement says which count is safe, so the limit is question 9 in Section 12. Without a reading, it saves as usual.
 
@@ -499,7 +512,7 @@ The rejected alternative was to load an unconfirmed copy and also keep the old o
 
 `Store::scan` reads the 5 headers, their confirmations, and the CRC of each body with a valid header, and determines the state of each place. It writes nothing, so a power cut during the start changes nothing either. An unfinished copy needs no action at the start, because the next write cleans the store or uses its place.
 
-`Store::rescan` does the same and keeps what the store has remembered since the start: failed places, whether the cleaning has run, and the place that the last write completed. `Store::save` and `Store::delete` call it, and the firmware calls it before it shows the list again.
+`Store::rescan` does the same and keeps what the store has remembered since the start: failed places, old copies that an erase has not removed, whether the cleaning has run, and the place that the last write completed. `Store::save` and `Store::delete` call it, and the firmware calls it before it shows the list again.
 
 `Store::slot` reports each project slot as empty, ready, or damaged, and for the last two also the name. Two flags add what the store can know from the headers:
 
@@ -541,7 +554,13 @@ An erase that fails does not end the deletion, because the zeros of Section 7.2 
 - If it held an older copy of the same project, the deletion stops before it erases the newest one. Otherwise the older version could take its place, now or at a later start. The project is still there in its newest version, and its place stays in use.
 - In all other cases, the deletion erases the newest copy too. The place becomes free, unless it is a bad place itself, so the other projects can be saved again.
 
-The deletion remembers which places held an older copy, because a copy whose header reads as invalid after a failed erase can still come back. A new `Delete` does not know them and goes by the headers that it can read. If the header of such a copy reads as invalid by then, a second deletion erases the newest version too. It can end with `NotErased` or, if the zeros of its own reach the place, with `Done`. After `NotErased`, the older version may come back at a later start.
+The store remembers for each place whose copy an erase has not removed, because a copy whose header reads as invalid after a failed erase can still come back. The note stays until an erase of the place succeeds or zeros in it can be read back. Every deletion until the next start uses it, also after one that was dropped, so a second attempt stops with `NotErased` before it erases the newest version, too. A failed erase by a save leaves the same note.
+
+If a place that has not failed becomes free, for example after the deletion of another project, the next attempt writes a mark there and ends with `Done`. The mark is newer than each copy whose header the store can read.
+
+A known gap remains, because the notes hold the project slot of an old copy and not its sequence number. If the header of the newest copy reads as invalid after a failed erase, the numbering goes on from the highest number that is still readable, or starts again at 1. A mark, or a new save in the slot, can then get a number that is not above that of the old copy, although it ends with `Done`. If the old copy reads as valid at a later start, it wins, and the deleted project or the older version is back. The next change of the store is to close this gap within a session by remembering the number as well.
+
+After a restart, the store has no notes and goes by the headers that it can read. If the header of an old copy reads as invalid by then, a deletion erases the newest version too. It can end with `NotErased` or, if the zeros of its own reach the place, with `Done`. After `NotErased`, the older version may come back at a later start. A note in flash would need a write of its own, and this design does without it.
 
 A deletion has errors of its own, because `NoGoodPlace` would have another meaning here than for a save:
 
@@ -581,7 +600,7 @@ The hardware layer has these duties:
 - `erase` and `program` return only when the chip has finished or a timeout has passed, and their code and data are in RAM (HW-3 and HW-5 in Section 9 of `docs/rust-coding-standards.md`).
 - After a write, `bytes` returns what the flash holds, and not stale cache lines. The slice may point into the window through which the chip reads flash. No slice lives during a write, because `erase` and `program` borrow the flash as mutable.
 
-With the figures of Section 4.2 of `docs/research/hardware.md`, 18 ms per sector and 1.70 ms per page, the largest project takes 4 x 18 + 59 x 1.70 = 172 ms to write, and the typical one 18 + 16 x 1.70 = 45 ms (calculated). These times are for erasing and programming alone, with the zeros of step 1. A call of `step` that erases sector 0 also programs the zeros and takes 19.7 ms (calculated). The first save after a start takes up to 5 x (18 + 1.70) = 99 ms more for the cleaning (calculated).
+With the figures of Section 4.2 of `docs/research/hardware.md`, 18 ms per sector and 1.70 ms per page, the largest project takes 4 x 18 + 59 x 1.70 = 172 ms to write, and the typical one 18 + 17 x 1.70 = 47 ms (calculated). These times are for erasing and programming alone, with the zeros of step 1. A call of `step` that erases sector 0 also programs the zeros and takes 19.7 ms (calculated). The first save after a start takes up to 5 x (18 + 1.70) = 99 ms more for the cleaning (calculated).
 
 Both data sheets give a page of 256 bytes. Their times are typical and maximum values (page 11 of [P25Q80H] and page 53 of [UC25HQ80]):
 
@@ -593,7 +612,7 @@ Both data sheets give a page of 256 bytes. Their times are typical and maximum v
 
 The erase time used here is above both typical values, below the maximum of the P25Q80H, and above that of the UC25HQ80. The page time lies within the range of both chips. With the largest values of the table, 20 and 3 ms, the largest project takes 257 ms without the cleaning, and the longest call 23 ms (calculated). Question 5 in Section 12 asks whether the data sheets fit the chips of the FM-1.
 
-Encoding, checking, and calculating the CRCs take additional time. The encoder produces the whole body again for each part, which is a page or, for the check before a save, 1,024 bytes. For the largest project with its body of 14,124 bytes, that is about 0.8 MB for the 56 pages and 0.2 MB for the check (calculated).
+Encoding, checking, and calculating the CRCs take additional time. The encoder produces the whole body again for each part, which is a page or, for the check before a save, 1,024 bytes. For the largest project with its body of 14,256 bytes, that is about 0.8 MB for the 56 pages and 0.2 MB for the check (calculated).
 
 The check before a save is one step. On a computer, it took 2.6 ms for the largest project, and a step that programs a page of the body took 0.13 to 0.4 ms, on 2026-12-23 with overflow checks. The check thus takes about as long as 20 pages. It is not spread over several steps, because it runs before the first write, where nothing is at risk. No figure for the cycles on the unit exists, so this document gives no time for it. A test on the unit measures the whole save and its longest step in M5.
 
@@ -656,10 +675,12 @@ impl Project {
     pub const fn set_name(&mut self, name: ProjectName);
     pub const fn song(&self) -> &Song;
     pub const fn patches(&self) -> &[Patch; TRACKS];
+    pub const fn chops(&self) -> &[Chops; TRACKS];
     pub const fn settings(&self) -> &Settings;
     pub const fn shared(&self) -> &[SharedModule; SHARED_PLACES];
     pub fn edit_song(&mut self, edit: &Edit) -> Result<(), EditError>;
     pub fn change_patch(&mut self, track: TrackIndex, change: &PatchChange) -> Result<(), PatchError>;
+    pub const fn chops_mut(&mut self, track: TrackIndex) -> &mut Chops;
     pub const fn settings_mut(&mut self) -> &mut Settings;
     pub const fn shared_mut(&mut self) -> &mut [SharedModule; SHARED_PLACES];
 }
@@ -669,6 +690,10 @@ impl ProjectName {
 }
 impl Catalogue {
     pub const fn new(modules: ModuleLists) -> Result<Self, CatalogueError>;
+}
+impl Instrument {
+    pub const fn new(module: &'static ModuleDescriptor, tracks: usize) -> Self;
+    pub const fn with_chops(self) -> Self;
 }
 impl<'a> StoredCopy<'a> {
     pub fn read(place: &'a [u8; PLACE_BYTES]) -> Option<Self>;
@@ -705,7 +730,8 @@ impl DamagedCopy {
 - `StoredCopy` and `write_copy` turn a flash place in RAM into a project and back, without the store. The host tests and the emulator check use them, and the store reads each place through `StoredCopy`. The result `true` of `write_copy` says only that the body fits. A `Project` can hold things that no load takes, such as a module outside the catalogue, so only `StoredCopy::check` shows whether a copy loads.
 - `change_patch` removes the lanes of a module that goes away, as `Song::change_patch` does. The firmware cannot reach a patch of a project in another way, so no change of the sound leaves a lane without its parameter.
 - `edit_song` accepts a lane for a parameter that no module of the track has, because a `Song` does not know the patches. The first step of a save then ends with `Refused` and writes nothing. The firmware therefore adds lanes only for parameters that `Patch::descriptor` knows.
-- `ModuleLists` holds the instruments with the number of tracks that may use each, the inserts, the note effects, the channels, and a list for each shared place.
+- `chops_mut` works for every track, because a `Project` does not know which instruments play chops. The first step of a save ends with `Refused` if a track without such an instrument has a chop. The firmware therefore offers chops only on a track with a sampler.
+- `ModuleLists` holds the instruments with the number of tracks that may use each and whether it plays chops, the inserts, the note effects, the channels, and a list for each shared place.
 - `Catalogue::new` refuses a list with two equal kinds, a parameter number of 255, a module that does not fit in its place, and lists whose largest body exceeds 15,872 bytes. A constant evaluates it, so such a catalogue stops the compiler.
 - Section 7.2 says when `Store::save` returns `AlreadySaved`, and Section 7.5 when `Store::delete` returns `None`.
 - `Progress` is `Working` or `Done`. The store updates the states of its places with `Done`, in `rescan`, and during the cleaning. Section 7.2 says which copy is current after a `Save` that failed or was dropped.
@@ -714,7 +740,7 @@ impl DamagedCopy {
 - `into_flash` gives up what the store has remembered since the start. Only a new `scan` can use the flash again.
 - After a `Save` or a `Delete` has ended, `step` returns the same result again and writes nothing.
 
-The crate depends on `vave-seq` and `vave-mod` and not on `vave-engine`, because the firmware passes the catalogue. A `Project` belongs in a static, since a function that creates one at run time puts copies on the stack.
+The crate depends on `vave-seq`, on `vave-mod`, and for the types `Chop` and `Chops` on `vave-engine`. The rejected alternative was a chop type of its own, whose limits could differ from those of the sampler. The tables of the modules still come from the firmware in the catalogue. A `Project` belongs in a static, since a function that creates one at run time puts copies on the stack.
 
 Saving and loading run on the main stack, which Section 7.1 of `docs/design/architecture.md` sizes and Section 11.1 of `docs/design/engine.md` divides. The crate uses these buffers on it:
 
@@ -791,7 +817,7 @@ These properties hold in every state:
 - With damage, no other project than the damaged one changes. The newest confirmed copy of the damaged one, if its body is damaged, stays as it is until a save or a deletion of the same slot, or one with `replace`.
 - A save or a deletion after `Done` that repeats the last one writes nothing, unless the deletion had to erase.
 
-The test normalizes the sequence numbers and the order of the project slots, so that the number of states is finite. It fails if it reaches a limit on the states before it has visited all.
+The test normalizes the sequence numbers and the order of the project slots, so that the number of states is finite. A project slot that the store has a note about keeps its place in the order. It fails if it reaches a limit on the states before it has visited all.
 
 | Search | States | Recipe |
 | --- | --- | --- |
@@ -805,14 +831,16 @@ This project ran the large searches on 2026-12-24, with these results:
 
 | Project slots | Fault | States | Result |
 | --- | --- | --- | --- |
-| 3 | An interruption | 1,666,405 | All visited, every property holds |
+| 3 | An interruption | 1,676,265 | All visited, every property holds |
 | 3 | Damage | 3,041,859 | The same |
-| 3 | A bad place | 537,697 | The same |
-| 3 | A bad place and an interruption together | 9,032,663 | The same |
-| 4 | An interruption | 2,347,595 | The same |
+| 3 | A bad place | 547,557 | The same |
+| 3 | A bad place and an interruption together | 9,323,158 | The same |
+| 4 | An interruption | 2,349,215 | The same |
 | 4 | Damage | 1,262,160 | The same |
-| 4 | A bad place | 183,685 | The same |
-| 4 | A bad place and an interruption together | 7,892,856 | All that sequences of up to 8 operations reach, every property holds |
+| 4 | A bad place | 185,305 | The same |
+| 4 | A bad place and an interruption together | 7,892,856 | All that sequences of up to 8 operations reach, every property holds, with an earlier store |
+
+The row marked "with an earlier store" is from before the store kept its notes about old copies between operations. This search has not yet finished with the present store.
 
 An operation is a save, a deletion, a start, or a fault that hits between them. The last search did not reach its end, so longer sequences with 4 project slots are not covered. The test stops at the same limit.
 
@@ -828,6 +856,8 @@ These sequences are also named tests. A, B, and the numbers stand for projects a
 | `bad_only_free_place` | With 4 projects, every erase in the free place fails. Save A, delete B, and save A again. | `NoGoodPlace`, then B is deleted by erasing without an attempt to write a mark, then A is saved |
 | `bad_place_with_old_copy` | Save A at 0, B, C, and D at 1 to 3, and A at 4. From then on, each erase of place 0 fails. Delete A, and start with any reading of place 0. In a second case, a later program of the zeros reports an error. | A is deleted and stays empty. In the second case, the deletion ends with `NotErased` and not with `Done`. |
 | `dead_place_with_old_copy` | The same copies. From then on, every erase and program in place 0 fails and changes nothing. Delete A. | `NotErased`, and A opens in its newest version, also after a start |
+| `weak_old_copy_and_more_deletions` | The same as `weak_old_copy` without the start. Delete A several times, then drop a deletion, and delete A again. Delete B, and then A. | `NotErased` each time, and A opens in its newest version. After the deletion of B, A gets a mark in the place of B and stays empty. |
+| `failed_erase_of_the_newest_copy_is_repeated` | With 4 projects, every write in the free place and in that of A fails. Delete A. Then the place of A works again. Delete A. | `NotErased`, and A stays. Then `NotErased` for the free place, and A is empty. |
 | `weak_old_copy`, `old_copy_under_ignored_programs` | The same copies. In place 0, each erase fails and leaves weak bits, and no zeros reach the place. In the second test, the programs report a success. Delete A, and start with the copy at 0 valid. | `NotErased`, and A opens in its newest version |
 | `drop_after_zeros_that_do_not_hold` | Save A at 0. Cut the next save of A at 1 in step 7, and start with an invalid confirmation. Zeros over the header at 1 now hold only until the next start. Save A again, and drop the save after each number of steps in turn. Start with every weak bit at 1 as before the zeros, and save B. Start with the header or the confirmation at 1 invalid, if it is still weak. | A always opens in one of its versions |
 | `drop_after_failed_erase` | Save A at 0. Cut the next save of A at 1 in step 7, and start with an invalid confirmation. From then on, every erase of place 1 fails. Save A again, and drop the save right after the failed erase. Start, and save B. | A opens as the version of place 0 |
@@ -855,7 +885,7 @@ The first playable version has the list with all 4 projects (proposal). The stor
 
 Questions for the owner:
 
-1. Once projects store the identity of their samples, is it right that the unit refuses a project whose sample is missing, and names the sample? This is the proposal. The alternative is to open the project with that track silent. How samples get onto the unit is question 5 in Section 10 of `docs/design/architecture.md`.
+1. Is it right that a project with a missing recording opens, and that only the notes of that recording are silent (Section 3.2)? This is the proposal. The alternative is to refuse the project and to name the recording. How samples get onto the unit is question 5 in Section 10 of `docs/design/architecture.md`.
 2. Is it right that an older firmware refuses a project that a newer one saved? This is the proposal. The alternative is to open it without the unknown parts, which the next save would delete.
 3. May stored test projects be lost until version 1 is fixed (Section 8)? This is the proposal.
 4. Do the allowed characters of a name (Section 5.2), the messages after a save (Section 7.2), and the content of the list (Section 7.8) suit the owner?
@@ -894,7 +924,7 @@ The crate has no Cargo features and supports the host and the device.
 | Damaged newest copy | The older copy opens, if it still exists, and the screen says so | Save again |
 | Two interruptions | In rare cases, a project is lost, or an older version or a deleted project comes back (Section 7.3) | A lost project cannot be recovered. Delete a project that came back. |
 | `DamagedCopy` | Nothing is saved or deleted, because the only room holds a damaged newer version of another project | Agree to replace that version, or keep it and delete another project |
-| `NotErased` | A place with an old copy takes neither an erase nor zeros. The project is still there if the old copy was an older version of it, and otherwise it may come back after a restart (Section 7.5). | Delete it again. If the place stays bad, the project may never be deleted for good. A second attempt can remove the newest version, and an older one may then come back after a restart. |
+| `NotErased` | A place with an old copy takes neither an erase nor zeros. The project is still there if the old copy was an older version of it, and otherwise it may come back after a restart (Section 7.5). | Delete it again. Until the next restart, that cannot bring back an older version. If the place stays bad, the project may never be deleted for good. An attempt after a restart can remove the newest version, and an older one may then come back at a later start. |
 | No intact copy | The project slot shows as damaged, and its bytes stay | Try again after a restart, or delete or replace the project |
 | Bad flash place | After a failed erase in the cleaning, the save uses another place. If a write fails later, that save fails and the next one uses another place. If no other place is free, every save fails with `NoGoodPlace`. | Save again, or delete another project to make room |
 | Refused project | The open project stays, and the screen shows the fault | A firmware that knows the content |

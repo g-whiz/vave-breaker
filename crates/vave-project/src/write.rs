@@ -1,3 +1,4 @@
+use vave_engine::chops::Chops;
 use vave_mod::{
     ConnectionIndex, Curve, Descriptor, LaneIndex, ModulatorKind, ModuleDescriptor, Norm,
     ParameterIndex, Patch, Place,
@@ -103,7 +104,8 @@ fn write(project: &Project, sink: &mut dyn Sink) {
     });
     section(sink, Section::Tunings, &|sink| tunings(sink, song));
     section(sink, Section::Scenes, &|sink| scenes(sink, song));
-    for (track, patch) in TrackIndex::all().zip(project.patches()) {
+    let tracks = project.patches().iter().zip(project.chops());
+    for (track, (patch, chops)) in TrackIndex::all().zip(tracks) {
         section(sink, Section::Modules(track), &|sink| modules(sink, patch));
         section(sink, Section::Slots(track), &|sink| slots(sink, patch));
         section(sink, Section::Connections(track), &|sink| {
@@ -113,6 +115,9 @@ fn write(project: &Project, sink: &mut dyn Sink) {
             for index in ClipIndex::all() {
                 clip(sink, patch, index, song.clip(ClipId::new(track, index)));
             }
+        });
+        section(sink, Section::Chops(track), &|sink| {
+            self::chops(sink, chops);
         });
     }
 }
@@ -255,6 +260,17 @@ fn address(patch: &Patch, parameter: ParameterIndex) -> [u8; 2] {
     match (place, patch.descriptor(parameter)) {
         (Some(place), Some(descriptor)) => [code::place_code(place), descriptor.number()],
         _ => [u8::MAX; 2],
+    }
+}
+
+fn chops(sink: &mut dyn Sink, chops: &Chops) {
+    let numbers = (0..=u8::MAX).take(Chops::COUNT);
+    for (number, chop) in numbers.filter_map(|number| Some((number, chops.get(number)?))) {
+        sink.put(&[number, chop.recording()]);
+        for sample in [chop.start(), chop.end()] {
+            let [low, middle, high, _] = sample.to_le_bytes();
+            sink.put(&[low, middle, high]);
+        }
     }
 }
 

@@ -38,6 +38,8 @@ pub enum LoadFault {
     RefusedConnection,
     /// The clip does not take the automation lane.
     RefusedLane,
+    /// The track has chops, but no instrument that plays them.
+    RefusedChops,
     /// The notes or the values of lanes do not fit in the song.
     PoolFull,
     /// More than 8 notes are on a step.
@@ -68,6 +70,7 @@ impl core::fmt::Display for LoadFault {
             Self::RefusedModule => "refused module",
             Self::RefusedConnection => "refused connection",
             Self::RefusedLane => "refused automation lane",
+            Self::RefusedChops => "chops without a sampler",
             Self::PoolFull => "too many notes or values",
             Self::StepFull => "too many notes on a step",
             Self::LaterFeature => "feature of a newer firmware",

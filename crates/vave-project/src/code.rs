@@ -201,6 +201,7 @@ pub(crate) enum Section {
     Slots(TrackIndex),
     Connections(TrackIndex),
     Clips(TrackIndex),
+    Chops(TrackIndex),
 }
 
 impl Section {
@@ -214,6 +215,7 @@ impl Section {
             Self::Slots(track) => Self::track_code(track) | 2,
             Self::Connections(track) => Self::track_code(track) | 3,
             Self::Clips(track) => Self::track_code(track) | 4,
+            Self::Chops(track) => Self::track_code(track) | 5,
         }
     }
 
@@ -228,6 +230,7 @@ impl Section {
             (_, 2) => Self::Slots(track()?),
             (_, 3) => Self::Connections(track()?),
             (_, 4) => Self::Clips(track()?),
+            (_, 5) => Self::Chops(track()?),
             _ => return None,
         })
     }
@@ -238,7 +241,8 @@ impl Section {
             Self::Modules(track)
             | Self::Slots(track)
             | Self::Connections(track)
-            | Self::Clips(track) => Some(track),
+            | Self::Clips(track)
+            | Self::Chops(track) => Some(track),
         }
     }
 

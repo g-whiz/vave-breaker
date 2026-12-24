@@ -51,6 +51,8 @@ pub(crate) fn assert_same(first: &Project, second: &Project) {
     }
     for (track, patches) in TrackIndex::all().zip(first.patches().iter().zip(second.patches())) {
         assert_same_patch(patches.0, patches.1);
+        let position = usize::from(track.number());
+        assert_eq!(first.chops()[position], second.chops()[position]);
         for index in ClipIndex::all() {
             let id = ClipId::new(track, index);
             assert_same_clip(patches.0, first_song.clip(id), second_song.clip(id));

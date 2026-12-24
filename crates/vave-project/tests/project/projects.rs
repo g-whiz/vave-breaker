@@ -1,3 +1,4 @@
+use vave_engine::chops::{Chop, Chops};
 use vave_mod::{
     Access, Connection, ConnectionIndex, InsertIndex, Interpolation, LaneIndex, MacroIndex,
     Modulator, ModulatorKind, ModuleDescriptor, Norm, PatchChange, Place, Scope, SlotIndex, Source,
@@ -13,7 +14,7 @@ use vave_seq::{
 
 use crate::{
     compare::places,
-    modules::{BREAKS, CHANNEL, FILTER, KIT, MIXER, MUTE, RHYTHM, SYNTHESIZER},
+    modules::{CHANNEL, FILTER, KIT, MIXER, MUTE, RHYTHM, SAMPLER, SYNTHESIZER},
     random::Random,
     raw::{body_of, stored},
 };
@@ -39,7 +40,7 @@ pub(crate) fn note(on: u8, number: u8) -> Note {
     Note::new(step(on), NoteLength::new(240).unwrap(), pitch)
 }
 
-fn insert(number: u8) -> Place {
+pub(crate) fn insert(number: u8) -> Place {
     Place::Insert(InsertIndex::new(number).unwrap())
 }
 
@@ -83,6 +84,32 @@ fn set_values(project: &mut Project, random: &mut Random) {
             shared.set(descriptor.number(), random.norm()).unwrap();
         }
     }
+}
+
+pub(crate) fn set_chop(project: &mut Project, on: u8, number: u8, chop: Chop) {
+    project
+        .chops_mut(track(on))
+        .set(number, Some(chop))
+        .unwrap();
+}
+
+/// Sets every chop, the first and the last one to the limits of their values.
+pub(crate) fn fill_chops(project: &mut Project, on: u8) {
+    let count = u8::try_from(Chops::COUNT).unwrap();
+    for number in 0..count {
+        let start = u32::from(number) * 70_000;
+        let chop = Chop::new(4 * number, start, start + 1_000);
+        set_chop(project, on, number, chop.unwrap());
+    }
+    let last = Chop::new(63, Chop::MAX_END - Chop::MIN_SAMPLES, Chop::MAX_END);
+    set_chop(project, on, count - 1, last.unwrap());
+    set_chop(project, on, 0, Chop::new(0, 0, Chop::MIN_SAMPLES).unwrap());
+}
+
+fn random_chop(random: &mut Random) -> Chop {
+    let start = random.below(1 << 23);
+    let end = start + Chop::MIN_SAMPLES + random.below(1 << 23);
+    Chop::new(random.byte_below(64), start, end.min(Chop::MAX_END)).unwrap()
 }
 
 fn set_steps(project: &mut Project, on: u8, number: u8, random: &mut Random) {
@@ -193,7 +220,7 @@ pub(crate) fn typical() -> Project {
     edit(&mut project, Edit::Seed(0x1234_5678));
     let last = UserTuningIndex::new(3).unwrap();
     edit(&mut project, Edit::Tuning(last, random_tuning(random)));
-    for (on, instrument) in (0..).zip([&BREAKS, &KIT, &SYNTHESIZER, &KIT]) {
+    for (on, instrument) in (0..).zip([&SAMPLER, &KIT, &SYNTHESIZER, &KIT]) {
         add_module(&mut project, on, Place::Instrument, instrument);
         add_module(&mut project, on, insert(0), &FILTER);
         add_module(&mut project, on, insert(2), &MUTE);
@@ -226,6 +253,14 @@ pub(crate) fn typical() -> Project {
             }
             add_lane(&mut project, id, random);
         }
+    }
+    for number in [1, 2, 9] {
+        set_chop(
+            &mut project,
+            0,
+            number,
+            random_chop(&mut Random::new(number.into())),
+        );
     }
     add_module(&mut project, 2, Place::NoteEffects, &MELODIC_EFFECTS);
     let settings = ClipSettings::new(
@@ -270,7 +305,7 @@ pub(crate) fn varied() -> Project {
         .with_mode(Key::new(11).unwrap(), Mode::Phrygian)
         .with_quantization(LaunchQuantization::Sixteenth);
     project.shared_mut()[7] = SharedModule::new(&MUTE).unwrap();
-    let instruments = [&SYNTHESIZER, &KIT, &BREAKS, &KIT];
+    let instruments = [&SYNTHESIZER, &KIT, &SAMPLER, &KIT];
     for (on, instrument) in (0..).zip(instruments) {
         add_module(&mut project, on, Place::Instrument, instrument);
         for number in 0..3 {
@@ -289,6 +324,7 @@ pub(crate) fn varied() -> Project {
             vary_clip(&mut project, on, place, random);
         }
     }
+    fill_chops(&mut project, 2);
     let modes = [Mode::Dorian, Mode::Blues, Mode::Rast];
     for (scene, mode) in SceneIndex::all().zip(modes) {
         let key = Key::new(5 + scene.number()).unwrap();
@@ -455,7 +491,7 @@ pub(crate) fn random(seed: u32) -> Project {
             edit(&mut project, Edit::SceneMode(scene, mode));
         }
     }
-    let instruments = [&BREAKS, &KIT, &SYNTHESIZER, &KIT];
+    let instruments = [&SAMPLER, &KIT, &SYNTHESIZER, &KIT];
     for (on, instrument) in (0..).zip(instruments) {
         random_track(&mut project, on, instrument, share, random);
     }
@@ -483,6 +519,13 @@ fn random_track(
 ) {
     if random.chance(share) {
         add_module(project, on, Place::Instrument, instrument);
+        if instrument == &SAMPLER {
+            for number in 0..16 {
+                if random.chance(share) {
+                    set_chop(project, on, number, random_chop(random));
+                }
+            }
+        }
     }
     for number in 0..3 {
         if random.chance(share) {

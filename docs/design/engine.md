@@ -177,6 +177,7 @@ With equal parts, the attack of an early hit therefore belongs to the part befor
 - `Chops` takes 192 bytes.
 - `Chop::new` refuses a chop with fewer than 256 samples, with its end before its start, or with an end above 2^24 - 1. Chops may overlap, and a change of one changes no other.
 - The recordings that a chop can name are the breaks of the firmware, counted from 0, at most 64.
+- The number of a recording is fixed and is never used again for another one, because projects store it. This rule covers the numbers of chops and those of the parameter `Sample` in the drum kit (Section 7.2). A new recording comes at the end. A removed one leaves a placeholder under its number: a recording with one block of silence in the format of its instrument, because `Recording::new` refuses one without samples (proposal). It takes 192 bytes for a break and 256 for a drum hit.
 
 `Sampler::note_on` decides from the chop what the note does:
 
@@ -1064,7 +1065,7 @@ A whole patch needs several hundred single changes, and the track would play a m
 
 The firmware loads the patch of at most one track per block, because preparing the targets makes that tick expensive.
 
-The limits of OD-49 and OD-52 concern several tracks, which the engine renders independently. The function `check_instruments` takes the kinds of the 4 tracks and returns an error for a second sampler or a third drum kit. The firmware calls it before each change of an instrument. `vave-project` does not depend on this crate and does not call it. It checks the same limits in each load and save, against the catalogue that the firmware builds with `SAMPLER_TRACKS` and `DRUM_TRACKS` (Section 3.2 of `docs/design/project-format.md`).
+The limits of OD-49 and OD-52 concern several tracks, which the engine renders independently. The function `check_instruments` takes the kinds of the 4 tracks and returns an error for a second sampler or a third drum kit. The firmware calls it before each change of an instrument. `vave-project` does not call it, although it takes `Chop` and `Chops` from this crate. It checks the same limits in each load and save, against the catalogue that the firmware builds with `SAMPLER_TRACKS` and `DRUM_TRACKS` (Section 3.2 of `docs/design/project-format.md`).
 
 ## 10. Faults
 

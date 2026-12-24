@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// Returns the content of a section, after a check that the project loads.
-fn section(project: &Project, code: u8) -> Vec<u8> {
+pub(crate) fn section(project: &Project, code: u8) -> Vec<u8> {
     let bytes = stored(project);
     load(&bytes).unwrap();
     let mut rest = body_of(&bytes);

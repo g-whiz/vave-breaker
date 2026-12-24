@@ -248,6 +248,51 @@ fn weak_old_copy() {
     assert_eq!(name(&unit, 0), "New");
 }
 
+/// Later deletions in the same session, which cannot see the old copy any more. Other
+/// projects can still be deleted, and one that works makes room for a deletion mark.
+#[test]
+fn weak_old_copy_and_more_deletions() {
+    let mut unit = full_with_old_copy();
+    let old = unit.place(0).clone();
+    unit.break_places(vec![0]);
+    unit.refuse_programs(vec![0]);
+    for _ in 0..3 {
+        assert_eq!(unit.delete(0), Err(DeleteError::NotErased));
+        assert!(StoredCopy::read(unit.place(0)).is_none());
+        assert_eq!(name(&unit, 0), "New");
+    }
+    unit.delete_partly((0, None), 4).unwrap();
+    assert_eq!(unit.delete(0), Err(DeleteError::NotErased));
+
+    let mut repaired = unit.clone();
+    repaired.break_places(Vec::new());
+    repaired.refuse_programs(Vec::new());
+    repaired.delete(0).unwrap();
+    assert!(is_empty(&repaired, 0));
+
+    assert_eq!(unit.delete(1), Err(DeleteError::NotErased));
+    assert!(is_empty(&unit, 1));
+    assert_eq!(name(&unit, 0), "New");
+    unit.delete(0).unwrap();
+    unit.start_as(&[(0, &old)]);
+    assert!(StoredCopy::read(unit.place(0)).is_some());
+    let shown = [2, 3].map(|number| name(&unit, number));
+    assert_eq!(shown, ["C", "D"]);
+    assert!(is_empty(&unit, 0));
+}
+
+/// A deletion that fails at the only copy of the project can be repeated.
+#[test]
+fn failed_erase_of_the_newest_copy_is_repeated() {
+    let mut unit = with_projects(&[(0, "A"), (1, "B"), (2, "C"), (3, "D")]);
+    unit.kill_places(vec![0, 4]);
+    assert_eq!(unit.delete(0), Err(DeleteError::NotErased));
+    assert_eq!(name(&unit, 0), "A");
+    unit.kill_places(vec![4]);
+    assert_eq!(unit.delete(0), Err(DeleteError::NotErased));
+    assert!(is_empty(&unit, 0));
+}
+
 /// The same with programs in the bad place that report a success and change nothing.
 #[test]
 fn old_copy_under_ignored_programs() {

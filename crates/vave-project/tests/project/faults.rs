@@ -154,7 +154,7 @@ fn content_after_the_settings_is_refused() {
 
 #[test]
 fn sections_that_no_version_1_has_are_refused() {
-    for code in [0, 5, 0x0f, 0x10, 0x15, 0x45, 0x51, 0xf4, 0xff] {
+    for code in [0, 5, 0x0f, 0x10, 0x16, 0x46, 0x51, 0xf4, 0xff] {
         let error = error(&with(code, &[]));
         let expected = (LoadFault::UnknownSection, Some((code, 16)));
         assert_eq!((error.fault(), error.place()), expected);
@@ -317,6 +317,50 @@ fn modules_and_parameters_that_do_not_exist_are_refused() {
         after_filter(0x14, &empty_place),
         LoadFault::UnknownParameter
     );
+}
+
+/// The chops of a track with the sampler.
+fn chops(content: &[u8]) -> Result<(), (LoadFault, usize)> {
+    let mut sections = with(0x11, &[0, 1, 0]);
+    sections.push((0x15, content.to_vec()));
+    let result = load(&Image::new(body(&sections)).bytes());
+    result.map(|_| ()).map_err(|error| {
+        let (section, offset) = error.place().unwrap();
+        assert_eq!(section, 0x15);
+        (error.fault(), usize::from(offset) - 27)
+    })
+}
+
+#[test]
+fn chops_outside_their_limits_are_refused() {
+    assert_eq!(chops(&[15, 63, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xff]), Ok(()));
+    let range = |offset| Err((LoadFault::Range, offset));
+    assert_eq!(chops(&[16, 0, 0, 0, 0, 0, 1, 0]), range(0));
+    assert_eq!(chops(&[0, 64, 0, 0, 0, 0, 1, 0]), range(1));
+    for (start, end) in [(0, 255), (0, 0), (1, 256), (1000, 999), (0xff_ffff, 0)] {
+        let [start, end]: [[u8; 4]; 2] = [start, end].map(u32::to_le_bytes);
+        let record = [&[0, 0], &start[..3], &end[..3]].concat();
+        assert_eq!(chops(&record), range(5));
+    }
+    let chop = [3, 0, 0, 0, 0, 0, 1, 0];
+    assert_eq!(chops(&chop.repeat(2)), Err((LoadFault::Order, 8)));
+    assert_eq!(chops(&chop[..7]), Err((LoadFault::Truncated, 5)));
+}
+
+#[test]
+fn chops_on_a_track_without_a_sampler_are_refused() {
+    let chop = [0, 0, 0, 0, 0, 0, 1, 0];
+    let without_modules = error(&with(0x15, &chop));
+    let expected = (LoadFault::RefusedChops, Some((0x15, 16)));
+    assert_eq!((without_modules.fault(), without_modules.place()), expected);
+    for module in [[0, 0, 0], [0, 7, 0], [1, 4, 0]] {
+        let mut sections = with(0x11, &module);
+        sections.push((0x15, chop.to_vec()));
+        assert_eq!(error(&sections).fault(), LoadFault::RefusedChops);
+    }
+    let mut sections = with(0x11, &[0, 1, 0]);
+    sections.push((0x25, chop.to_vec()));
+    assert_eq!(error(&sections).fault(), LoadFault::RefusedChops);
 }
 
 #[test]

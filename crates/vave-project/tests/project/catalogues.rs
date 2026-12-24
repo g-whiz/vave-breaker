@@ -1,7 +1,7 @@
 use vave_mod::{Curve, Descriptor, MACRO_PARAMETERS, ModuleDescriptor, ModuleKind, Norm, Unit};
 use vave_project::{Catalogue, CatalogueError, Instrument, ModuleLists};
 
-use crate::modules::{BREAKS, CATALOGUE, CHANNEL, FILTER, KIT, LISTS, MUTE, SYNTHESIZER};
+use crate::modules::{CATALOGUE, CHANNEL, FILTER, KIT, LISTS, MUTE, SAMPLER, SYNTHESIZER};
 
 const fn descriptor(number: u8) -> Descriptor {
     let curve = Curve::Linear { min: 0.0, max: 1.0 };
@@ -42,20 +42,27 @@ fn an_instrument_counts_only_on_the_tracks_that_may_use_it() {
         let lists = ModuleLists::new().with_instruments(instruments);
         Catalogue::new(lists).unwrap().largest_body() - empty
     };
-    let [breaks, kit, synthesizer] = [3 + 46 * 2, 3 + 127 * 2, 3 + 128 * 2];
-    assert_eq!(size(&[Instrument::new(&BREAKS, 1)]), breaks);
+    let [sampler, kit, synthesizer] = [3 + 46 * 2, 3 + 127 * 2, 3 + 128 * 2];
+    assert_eq!(size(&[Instrument::new(&SAMPLER, 1)]), sampler);
+    let with_chops = Instrument::new(&SAMPLER, 1).with_chops();
+    assert_eq!(size(&[with_chops]), sampler + 4 + 16 * 8);
+    let two = [
+        Instrument::new(&SAMPLER, 2).with_chops(),
+        Instrument::new(&KIT, 3),
+    ];
+    assert_eq!(size(&two), 3 * kit + sampler + 4 + 16 * 8);
     assert_eq!(size(&[Instrument::new(&KIT, 9)]), 4 * kit);
     assert_eq!(
-        size(&[Instrument::new(&KIT, 2), Instrument::new(&BREAKS, 1)]),
-        breaks + 2 * kit
+        size(&[Instrument::new(&KIT, 2), Instrument::new(&SAMPLER, 1)]),
+        sampler + 2 * kit
     );
     assert_eq!(
         size(&[
             Instrument::new(&KIT, 1),
             Instrument::new(&SYNTHESIZER, 2),
-            Instrument::new(&BREAKS, 1),
+            Instrument::new(&SAMPLER, 1),
         ]),
-        2 * synthesizer + breaks + kit
+        2 * synthesizer + sampler + kit
     );
 }
 

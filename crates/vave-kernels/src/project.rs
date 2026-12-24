@@ -1,5 +1,6 @@
 use core::num::NonZeroU32;
 
+use vave_engine::chops::{Chop, Chops};
 use vave_mod::{
     Connection, ConnectionIndex, Interpolation, LaneIndex, Modulator, ModulatorKind,
     ModuleDescriptor, ParameterIndex, Patch, PatchChange, Place, Scope, SlotIndex, Source,
@@ -21,7 +22,7 @@ use crate::{
 };
 
 static CATALOGUE: Catalogue = {
-    const INSTRUMENTS: &[Instrument] = &[Instrument::new(&INSTRUMENT, 4)];
+    const INSTRUMENTS: &[Instrument] = &[Instrument::new(&INSTRUMENT, 4).with_chops()];
     const NOTE_EFFECTS: &[&ModuleDescriptor] = &[&MELODIC_EFFECTS];
     const CHANNELS: &[&ModuleDescriptor] = &[&CHANNEL];
     let lists = ModuleLists::new()
@@ -196,6 +197,13 @@ fn fill(project: &mut Project, random: &mut Random, emit: &mut dyn FnMut(u32)) {
     }
     for track in TrackIndex::all() {
         fill_patch(project, track, random, &mut count);
+        for number in (0..=u8::MAX).take(Chops::COUNT) {
+            let start = random.word() >> 9;
+            let end = start + Chop::MIN_SAMPLES + u32::from(random.below(255));
+            let chop = Chop::new(random.below(64), start, end);
+            let chops = project.chops_mut(track);
+            count(chop.is_ok_and(|chop| chops.set(number, Some(chop)).is_ok()));
+        }
         for (index, scene) in ClipIndex::all().zip(SceneIndex::all()) {
             let launch = Edit::Launch(scene, track, Launch::Start(index));
             count(project.edit_song(&launch).is_ok());

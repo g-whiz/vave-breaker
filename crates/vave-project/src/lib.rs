@@ -2,7 +2,7 @@
 //! every check.
 //!
 //! A [`Project`] holds the open project: its [`Song`](vave_seq::Song), the
-//! [`Patch`](vave_mod::Patch) of each track, the [`Settings`] of the sequencer,
+//! [`Patch`](vave_mod::Patch) and the [`Chops`](vave_engine::chops::Chops) of each track, the [`Settings`] of the sequencer,
 //! and the modules that all tracks share. A [`StoredCopy`] is a project in the
 //! bytes of a flash place. A load finds the modules in the [`Catalogue`] of the
 //! firmware, and refuses a project with any fault as a whole. A [`LoadError`]
@@ -16,7 +16,7 @@
 //! The stored bytes are untrusted, so every length, index, number, and version is
 //! checked before its use.
 //!
-//! The crate is portable. It builds on `vave-mod` and `vave-seq`, uses only
+//! The crate is portable. It builds on `vave-engine`, `vave-mod`, and `vave-seq`, uses only
 //! `core`, allocates nothing, and holds no unsafe code. It is meant for the
 //! firmware. No function belongs in the audio path.
 //!

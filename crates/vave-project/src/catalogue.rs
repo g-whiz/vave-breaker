@@ -7,8 +7,8 @@ use vave_seq::TRACKS;
 use crate::{
     SharedPlace,
     counts::{
-        BODY_BYTES, FORMAT_SLOTS, FULL_LISTS, MODULE_RECORD, SHARED_PARAMETERS, SHARED_PLACES,
-        SLOT_RECORD, STEP_VALUES, VALUE,
+        BODY_BYTES, CHOPS, FORMAT_SLOTS, FULL_LISTS, MODULE_RECORD, SHARED_PARAMETERS,
+        SHARED_PLACES, SLOT_RECORD, STEP_VALUES, VALUE,
     },
 };
 
@@ -20,13 +20,28 @@ type Modules = &'static [&'static ModuleDescriptor];
 pub struct Instrument {
     module: &'static ModuleDescriptor,
     tracks: usize,
+    has_chops: bool,
 }
 
 impl Instrument {
     /// Allows an instrument on `tracks` tracks at once.
     #[must_use]
     pub const fn new(module: &'static ModuleDescriptor, tracks: usize) -> Self {
-        Self { module, tracks }
+        Self {
+            module,
+            tracks,
+            has_chops: false,
+        }
+    }
+
+    /// Lets the tracks of the instrument have chops, as a sampler does. A load refuses the
+    /// chops of any other track.
+    #[must_use]
+    pub const fn with_chops(self) -> Self {
+        Self {
+            has_chops: true,
+            ..self
+        }
     }
 }
 
@@ -234,6 +249,11 @@ impl Catalogue {
         self.instrument(kind).map_or(0, |entry| entry.tracks)
     }
 
+    /// Returns whether an instrument plays chops.
+    pub(crate) fn has_chops(&self, kind: ModuleKind) -> bool {
+        self.instrument(kind).is_some_and(|entry| entry.has_chops)
+    }
+
     fn instrument(&self, kind: ModuleKind) -> Option<&'static Instrument> {
         let mut instruments = self.lists.instruments.iter();
         instruments.find(|entry| entry.module.kind() == kind)
@@ -308,10 +328,13 @@ const fn largest_instruments(instruments: &[Instrument]) -> Result<usize, Catalo
             }
             following = remaining;
         }
-        let size = match record(first.module, INSTRUMENT_PARAMETERS) {
+        let mut size = match record(first.module, INSTRUMENT_PARAMETERS) {
             Ok(size) => size,
             Err(error) => return Err(error),
         };
+        if first.has_chops {
+            size += CHOPS;
+        }
         let mut track = 0;
         while track < first.tracks && track < TRACKS {
             let mut inserted = size;

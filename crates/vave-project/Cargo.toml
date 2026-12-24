@@ -10,6 +10,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+vave-engine.workspace = true
 vave-mod.workspace = true
 vave-seq.workspace = true
 

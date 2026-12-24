@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod catalogues;
 #[cfg(test)]
+mod chops;
+#[cfg(test)]
 mod codes;
 #[cfg(test)]
 mod compare;

@@ -6,8 +6,8 @@ use std::{
 
 use vave_mod::Patch;
 use vave_project::{
-    FlashError, FlashPlace, PAGE_BYTES, PLACE_BYTES, PageIndex, ProjectFlash, SaveStart,
-    SectorIndex, Store,
+    FlashError, FlashPlace, PAGE_BYTES, PLACE_BYTES, PROJECTS, PageIndex, ProjectFlash,
+    ProjectSlot, SaveStart, SectorIndex, Store,
 };
 
 use super::{
@@ -21,6 +21,8 @@ use crate::{flash::slot, modules::CATALOGUE};
 #[derive(Default)]
 pub(super) struct Memories {
     pub(super) stores: Vec<Store<Current>>,
+    /// The slots that each store remembers.
+    pub(super) slots: Vec<Vec<u8>>,
     pub(super) numbers: HashMap<Store<Current>, usize>,
 }
 
@@ -114,9 +116,24 @@ pub(super) fn memory_of(mut store: Store<Current>) -> usize {
     let next = memories.stores.len();
     let number = *memories.numbers.entry(store.clone()).or_insert(next);
     if number == next {
+        memories.slots.push(remembered_slots(&store));
         memories.stores.push(store);
     }
     number
+}
+
+/// Returns the slots that a store remembers after a look at blank flash. Only its debug
+/// text shows them.
+fn remembered_slots(store: &Store<Current>) -> Vec<u8> {
+    let text = format!("{store:?}");
+    let slots = (0..u8::try_from(PROJECTS).unwrap()).map(slot);
+    let slots = slots.filter(|slot| text.contains(&format!("{slot:?}")));
+    slots.map(ProjectSlot::number).collect()
+}
+
+/// Returns the slots that the store with this number remembers.
+pub(super) fn slots_of(memory: usize) -> Vec<u8> {
+    MEMORIES.read().unwrap().slots[memory].clone()
 }
 
 /// Begins a save of another project and drops it. This removes what the store

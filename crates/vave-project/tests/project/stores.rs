@@ -12,7 +12,7 @@ use vave_seq::{Edit, LaneSettings, Note, PhantomStep, RepeatLevel, Repeats};
 use crate::{
     compare::assert_same,
     flash::{CONFIRMATION, Fault, Unit, slot},
-    modules::{BREAKS, CATALOGUE, FILTER},
+    modules::{CATALOGUE, FILTER, SAMPLER},
     projects::{add_module, clip, edit, largest, note, typical},
     raw::{BODY, Image, body_of, correct, crc},
 };
@@ -157,7 +157,7 @@ fn refused_projects() -> Vec<(LoadFault, Project)> {
     add_module(&mut unknown, 0, insert, &UNKNOWN);
     let mut twice = named("Refused");
     for on in [0, 3] {
-        add_module(&mut twice, on, Place::Instrument, &BREAKS);
+        add_module(&mut twice, on, Place::Instrument, &SAMPLER);
     }
     vec![
         (

@@ -131,7 +131,7 @@ const GENERAL: &[Kernel] = &[
     Kernel::new("log2", filters::log2_sweep, (1005, 0x838c_3938_1dfa_9786)),
     Kernel::from_state("modulation", modulation::run, (435, 0x540c_5222_d844_f3c6)),
     Kernel::from_state("sequencer", sequencer::run, (1279, 0xae18_ec96_311b_3193)),
-    Kernel::from_state("project", project::run, (107, 0x9c2e_196d_32aa_fdb7)),
+    Kernel::from_state("project", project::run, (107, 0x241d_6c2f_885b_2067)),
     Kernel::new(
         "saturating",
         integers::saturating,
