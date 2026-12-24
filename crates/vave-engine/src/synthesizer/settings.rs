@@ -7,6 +7,7 @@ use vave_dsp::{
 use vave_mod::{TrackModulation, VoiceIndex};
 
 use super::Table;
+use crate::context::{filter_output, limited};
 
 /// The numbers of the parameters.
 pub(super) mod number {
@@ -33,21 +34,6 @@ pub(super) mod number {
     pub(super) const DETUNE: u8 = 22;
     pub(super) const SPREAD: u8 = 23;
 }
-
-/// Makes a parameter of a kernel from a value and the name of its getter. A value outside the
-/// range counts as the nearer end, and one that is not a number as the lower end.
-macro_rules! limited {
-    ($name:ident, $getter:ident, $value:expr) => {{
-        let value: f32 = $value;
-        $name::new(value).unwrap_or(if value > $name::MAX.$getter() {
-            $name::MAX
-        } else {
-            $name::MIN
-        })
-    }};
-}
-
-pub(super) use limited;
 
 /// The course of a glide.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,13 +68,7 @@ impl Settings {
         let is_first = |number| value(number) < 0.5;
         Self {
             has_pulse: number::SHAPES.map(|number| !is_first(number)),
-            output: if is_first(number::FILTER) {
-                Output::Low
-            } else if value(number::FILTER) < 1.5 {
-                Output::Band
-            } else {
-                Output::High
-            },
+            output: filter_output(value(number::FILTER)),
             attack: limited!(Attack, seconds, value(number::ATTACK)),
             decay: limited!(Decay, seconds, value(number::DECAY)),
             sustain: limited!(Sustain, value, value(number::SUSTAIN)),

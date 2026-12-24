@@ -10,10 +10,10 @@ use vave_seq::{NoteStart, PreviousNote};
 
 use super::{
     glide::Glide,
-    settings::{Settings, Values, limited},
+    settings::{Settings, Values},
     unison::Part,
 };
-use crate::{TickBuffer, note::pan_gains, voices::NoteFrames};
+use crate::{TickBuffer, context::limited, note::pan_gains, voices::NoteFrames};
 
 const TICK: usize = TICK_FRAMES as usize;
 

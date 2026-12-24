@@ -5,13 +5,15 @@
 //! and [`DISTORTION`] those of the insert effects, and [`CHANNEL`] and [`MIXER`] those of
 //! the mixer. [`voices`] finds a voice for each note and lets a replaced chop of a
 //! sampler fade out. [`note`] holds the values and the pan of a note, and [`context`] what an
-//! instrument reads in a tick. A [`Recording`] is a checked sample of a break or a drum. A [`TrackReport`]
-//! counts what went wrong in the audio path, which returns no errors.
+//! instrument or an insert reads in a tick. A [`Recording`] is a checked sample of a break
+//! or a drum. A [`TrackReport`] counts what went wrong in the audio path, which returns no
+//! errors.
 //!
 //! [`sampler`] and [`synthesizer`] hold the first two instruments. [`chops`] says which part
 //! of which recording each note of the sampler plays, and [`waveform`] turns a part of a
-//! recording into the columns of a picture. The module [`kit`] is the
-//! place for the third and is empty.
+//! recording into the columns of a picture. The module [`kit`] is the place for the third
+//! instrument and is empty. [`slot`] holds an insert effect of a track and changes it
+//! without a click.
 //!
 //! The crate is portable. It builds on `vave-dsp`, `vave-mod`, and `vave-seq`, uses only
 //! `core`, allocates nothing, and holds no unsafe code. It is meant for the firmware.
@@ -26,21 +28,23 @@
 pub mod chops;
 pub mod context;
 mod counts;
+mod insert;
 pub mod kit;
 pub mod note;
 mod recording;
 mod report;
 pub mod sampler;
+pub mod slot;
 pub mod synthesizer;
 mod tables;
 pub mod voices;
 pub mod waveform;
 
-pub(crate) use counts::INSTRUMENT_BYTES;
 pub use counts::{
     DRUM_TRACKS, InstrumentLimit, SAMPLER_TRACKS, SHOWN_PARAMETERS, SOUNDING_HITS,
     SYNTHESIZER_VOICES, check_instruments,
 };
+pub(crate) use counts::{INSERT_SLOT_BYTES, INSTRUMENT_BYTES};
 pub use recording::{Recording, RecordingError, SampleFormat};
 pub use report::{Fault, TrackReport};
 pub use tables::{CHANNEL, DISTORTION, FILTER, KIT, MIXER, SAMPLER, SYNTHESIZER};

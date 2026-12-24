@@ -7,7 +7,7 @@ use crate::{Kernel, LINE_SAMPLES, Process};
 pub(crate) const KERNELS: &[Kernel] = &[Kernel::from_blocks(
     "filter",
     set_up,
-    (2560, 0xa3ae_235a_e155_7100),
+    (2560, 0x646f_baf9_d9ef_1b34),
 )];
 
 /// Hands on a low-pass that is still moving there from a high-pass.

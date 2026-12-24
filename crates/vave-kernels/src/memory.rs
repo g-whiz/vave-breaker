@@ -42,6 +42,7 @@ states! {
     Sequencer(sequencer::State),
     Project(project::State),
     Instruments(engine::State),
+    Inserts(engine::InsertState),
 }
 
 /// A state of a kernel that shares its memory with the others.

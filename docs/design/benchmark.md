@@ -540,6 +540,7 @@ The estimate leaves out these costs, which come on top:
 | Sequencer | 29,600 instructions in the median block while 4 clips play, and 287,000 in the most expensive block known (Section 12 of `docs/design/sequencer.md`). Its cost in cycles is not estimated. |
 | Amplitude envelopes | 12 to 20 cycles per frame for each voice at `"s"`, or 1,500 to 2,600 per block, by the calibrated value. This includes one call of `set` for each tick of 32 frames with unchanged parameters. Times that change in every tick add about 3 (estimated). A release costs the least and an attack the most. A block in which a note takes over from a level above 1 costs 23. |
 | Real synthesizer voices | The voices of the loads are hand-made. They have no amplitude envelope, no glide, no mix of the two oscillators, and no gains for the level and the pan of a note. With the voices of `vave-engine`, the slowest load rises to an estimated 1,145 to 1,165 at `"s"`, which is over the 1,114 of both cores. The busy load, with its 2 synthesizer tracks, rises to 1,108 to 1,147. Both are inferred from the kernel `synthesizer` (Section 4.4 of `docs/design/engine.md`) and not from a load with these voices. The loads stay as they are until the engine itself becomes the load. |
+| Changes of inserts | Section 8.1 of `docs/design/engine.md` |
 | Safety limiter | 34 cycles per frame at `"s"`, or 4,300 per block, by the calibrated value. The low and the high value are 35 and 43. A NaN in every frame raises the calibrated value to 68. |
 | Note effects | Unknown |
 

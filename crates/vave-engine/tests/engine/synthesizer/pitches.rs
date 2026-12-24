@@ -2,7 +2,9 @@ use core::f64::consts::TAU;
 
 use vave_mod::{Norm, PatchChange, Place};
 
-use super::stage::{SAMPLE_RATE, Stage, down, number, plain, share};
+use crate::clicks::SAMPLE_RATE;
+
+use super::stage::{Stage, down, number, plain, share};
 
 /// Returns how far the fundamental of `samples` lies above `hertz`, in cents.
 ///

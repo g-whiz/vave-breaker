@@ -3,7 +3,11 @@
 #[cfg(test)]
 mod chops;
 #[cfg(test)]
+mod clicks;
+#[cfg(test)]
 mod context;
+#[cfg(test)]
+mod inserts;
 #[cfg(test)]
 mod instruments;
 #[cfg(test)]

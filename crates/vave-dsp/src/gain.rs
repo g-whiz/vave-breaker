@@ -112,7 +112,7 @@ impl StereoGain {
 const TICK: usize = TICK_FRAMES as usize;
 
 /// The number of frames from one point of [`FADE_SHAPE`] to the next.
-const POINT_FRAMES: u16 = 32;
+pub(crate) const POINT_FRAMES: u16 = 32;
 
 const _: () = assert!(
     TICK_FRAMES.is_multiple_of(POINT_FRAMES) && FadeOut::FRAMES.is_multiple_of(TICK),
@@ -120,7 +120,7 @@ const _: () = assert!(
 );
 
 /// Half a period of a cosine from 1 to 0.
-const FADE_SHAPE: [f32; FadeOut::FRAMES / POINT_FRAMES as usize] = [
+pub(crate) const FADE_SHAPE: [f32; FadeOut::FRAMES / POINT_FRAMES as usize] = [
     0.961_939_8,
     0.853_553_4,
     0.691_341_7,
@@ -135,8 +135,8 @@ const FADE_SHAPE: [f32; FadeOut::FRAMES / POINT_FRAMES as usize] = [
 /// period of a cosine.
 ///
 /// The curve starts and ends nearly flat, so a loud, low tone clicks far less than with a
-/// straight line of one control tick. It consists of straight parts of 32 frames, whatever the length of a
-/// control tick is.
+/// straight line of one control tick. It consists of straight parts of 32 frames, whatever
+/// the length of a control tick is.
 ///
 /// # Examples
 ///
@@ -220,6 +220,97 @@ impl FadeOut {
     }
 
     /// Returns whether the gains have reached 0.
+    #[must_use]
+    pub const fn is_over(&self) -> bool {
+        self.points >= FADE_SHAPE.len()
+    }
+}
+
+/// The change from one stereo signal to another one, along half a period of a cosine.
+///
+/// The gains of both signals add up to 1 in each frame. Two signals that are alike, such as
+/// one input ahead of an effect and after it, therefore keep their level. The curve and its
+/// length are those of [`FadeOut`].
+///
+/// # Examples
+///
+/// ```
+/// use vave_dsp::Crossfade;
+///
+/// let mut fade = Crossfade::new();
+/// let old = [[1.0; 32]; 2];
+/// let mut frames = 0;
+/// while !fade.is_over() {
+///     let (mut left, mut right) = ([0.0; 32], [0.5; 32]);
+///     fade.process(&old, &mut left, &mut right);
+///     frames += 32;
+///     if frames == 128 {
+///         assert_eq!((left[31], right[31]), (0.5, 0.75));
+///     }
+/// }
+/// assert_eq!(frames, Crossfade::FRAMES);
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct Crossfade {
+    /// The gain of the old signal.
+    gain: Ramps<1, POINT_FRAMES>,
+    points: usize,
+}
+
+impl Default for Crossfade {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Crossfade {
+    /// The length of the change in frames.
+    pub const FRAMES: usize = FadeOut::FRAMES;
+
+    /// Creates a change that starts with only the old signal.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            gain: Ramps::new([1.0]),
+            points: 0,
+        }
+    }
+
+    /// Mixes the next [`TICK_FRAMES`] frames of `old` into the new signal, which `left` and
+    /// `right` hold.
+    ///
+    /// After the end of the change, it leaves the new signal as it is. The function is safe
+    /// to call in the audio path.
+    pub fn process(
+        &mut self,
+        [old_left, old_right]: &[[f32; TICK]; 2],
+        left: &mut [f32; TICK],
+        right: &mut [f32; TICK],
+    ) {
+        const POINT: usize = POINT_FRAMES as usize;
+        let (old_lefts, _) = old_left.as_chunks::<POINT>();
+        let (old_rights, _) = old_right.as_chunks::<POINT>();
+        let (lefts, _) = left.as_chunks_mut::<POINT>();
+        let (rights, _) = right.as_chunks_mut::<POINT>();
+        let old = old_lefts.iter().zip(old_rights);
+        for ((old_left, old_right), (left, right)) in old.zip(lefts.iter_mut().zip(rights)) {
+            let Some(factor) = FADE_SHAPE.get(self.points) else {
+                return;
+            };
+            self.points += 1;
+            self.gain.set_target([*factor]);
+            let mut line = self.gain.line();
+            let old = old_left.iter().zip(old_right);
+            for ((old_left, old_right), (left, right)) in old.zip(left.iter_mut().zip(right)) {
+                let [gain] = line.advance();
+                *left += gain * (old_left - *left);
+                *right += gain * (old_right - *right);
+            }
+            self.gain.skip(POINT);
+        }
+    }
+
+    /// Returns whether only the new signal is left.
     #[must_use]
     pub const fn is_over(&self) -> bool {
         self.points >= FADE_SHAPE.len()

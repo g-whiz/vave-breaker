@@ -4,7 +4,7 @@
 | --- | --- |
 | Status | Draft |
 | Date | 2026-12-24 |
-| Applies to | The portable crate `vave-engine`, of which the parts of steps 8 and 9 in Section 15 exist: tracks, instruments, voices, inserts, sends, mixer, and safety limiter |
+| Applies to | The portable crate `vave-engine`, of which the parts of steps 8, 9, and 12 in Section 15 exist: tracks, instruments, voices, inserts, sends, mixer, and safety limiter |
 
 ## Abstract
 
@@ -423,6 +423,7 @@ A synthesizer track has 1 to 4 voices, set by the parameter `Voices`. With 1 voi
 
 The module `synthesizer` follows these rules, which are proposals:
 
+- A change of `Filter` during a note fades from one output of the filter to the other over the 256 frames of `Crossfade`. The kernel of the filter calculates all three outputs from one state, so the voice needs no second filter. Another change waits until the fade is over. This costs about 44,000 cycles more in a block in which 4 voices fade at `"s"` and 21,500 at `opt-level = 3` (estimated with `just device-cost`), and nothing at any other time. Two cheaper ways were rejected. A change with the next note leaves a held note as it was while the user turns the knob, and it clicks when the note takes over a sounding voice, because the filter keeps its state. A dip of the level to 0 and back takes 512 frames and is heard as a gap.
 - `Mix` is the share m of the second oscillator, in a sum of (1 - m) and m. It moves in a straight line over a tick.
 - A voice that is taken over keeps all its old parameters up to the exact frame of the new note. The new values begin there, except for the place between left and right. The voice moves to it over 256 frames.
 - With `Retrigger` off, the envelope goes on only if the glide says `PreviousNote::Connected` and the voice is still held. An old note that ends on the frame of the new one counts as held. In all other cases, the envelope starts its attack from the present level.
@@ -460,7 +461,7 @@ A note with 4 voices costs what a chord of 4 notes costs. A chord of supersaws w
 
 #### Desired Patches
 
-The owner wants five patches (2026-12-24). They are patches of this engine and not engines: "Supersaw isn't an engine per se, just a desired patch". On the other four, the owner said "All 4 of those are definitely desired." The values below are proposals that a listening test has to confirm. A parameter that a row leaves out matters little, and "envelope" and "LFO" are modulators for each voice.
+The owner wants five patches (2026-12-24). They are patches of this engine and not engines: "Supersaw isn't an engine per se, just a desired patch". On the other four, the owner said "All 4 of those are definitely desired." The owner then heard examples of these patches, a bass line, and a chord sweep, and said: "Synth sounds seem like a pretty good start. Definitely acceptibke for a first iteration" (2026-12-24, spelling as written). The values below therefore stay as they are for now. A parameter that a row leaves out matters little, and "envelope" and "LFO" are modulators for each voice.
 
 | Patch | Oscillators and filter | Amplitude and notes | Connections | Inserts |
 | --- | --- | --- | --- | --- |
@@ -481,14 +482,19 @@ What is missing, ordered by the number of patches that it blocks:
 
 | Missing part | Patches | Smallest change |
 | --- | --- | --- |
-| Insert slots, which hold the distortion | 2: Reese bass, acid line | Step 12. The kernel exists. |
-| Sub oscillator beside a saw and a pulse | 1: hoover. A Reese bass gains from it too. | A parameter `Sub level` with the number 24, and a third oscillator one octave below the first. It costs about 15,000 cycles per block with 4 voices (calculated). Until then, the second oscillator is both the pulse and the sub. |
-| Chorus | 1: hoover | An insert with a delay line, for which Section 11 reserves the memory |
+| Sub oscillator beside a saw and a pulse | 1: hoover. A Reese bass gains from it too. | The proposal below. Until then, the second oscillator is both the pulse and the sub. |
+| Chorus | 1: hoover | An insert with a delay line (candidate, see below) |
 | Chords in unison | 1: supersaw | More saws in each voice, as above |
 | Filter that drives itself and oscillates | 1: acid line | The acid filter of the roadmap |
 | Setting for a slide | 1: acid line, for convenience only | A key of the step editor that sets the length of the note |
 
-Nothing blocks the plucks and the lead form of the supersaw.
+Every part that the Reese bass, the plucks, and the lead form of the supersaw need exists. Until step 14 builds the track, nothing sends the synthesizer through the inserts.
+
+These parts stay open proposals, and none of them is built:
+
+- Sub oscillator: a parameter `Sub level` with the number 24, and a third oscillator per voice, one octave below the first. It costs about 15,000 cycles per block with 4 voices (calculated). The full load leaves no cycles for it at `"s"` (Section 5.5 of `docs/design/benchmark.md`), so the measurement at 320 MHz comes first. The owner wants the hoover, but has not decided how it gets its sub.
+- Chorus: an insert that reads a delay line at a time that an LFO moves. The line needs the 3,072 bytes that Section 11 reserves for a slot, which hold 17 ms of stereo sound. The cycles are calculated and not measured. A read with interpolation at a changing place costs about as much as a voice of the 4-bit decoder at its lowest speed, or 52 cycles per frame. With one read for each channel, and about 36 cycles for the writes and the mix, a chorus takes about 18,000 cycles per block. With two reads for each channel, it takes about 31,000. Both are more than the 14,300 of a distortion.
+- Chords in unison, the acid filter, and a slide setting for a step, as the table describes them.
 
 ### 4.5. Values of a Note
 
@@ -583,6 +589,27 @@ The simulation of Section 12.1 repeats these four values to within 0.1 dB. For h
 The rule is to take the shortest of 256, 384, and 448 frames that meets the limit of Section 12.1, or 448 if none does. These are whole numbers of ticks of 32 and of 64 frames. The rule selects 384 frames in parts of 32. `FadeOut` keeps 256 frames until the owner has chosen a fade by ear, and until then it misses the provisional limit by 5.0 dB. A longer fade also lengthens the time in which a chop cannot be replaced (Section 5.2).
 
 For sines of 110 and 200 Hz, the fade over 256 frames gives -55.1 and -52.4 dB, and the one over 384 frames gives -62.5 and -60.2 dB. A crossfade of 256 frames from a sine of 40 or 55 Hz to the same sine through a filter gives -59.6 dB or less through a low-pass filter at 100 Hz or 1 kHz, and -55.0 dB or less through a high-pass filter at 1 kHz (simulated).
+
+Near its cutoff, a filter turns the phase, and the crossfade changes more than a fade-out does. The slot gives these values for the same sines and a filter at 71 Hz with a resonance of 1.5, at the worst of 8 phases (measured on the host):
+
+| Output | Switched off | Switched on |
+| --- | --- | --- |
+| `Low` | -59.5 dB | -57.8 dB |
+| `Band` | -54.2 dB | -58.7 dB |
+| `High` | -49.0 dB | -55.9 dB |
+
+A change of `Type` in the slot, and of the output of the kernel `Filter`, gives these values with the same filter and the same phases for the slot, and with 16 phases for the kernel (measured on the host). A change over one tick, as before, clicked at -24 to -20 dB in a slot and at -23 to -15 dB in a voice (measured in a review):
+
+| From | To | Slot | Kernel |
+| --- | --- | --- | --- |
+| `Low` | `Band` | -57.4 dB | -55.2 dB |
+| `Low` | `High` | -54.8 dB | -52.2 dB |
+| `Band` | `Low` | -55.1 dB | -51.1 dB |
+| `Band` | `High` | -56.8 dB | -54.8 dB |
+| `High` | `Low` | -53.5 dB | -49.3 dB |
+| `High` | `Band` | -52.6 dB | -52.3 dB |
+
+These values hold only for this filter. A cutoff and a resonance that turn or raise the tone more can give a louder click, and no test covers all settings.
 
 ### 5.4. Takeover in the Synthesizer
 
@@ -915,9 +942,45 @@ When a module enters the patch, the engine takes the `ParameterIndex` of each of
 
 ### 8.1. Insert Slots
 
-`Insert` is an enum with the variants `Empty`, `Filter`, and `Distortion`. Compressor, gate, EQ, ring modulation, and the other filters (OD-7, OD-8) become further variants. `On` set to `Off` crossfades to the unchanged signal and then skips the kernel.
+`Insert` is an enum with the variants `Empty`, `Filter`, and `Distortion`. Compressor, gate, EQ, ring modulation, chorus, and the other filters (OD-7, OD-8) become further variants. `InsertSlot` holds the present insert and the one that leaves, and the track calls `process` on its three slots in order.
 
-An effect with a delay line, such as a comb filter, gets a fixed buffer per slot (Section 6.3 of `docs/design/architecture.md`). Section 11 reserves its memory. The first version has no such buffer. A sidechain (OD-9, OD-44) reads the output of another track, so it breaks the independence of the tracks. It will read the previous block of that track, so it is one block (2.9 ms) late.
+Every insert is a type with the same three functions, and nothing outside the module `insert` tells one kind from another:
+
+| Function | Task |
+| --- | --- |
+| `new(context, place)` | Finds the parameters of the module in `place`, reads them, and creates the kernels at rest |
+| `set(context)` | Moves the kernels to the values of the present tick |
+| `process(left, right)` | Changes one tick of both channels in place |
+
+A new insert needs its table, its type, and a variant with its arms in `Insert`. Number 0 of each table is `On`, which only the slot reads. A slot that is off counts as one without an insert, so these rules cover both a switch and a change of the module:
+
+- `On` set to `Off` crossfades to the unchanged signal. After the fade, the slot runs no kernel. Set to `On` again, the kernels start at rest.
+- A new slot takes the insert of the patch in its first tick without a crossfade, so the first note of a project already has its effect (proposal).
+- A module of the same kind moves to its new values over a tick. The `Type` of the filter is the exception. A filter with another `Type` counts as another insert, so the crossfade covers it.
+- A module of an unknown kind acts as none and counts one `UnknownModule` when it enters the slot.
+
+A slot takes 184 bytes with both states and the crossfade (measured on the host), of the 512 that Section 11 allows.
+
+`just device-cost` estimates these costs of the slots in the slowest block, by the calibrated value at `"s"`. The input is noise, and every parameter that a modulator can move changes in each tick:
+
+| Case | Slots | Slots and modulation |
+| --- | --- | --- |
+| Three slots without an insert | 3,230 | 13,974 |
+| One distortion | 22,499 | 34,382 |
+| One distortion with quiet input | 29,466 | 41,348 |
+| One filter | 16,234 | 28,326 |
+| One filter whose `Type` changes | 36,925 | 49,136 |
+| Distortion, filter, and distortion | 61,717 | 75,886 |
+| The same with quiet input | 68,706 | 82,874 |
+| One slot that changes between the distortion and the filter | 42,206 | 76,547 |
+| Three slots that change at once | 125,702 | 167,069 |
+| The same with quiet input | 139,769 | 181,135 |
+
+The case with three changes is the kernel `inserts`. The others come from trials with other modules or a quieter input in it, and the creation of the new kernels is part of each case. The modulation of a case with new modules is dearer, because the patch changes too. The cases without a new module leave out the first block. A change of one slot therefore adds about 20,000 cycles to the slots for the length of a fade, and one of all three about 64,000 (calculated).
+
+Quiet input makes a distortion dearer, because it takes another path when the driven input changes by less than 0.01 from one frame to the next. The full load plays loud tracks. Section 5.5 of `docs/design/benchmark.md` lists the quiet passage as a trial beside the load, and an estimate of the worst case has to add it. The kernel uses at most 1,188 bytes of stack.
+
+An effect with a delay line, such as a comb filter, gets a fixed buffer per slot (Section 6.3 of `docs/design/architecture.md`). Section 11 reserves its memory. The first version has no such buffer. Two inserts with a line cannot crossfade in one slot, because the slot has one line. The first such effect decides whether the old one then fades to the unchanged signal first. A sidechain (OD-9, OD-44) reads the output of another track, so it breaks the independence of the tracks. It will read the previous block of that track, so it is one block (2.9 ms) late.
 
 An envelope follower is only one tick late when it follows its own track, because that track has just rendered the tick before (Section 5 of `docs/design/modulation.md`). Another track may run later or on the other core, so only its previous block is sure to be complete. A follower of another track is therefore one block late too.
 
@@ -1110,11 +1173,12 @@ The length of the fade and the limit of the click test depend on this simulation
 
 The provisional limit is -60 dB between 500 Hz and 2 kHz. It lies between the linear fade and the half cosine over 441 frames. No source shows that it is inaudible, so the owner listens to the chosen fade (question 1 in Section 16).
 
-The click test of Section 12.2 cannot use this limit for every event, because the kernels do not meet it. Until the owner has listened, it uses these limits at the phases of step 2, which leave 0.5 dB for the filter and the sum of the engine (proposal):
+The click test of Section 12.2 cannot use this limit for every event, because the kernels do not meet it. Until the owner has listened, it uses these limits at the phases of step 2, or at 8 of them for a slot and a synthesizer, which leave 0.5 dB for the filter and the sum of the engine (proposal):
 
 | Event | Limit for 40 and 55 Hz |
 | --- | --- |
-| Fade with `FadeOut`: a replaced chop, the end of a chop, a mute, and a change of a module | -54.5 dB |
+| Fade with `FadeOut`: a replaced chop, the end of a chop, a mute, and a change of the instrument | -54.5 dB |
+| Crossfade of an insert slot, and a new output of `Filter`, with the filter of Section 5.3 | -48.5 dB |
 | Release, and a takeover by a quieter note with a sustain level of 1 or a decay of at least 30 ms | -44.5 dB |
 | Release while a chop already fades out before its end, or up to 64 frames before that fade | -43.5 dB |
 
@@ -1146,7 +1210,7 @@ The tests drive the engine with a real `Sequencer`, because only `vave-seq` can 
 - Overload: each pressure keeps its limits, also while notes start in every tick and the removed voices still fade, and the return to 0 allows all voices again.
 - Extremes (TEST-16, TEST-18): silence, all parameters at their ends, truncated recordings, and a step index above 88 cause no panic.
 
-`vave-kernels` gets one kernel for each instrument and one for a song on 4 tracks, which play for 2 s with changes of modules. The kernels `synthesizer` and `sampler` exist. Each plays 8 blocks and changes no module. The kernel `waveform` checks the columns of Section 4.2.5. `just check-device-dsp` compares their digests with target code. The song kernel then replaces the hand-made tracks of the full load in the benchmark, so that `just device-cost` estimates the code that will ship. Until then, both exist.
+`vave-kernels` gets one kernel for each instrument and one for a song on 4 tracks, which play for 2 s with changes of modules. The kernels `synthesizer` and `sampler` exist. Each plays 8 blocks and changes no module. The kernel `inserts` runs three slots for 16 blocks and changes all of them at once. The kernel `waveform` checks the columns of Section 4.2.5. `just check-device-dsp` compares their digests with target code. The song kernel then replaces the hand-made tracks of the full load in the benchmark, so that `just device-cost` estimates the code that will ship. Until then, both exist.
 
 ### 12.3. Tests of the Noise Kernel
 
@@ -1182,7 +1246,7 @@ The tests of the kit cover what Section 4.3.2 states: a sounding hit keeps its m
 
 | Crate | Change | Reason |
 | --- | --- | --- |
-| `vave-dsp` | The fade kernel for a stereo signal, and the matching fade-in for a crossfade. `FadeOut` covers only the fade-out of a voice of one channel. | Sections 5.3, 8, and 9 |
+| `vave-dsp` | The fade-out of a stereo signal. `FadeOut` covers only a voice of one channel, and `Crossfade` needs two signals. | Sections 5.3, 8.2, and 9 |
 
 ### 13.1. Note Number of a Start
 
@@ -1271,6 +1335,10 @@ impl<'a> Recording<'a> {
 impl<'a> TickContext<'a> {
     pub const fn new(modulation: &'a TrackModulation, recordings: &'a [Recording<'a>], quarter_notes_per_frame: f32) -> Self;
 }
+impl InsertSlot {
+    pub const fn new(index: InsertIndex) -> Self;
+    pub fn process(&mut self, context: &TickContext<'_>, report: &mut TrackReport, left: &mut TickBuffer, right: &mut TickBuffer);
+}
 impl Sampler {
     pub fn new(patch: &Patch) -> Self;
     pub const fn chops_mut(&mut self) -> &mut Chops;
@@ -1338,10 +1406,10 @@ The rejected alternative was a division by voices, which balances better but nee
 | `voices` | The choice of a voice, tails, and the frames that a voice stores |
 | `context`, `note` | `TickContext` and `ParameterTable`, and the values and the pan of a note |
 | `sampler`, `kit`, `synthesizer` | The instruments. The glide is a submodule of `synthesizer`. |
-| `insert`, `slot` | The inserts, and the two states of a module slot |
+| `insert`, `slot` | The inserts, and the slot that holds two of them |
 | `track`, `mixer`, `engine` | The units of work and their owner |
 
-The modules `chops`, `waveform`, `voices`, `context`, `note`, `sampler`, `kit`, and `synthesizer` are public (proposal). The tests of the crate use its public interface and test each instrument before a track exists.
+The modules `chops`, `waveform`, `voices`, `context`, `note`, `sampler`, `kit`, `synthesizer`, and `slot` are public (proposal). The tests of the crate use its public interface and test each instrument before a track exists.
 
 ## 15. Order of Implementation
 
@@ -1360,7 +1428,7 @@ Each step is a change of its own that passes `just check`, is reviewed, and is m
 | 9 | Module `synthesizer`, with takeover, glide, and unison, which exists | 6, 7, 8 |
 | 10 | Module `kit`, with the ring-down of `vave-dsp`, which exists, and the drum models: their entries of `Sample`, the table of each model, and the shared oscillators | 6, 7, 8, 18, 19 |
 | 11 | Modules `sampler`, `chops`, and `waveform`, which exist | 6, 7, 8 |
-| 12 | Modules `insert` and `slot`, with the crossfade | 7, 8 |
+| 12 | Modules `insert` and `slot`, with the crossfade, which exist | 7, 8 |
 | 13 | Module `mixer`, with sends and limiter | 5, 8 |
 | 14 | Module `track`: the order of a tick, one instrument of each kind, the inserts, the channel, and the counters | 9 to 12. A first part needs only 9. |
 | 15 | Changes of modules and patches during playback, the overload levels, and what a `load` does while a tail sounds (Section 9) | 14, complete |
@@ -1419,7 +1487,7 @@ Questions for a measurement or a later design:
 
 | Number | Question | Default |
 | --- | --- | --- |
-| 5 | What do the creation of the kernels of new modules and an insert crossfade cost in the slowest block? No case of `docs/design/benchmark.md` covers them. | The design as it is, with the pressure of Section 10.1 |
+| 5 | What do the creation of the kernels of new modules and an insert crossfade cost in the slowest block? Section 8.1 estimates the inserts. The instruments are open. | The design as it is, with the pressure of Section 10.1 |
 | 6 | Does the decoder read flash directly, or from a RAM buffer that is filled ahead (question 4 in Section 5.2 of `docs/design/benchmark.md`)? A buffer changes `Recording` and its caller, and no other part. | Directly |
 | 7 | How do recordings get onto the unit (question 5 in Section 10 of `docs/design/architecture.md`)? | The tests make their own recordings |
 | 9 | Does the analogue output of the unit block a constant offset? No source of this project says so. | Nothing relies on it |

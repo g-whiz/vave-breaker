@@ -264,6 +264,36 @@ fn a_crossfade_into_a_filter_clicks_as_little_as_a_fade() -> Result<(), RangeErr
     Ok(())
 }
 
+#[test]
+fn a_filter_changes_its_output_without_a_click() -> Result<(), RangeError> {
+    let outputs = [Output::Low, Output::Band, Output::High];
+    let (cutoff, resonance) = (Cutoff::new(71.0)?, Resonance::new(1.5)?);
+    for (old, new) in outputs
+        .into_iter()
+        .flat_map(|old| outputs.map(|new| (old, new)))
+        .filter(|(old, new)| old != new)
+    {
+        for hertz in [40.0, 55.0] {
+            let level = worst(|start| {
+                let first = -i32::from(WINDOW) * 8;
+                let mut filter = Filter::new(old, cutoff, resonance);
+                let mut signal: Vec<f32> = (first..i32::from(WINDOW))
+                    .map(|frame| to_sample(tone(hertz, start, frame)))
+                    .collect();
+                let (before, after) = signal.split_at_mut(usize::from(WINDOW) * 8);
+                filter.process_mono(before);
+                filter.set(new, cutoff, resonance);
+                filter.process_mono(after);
+                shares(|frame| f64::from(signal[usize::try_from(frame - first).unwrap()]))
+            })
+            .click;
+            println!("{old:?} to {new:?}, {hertz} Hz: {level:.1} dB");
+            assert!(level < -48.5, "{level} dB");
+        }
+    }
+    Ok(())
+}
+
 #[expect(clippy::cast_possible_truncation, reason = "a signal holds f32")]
 fn to_sample(value: f64) -> f32 {
     value as f32

@@ -5,9 +5,10 @@ use vave_seq::{
     NoteNumber, NoteSource, Pitch, Sequencer, Song, TRACKS, TickIndex, TrackIndex,
 };
 
+use crate::clicks::SAMPLE_RATE;
+
 pub(super) const TICK: usize = TICK_FRAMES as usize;
 pub(super) const BLOCK: u32 = BLOCK_FRAMES as u32;
-pub(super) const SAMPLE_RATE: f64 = 24_000_000.0 / 544.0;
 
 /// The numbers of the parameters.
 pub(super) mod number {

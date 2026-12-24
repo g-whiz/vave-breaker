@@ -23,6 +23,9 @@ pub const SHOWN_PARAMETERS: usize = 8;
 /// The most memory that an instrument may take.
 pub(crate) const INSTRUMENT_BYTES: usize = 2816;
 
+/// The most memory that a slot for an insert may take, with the insert that leaves it.
+pub(crate) const INSERT_SLOT_BYTES: usize = 512;
+
 /// An instrument that too many tracks play.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

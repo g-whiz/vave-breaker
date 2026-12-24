@@ -1,6 +1,9 @@
 use core::f64::consts::{PI, TAU};
 
-use vave_dsp::filter::{Cutoff, Filter, Output, Resonance};
+use vave_dsp::{
+    Crossfade,
+    filter::{Cutoff, Filter, Output, Resonance},
+};
 
 use crate::support::{
     SAMPLE_RATE, decibels,
@@ -165,6 +168,41 @@ fn largest_steps(from: (Output, f32, f32), to: (Output, f32, f32)) -> [f32; 2] {
         }
         largest
     })
+}
+
+#[test]
+fn a_change_of_the_output_is_a_crossfade_and_the_newest_one_waits() {
+    const FRAMES: usize = Crossfade::FRAMES;
+    let mut random = Random::new(5);
+    let mut changed = filter(Output::Low, 700.0, 3.0);
+    let mut plain = OUTPUTS.map(|output| filter(output, 700.0, 3.0));
+    let ends = [(0, 0), (0, 2), (2, 1), (1, 1)];
+    for (part, (old, new)) in ends.into_iter().enumerate() {
+        let mut fade = Crossfade::new();
+        for tick in 0..FRAMES / TICK {
+            match (part, tick) {
+                (1, 0) => set(&mut changed, Output::High, 700.0, 3.0),
+                (1, 2) => set(&mut changed, Output::Low, 700.0, 3.0),
+                (1, 5) => set(&mut changed, Output::Band, 700.0, 3.0),
+                _ => {}
+            }
+            let (mut left, mut right) = ([0.0; TICK], [0.0; TICK]);
+            random.fill(&mut left);
+            random.fill(&mut right);
+            let of_outputs = plain.each_mut().map(|filter| {
+                let (mut left, mut right) = (left, right);
+                filter.process(&mut left, &mut right);
+                [left, right]
+            });
+            let [mut wanted_left, mut wanted_right] = of_outputs[new];
+            fade.process(&of_outputs[old], &mut wanted_left, &mut wanted_right);
+            changed.process(&mut left, &mut right);
+            let wanted = wanted_left.iter().chain(&wanted_right);
+            for (sample, wanted) in left.iter().chain(&right).zip(wanted) {
+                assert!((sample - wanted).abs() < 1e-5, "{sample} and not {wanted}");
+            }
+        }
+    }
 }
 
 #[test]

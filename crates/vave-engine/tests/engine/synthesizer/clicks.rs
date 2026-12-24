@@ -1,59 +1,13 @@
-use core::{f64::consts::TAU, ops::Range};
-
-use vave_mod::Norm;
+use vave_dsp::Crossfade;
+use vave_mod::{Norm, TICK_FRAMES};
 use vave_seq::Balance;
 
-use super::stage::{Press, SAMPLE_RATE, Stage, cutoff, down, number, plain, share, up};
+use crate::clicks::{LIMIT, WINDOW, click, to_f64};
 
-const WINDOW: usize = 2048;
+use super::stage::{Press, Stage, cutoff, down, number, plain, share, up};
+
 const EVENT: u32 = 16_384;
-
-/// The most energy that a release may put between 500 Hz and 2 kHz, in decibels relative to
-/// all energy.
-const LIMIT: f64 = -44.5;
-
-/// Returns the energy that an event adds from 500 Hz to 2 kHz, in decibels relative to all
-/// energy of the sound with the event. A Hann window weights both.
-fn click(without: &[f64], with: &[f64]) -> f64 {
-    let (added, _) = energies(&difference(without, with));
-    let (_, all) = energies(with);
-    10.0 * (added / all).log10()
-}
-
-/// Returns the energy from 500 Hz to 2 kHz, and all energy.
-fn energies(signal: &[f64]) -> (f64, f64) {
-    let circle: Vec<f64> = (0..WINDOW).map(|place| cosine(place, WINDOW)).collect();
-    let weighted: Vec<f64> = signal
-        .iter()
-        .zip(&circle)
-        .map(|(sample, cos)| sample * (0.5 - 0.5 * cos))
-        .collect();
-    let energy = |bin: usize| {
-        let (mut real, mut imaginary) = (0.0, 0.0);
-        for (place, sample) in weighted.iter().enumerate() {
-            real += sample * circle[place * bin % WINDOW];
-            imaginary += sample * circle[(place * bin + WINDOW / 4) % WINDOW];
-        }
-        real * real + imaginary * imaginary
-    };
-    let band: Range<f64> = 500.0..2000.0;
-    let bin_width = SAMPLE_RATE / to_f64(WINDOW);
-    let of_band: f64 = (0..=WINDOW / 2)
-        .filter(|bin| band.contains(&(to_f64(*bin) * bin_width)))
-        .map(energy)
-        .sum();
-    let squares: f64 = weighted.iter().map(|sample| sample * sample).sum();
-    let all = 0.5 * (to_f64(WINDOW) * squares + energy(0) + energy(WINDOW / 2));
-    (of_band, all)
-}
-
-fn cosine(place: usize, length: usize) -> f64 {
-    (TAU * to_f64(place) / to_f64(length)).cos()
-}
-
-fn to_f64(number: usize) -> f64 {
-    f64::from(u32::try_from(number).unwrap())
-}
+const TICK: usize = TICK_FRAMES as usize;
 
 /// Settings for a low saw through a low-pass that leaves little above its first harmonics.
 fn settings() -> Vec<(u8, Norm)> {
@@ -73,10 +27,6 @@ fn window(presses: &[Press]) -> Vec<f64> {
     let half = WINDOW / 2;
     let part = &sound[middle - half..middle + half];
     part.iter().map(|sample| f64::from(*sample)).collect()
-}
-
-fn difference(first: &[f64], second: &[f64]) -> Vec<f64> {
-    first.iter().zip(second).map(|(a, b)| a - b).collect()
 }
 
 /// Calls `test` with the start of a note for 8 phases of a cycle of 40 and of 55 Hz.
@@ -177,6 +127,36 @@ fn a_voice_that_is_too_many_clicks_no_more_than_a_release() {
         let click = click(&play(false), &play(true));
         assert!(click < LIMIT, "{click} dB for {number} from {start}");
     });
+}
+
+/// The harmonics of the saw differ in each output of the filter, so the energy between
+/// 500 Hz and 2 kHz also changes without a click. The test compares samples instead.
+#[test]
+fn a_change_of_the_filter_during_a_note_is_a_crossfade() {
+    const START: usize = 8192;
+    let play = |old: u8, new: u8| {
+        let mut settings = settings();
+        settings.push((number::FILTER, Norm::for_choice(old, 3)));
+        let mut stage = Stage::new(&settings);
+        stage.press(&[down(0, 0, 33, 128)]);
+        stage.run(8192);
+        stage.set(number::FILTER, Norm::for_choice(new, 3));
+        stage.run(8192 + 512);
+        stage.audio[0].clone()
+    };
+    for (old, new) in [(0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)] {
+        let (before, after, changed) = (play(old, old), play(new, new), play(old, new));
+        let mut fade = Crossfade::new();
+        for start in (START..START + 512).step_by(TICK) {
+            let tick =
+                |sound: &[f32]| -> [f32; TICK] { sound[start..start + TICK].try_into().unwrap() };
+            let mut wanted = tick(&after);
+            fade.process(&[tick(&before); 2], &mut wanted, &mut [0.0; TICK]);
+            for (sample, wanted) in tick(&changed).iter().zip(wanted) {
+                assert!((sample - wanted).abs() < 1e-5, "{sample} and not {wanted}");
+            }
+        }
+    }
 }
 
 #[test]

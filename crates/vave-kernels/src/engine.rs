@@ -1,3 +1,4 @@
+mod inserts;
 mod sampler;
 mod waveform;
 
@@ -18,6 +19,8 @@ use vave_seq::{
 
 use crate::{Digest, Event, Kernel, Memory, bits, load::Stage, sequencer};
 
+pub(crate) use inserts::State as InsertState;
+
 pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_state(
         "synthesizer",
@@ -30,6 +33,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
         (80, 0xcacb_6813_4ad3_3821),
     ),
     Kernel::from_state("sampler", sampler::run, (80, 0x41ee_2afe_7949_0813)),
+    Kernel::from_state("inserts", inserts::run, (160, 0xbf58_dbe8_a779_c323)),
     Kernel::from_state("waveform", waveform::run, (33, 0x512c_b617_817f_5d56)),
 ];
 
