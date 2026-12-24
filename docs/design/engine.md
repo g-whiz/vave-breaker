@@ -1175,10 +1175,10 @@ The limits leave room for what exists. These depths include every function below
 | `Reverb::process`, the deepest that renders | 1,836 |
 | `TrackModulation::tick` | 652 |
 | `Synthesizer::render`, with the frame of the kernel `synthesizer`, into which the compiler puts it | 1,640 |
-| `Kit::render`, with the frames of the kernels `kit-*`, into which the compiler puts it (measured in the emulator, at most) | 1,976 |
+| `Kit::render`, with the frames of the kernels `kit-*`, into which the compiler puts it (measured in the emulator, at most) | 2,152 |
 | The function of the kernel `synthesizer` that creates a synthesizer | 1,624 |
 
-The deepest kernel of `vave-dsp-check` uses 7,408 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,140 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
+The deepest kernel of `vave-dsp-check` uses 7,780 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,140 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
 
 No check measures the engine alone. `just check-device-stack-depth` covers its calls on CPU0 once the firmware contains it.
 

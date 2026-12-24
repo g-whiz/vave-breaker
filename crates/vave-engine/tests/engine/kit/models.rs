@@ -363,6 +363,30 @@ fn metal_hits_share_the_oscillators_and_start_them_anew_after_a_rest() {
     assert_eq!(later[25_600..], shifted[..later.len() - 25_600]);
 }
 
+/// A cymbal plays from other squares than a hi-hat, and both stand at one place.
+#[test]
+fn a_hat_beside_a_cymbal_plays_from_the_same_oscillators_as_beside_a_cowbell() {
+    let count = |count, note| super::stage::Hit { count, ..note };
+    let hat_beside = |other| {
+        let play = |hits: &[super::stage::Hit]| {
+            let set = |stage: &mut Stage<'_>| {
+                stage.select(0, CLOSED_HAT);
+                stage.select(1, other);
+            };
+            render(set, hits, 6400)[0].clone()
+        };
+        let first = count(1, hit(0, 1));
+        let both = play(&[first, count(2, hit(640, 0))]);
+        let alone = play(&[first]);
+        let hat = both.iter().zip(&alone).map(|(both, alone)| both - alone);
+        hat.collect::<Vec<_>>()
+    };
+    let (cymbal, cowbell) = (hat_beside(CYMBAL), hat_beside(COWBELL));
+    assert!(largest(&cymbal) > 0.1);
+    let error = cymbal.iter().zip(&cowbell).map(|(a, b)| (a - b).abs());
+    assert!(error.fold(0.0, f32::max) < 0.001);
+}
+
 #[test]
 fn metal_is_silent_without_the_loops() {
     use vave_engine::{TrackReport, context::TickContext, kit::Kit};
