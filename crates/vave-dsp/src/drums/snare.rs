@@ -303,8 +303,24 @@ impl Snare {
     #[must_use]
     pub fn level(&self) -> f32 {
         let [first, second] = &self.levels;
-        let sines = self.after.value * bend(first.value + second.value);
-        sines.max(0.0) + self.noise_level.value.max(0.0)
+        self.level_of(first.value + second.value)
+    }
+
+    /// Returns about the largest level that the next samples can reach after any change of
+    /// the [balance](Settings::balance), because the sine that has none can still ring.
+    ///
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub fn level_at_any_balance(&self) -> f32 {
+        let [before, _] = self.drive.gains;
+        let [first, second] = &self.falls;
+        let present = self.levels[0].value + self.levels[1].value;
+        self.level_of(present.max(before * first.0.max(second.0)))
+    }
+
+    /// Returns the level for a sum of both sines before the bend.
+    fn level_of(&self, sines: f32) -> f32 {
+        (self.after.value * bend(sines)).max(0.0) + self.noise_level.value.max(0.0)
     }
 
     /// Returns whether the decays of the sines and of the noise have ended.

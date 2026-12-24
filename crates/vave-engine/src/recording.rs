@@ -240,6 +240,18 @@ impl<'a> Recording<'a> {
             .map_err(RecordingError::Data)
     }
 
+    /// Returns whether `decoder` has played the last sample of a 4-bit recording.
+    ///
+    /// The function works like [`has_played`](Self::has_played) and is safe to call in the
+    /// audio path. For a recording of 3 bits it is true.
+    #[must_use]
+    pub fn has_played_four_bit(&self, decoder: &decoder::Decoder) -> bool {
+        match &self.checked {
+            Checked::ThreeBit(_) => true,
+            Checked::FourBit(samples) => decoder.has_played(samples),
+        }
+    }
+
     /// Returns the format, which decides which decoder can play the recording.
     #[must_use]
     pub const fn format(&self) -> SampleFormat {

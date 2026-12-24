@@ -258,10 +258,7 @@ impl Decoder {
         samples: &Samples<'_>,
         output: &mut [f32],
     ) -> Result<(), DecodeError> {
-        let end = End {
-            block: samples.data.len() / BLOCK_BYTES,
-            sample: samples.last,
-        };
+        let end = samples.end();
         let first_block = self.part.next_block;
         let result = self.render(samples.data, output);
         if let Some(blocks) = end.blocks_before(first_block, self.part.next_block) {
@@ -269,6 +266,37 @@ impl Decoder {
             end.silence_surplus(samples, self.fraction, self.step, output);
         }
         result
+    }
+
+    /// Returns whether the last of `samples` lies before the next frame, so that
+    /// [`render_samples`](Self::render_samples) gives only silence from now on.
+    ///
+    /// The result holds after a call to that function with the same `samples`. If
+    /// the last sample is the first one of its block, it can be true only one call later,
+    /// because the decoder has not read that block yet. The function is safe to call in the
+    /// audio path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_dsp::decoder::{Decoder, Samples, Speed};
+    ///
+    /// let samples = Samples::new(&[0; 256], 3)?;
+    /// let mut decoder = Decoder::new(Speed::new(1.0)?);
+    /// decoder.render_samples(&samples, &mut [0.0; 2])?;
+    /// assert!(!decoder.has_played(&samples));
+    /// decoder.render_samples(&samples, &mut [0.0; 1])?;
+    /// assert!(decoder.has_played(&samples));
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn has_played(&self, samples: &Samples<'_>) -> bool {
+        let end = samples.end();
+        end.blocks_before(0, self.part.next_block)
+            .is_some_and(|blocks| {
+                let samples = blocks * BLOCK_SAMPLES + 2 * u32::from(self.part.bytes) + self.ahead;
+                end.distance_behind(samples, self.fraction) > 0
+            })
     }
 
     /// Plays until all `frames` are written, or until the next one needs the header
@@ -552,6 +580,13 @@ impl<'a> Samples<'a> {
     pub fn new(data: &'a [u8], count: u32) -> Result<Self, DecodeError> {
         let last = check::<BLOCK_BYTES>(data, count)?;
         Ok(Self { data, last })
+    }
+
+    const fn end(&self) -> End {
+        End {
+            block: self.data.len() / BLOCK_BYTES,
+            sample: self.last,
+        }
     }
 }
 

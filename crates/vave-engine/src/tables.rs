@@ -1,8 +1,9 @@
 mod channel;
 mod inserts;
 mod instruments;
-mod kit;
+pub(crate) mod kit;
 mod mixer;
+pub(crate) mod models;
 
 use vave_mod::{Access, Curve, Descriptor, Norm, Unit};
 
@@ -20,11 +21,11 @@ const PAN: Curve = Curve::Linear {
     min: -1.0,
     max: 1.0,
 };
-const PITCH: Curve = Curve::Linear {
+pub(crate) const PITCH: Curve = Curve::Linear {
     min: -32.0,
     max: 32.0,
 };
-const SHARE: Curve = Curve::Linear { min: 0.0, max: 1.0 };
+pub(crate) const SHARE: Curve = Curve::Linear { min: 0.0, max: 1.0 };
 const CUTOFF: Curve = Curve::Exponential {
     min: 20.0,
     octaves: 9.965_784,

@@ -158,7 +158,7 @@ The runner accepts an image that keeps the stack pointers it found at power-on, 
 - It fills both stacks with a pattern before an image starts. An image that has changed any of the last 1,024 bytes of a stack is rejected. The runner looks at these bytes each time it stops the image, which includes the moment before each reset.
 - It compares the stack pointer with the same limit. In `just device-cost`, which runs `vave-dsp-check` one instruction at a time, it does this after every instruction. In all other runs it does this only when the emulator returns from the machine code that it compiled.
 
-A frame that skips the last 1,024 bytes without a write to them is therefore certain to be found only by `just device-cost`, which `just check-device` does not run. The other runs may miss it. `vave-dsp-check` uses at most 4,788 bytes of the main stack (measured in the emulator). A function that builds a large value on its way into a static holds one or more copies on the stack, so it must not call the code that renders.
+A frame that skips the last 1,024 bytes without a write to them is therefore certain to be found only by `just device-cost`, which `just check-device` does not run. The other runs may miss it. `vave-dsp-check` uses at most 4,800 bytes of the main stack (measured in the emulator). A function that builds a large value on its way into a static holds one or more copies on the stack, so it must not call the code that renders.
 
 `just check-device-stack-depth` looks at the release build and the test build without running them. It follows every path through the code and through the recovery core in it, and adds up the frames of all functions that can be active at the same time. It fails in these cases:
 

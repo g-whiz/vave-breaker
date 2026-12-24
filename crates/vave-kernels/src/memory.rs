@@ -1,7 +1,8 @@
 use vave_mod::TrackModulation;
 
 use crate::{
-    LINE_SAMPLES, engine,
+    LINE_SAMPLES,
+    engine::{self, kit},
     load::{DELAY_SAMPLES, FullLoad, Lines},
     project, sequencer,
 };
@@ -12,8 +13,13 @@ macro_rules! states {
     ($($name:ident($state:ty),)+) => {
         /// One of the states. A parameter stands for the type of each, so that the lint on
         /// the sizes of variants, whose result would change with each new state, is silent.
+        ///
+        /// The first variant has the tag 0, so that a new memory consists of zeros and takes
+        /// no flash in an image.
         #[derive(Clone, Debug)]
+        #[repr(u8)]
         enum AnyState<$($name),+> {
+            Empty,
             $($name($name),)+
         }
 
@@ -21,8 +27,8 @@ macro_rules! states {
 
         $(impl Shared for $state {
             fn replace(state: &mut State) {
-                const NEW: $state = <$state>::new();
-                *state = State::$name(NEW);
+                const NEW: State = State::$name(<$state>::new());
+                *state = NEW;
             }
 
             fn find(state: &mut State) -> Option<&mut Self> {
@@ -42,6 +48,7 @@ states! {
     Sequencer(sequencer::State),
     Project(project::State),
     Instruments(engine::State),
+    Kit(kit::State),
     Inserts(engine::InsertState),
     Mixer(engine::mixer::State),
 }
@@ -90,7 +97,7 @@ impl Memory {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            state: State::Load(FullLoad::new()),
+            state: State::Empty,
             line: [0; LINE_SAMPLES],
             delay: [0; DELAY_SAMPLES],
         }
