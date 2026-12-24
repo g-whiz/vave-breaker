@@ -14,7 +14,10 @@ use crate::hash::RandomStream;
 pub(crate) type SlotValues = [f32; SLOT_PARAMETERS];
 
 /// A kind of modulator.
-#[non_exhaustive]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "projects store the kind, so a new one changes their format"
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ModulatorKind {
     /// A low-frequency oscillator, which repeats a wave from -1 to 1.
@@ -28,6 +31,9 @@ pub enum ModulatorKind {
 }
 
 impl ModulatorKind {
+    /// Every kind.
+    pub const ALL: [Self; 4] = [Self::Lfo, Self::Envelope, Self::Steps, Self::Random];
+
     /// Returns the table of the modulator's parameters.
     #[must_use]
     pub const fn descriptor(self) -> &'static ModuleDescriptor {

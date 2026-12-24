@@ -4,7 +4,7 @@ use crate::SHOWN_PARAMETERS;
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
-    /// A note found no voice, or names a slice or a hit that does not exist.
+    /// A note found no voice, or names a chop or a hit that does not exist.
     DroppedNote,
     /// The track refused a change of its patch, so its patch differs from the original.
     RefusedChange,

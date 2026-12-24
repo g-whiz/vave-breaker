@@ -120,6 +120,12 @@ impl<const COUNT: usize, const FRAMES: u16> Ramps<COUNT, FRAMES> {
         self.remaining = FRAMES;
     }
 
+    /// Multiplies the current values and the targets, so moving values keep their time.
+    pub(crate) fn scale(&mut self, factor: f32) {
+        self.target = self.target.map(|target| target * factor);
+        self.step = self.step.map(|step| step * factor);
+    }
+
     /// Returns the current values.
     #[inline]
     pub(crate) fn values(&self) -> [f32; COUNT] {

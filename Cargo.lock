@@ -104,7 +104,9 @@ name = "vave-kernels"
 version = "0.1.0"
 dependencies = [
  "vave-dsp",
+ "vave-engine",
  "vave-mod",
+ "vave-project",
  "vave-seq",
 ]
 
@@ -113,6 +115,14 @@ name = "vave-mod"
 version = "0.1.0"
 dependencies = [
  "vave-dsp",
+]
+
+[[package]]
+name = "vave-project"
+version = "0.1.0"
+dependencies = [
+ "vave-mod",
+ "vave-seq",
 ]
 
 [[package]]

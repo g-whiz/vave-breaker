@@ -54,10 +54,11 @@ What exists:
 
 - The checks, git hooks, and CI for Rust code on the host.
 - The crate `vave-dsp`, with a parameter ramp, a stereo gain with a fade-out, a ring-down for replaced drum hits, a sine, `exp2`, `tan`, `log2`, the conversion from decibels, and the parameter types of the nine kernels in Section 3.2 of `docs/design/benchmark.md`. All nine kernels exist, with the helpers for their acceptance tests, and so do a decoder for samples of 3 bits, a noise for drum hits, an amplitude envelope, and a safety limiter, which no firmware uses yet. The image of the benchmark does not exist.
-- The crate `vave-mod`, with parameters, modulators, and automation curves. Only its tests, `vave-seq`, `vave-engine`, and the emulator check use it.
-- The crate `vave-seq`, which plays clips with swing, chance, conditions, and lanes, and live notes, through scenes, launches, key, mode, tuning, and glide. It stores micro-timing and repeats and does not play them. It takes waiting launches back, splits a note, and gives a screen its status, with the settings, the scenes, and the key and mode of each track. It takes edits back and does them again with a history of 4 KiB in RAM, which knows clips, scenes, tunings, and the seed, and no values of a patch, of the mixer, or of chops. It has none of the other note effects, no legato, no continue, no jumps, no recording, and no external clock, and it draws no new seeds, so the seed is always frozen. The functions `clock_message` and `set_modulation` do not exist. Only its tests, `vave-engine`, and the emulator check use it.
-- The first part of the crate `vave-engine`: the parameter tables of the instruments, inserts, channel, and mixer, checked recordings, the report of a track, the choice of a voice, the tail of a replaced slice, and what the instruments share. It has no instrument, insert, mixer, or track. Only its tests use it, and no image contains it.
-- The portable parts of the benchmark in `vave-kernels`: the full load, the modulation cases, the list of cases, the statistics, and the records. No image times them, and no tool reads the records. `just device-cost` estimates that the slowest block of the full load needs 0.98 times the cycles that both cores together may use, and a busy block that music can produce 0.90 times, by the calibrated value and with the firmware profile (Section 5.5 of `docs/design/benchmark.md`).
+- The crate `vave-mod`, with parameters, modulators, and automation curves. Only its tests, `vave-seq`, `vave-engine`, `vave-project`, and the emulator check use it.
+- The crate `vave-seq`, which plays clips with swing, chance, conditions, and lanes, and live notes, through scenes, launches, key, mode, tuning, and glide. It stores micro-timing and repeats and does not play them. It takes waiting launches back, splits a note, and gives a screen its status, with the settings, the scenes, and the key and mode of each track. It takes edits back and does them again with a history of 4 KiB in RAM, which knows clips, scenes, tunings, and the seed, and no values of a patch, of the mixer, or of chops. It has none of the other note effects, no legato, no continue, no jumps, no recording, and no external clock, and it draws no new seeds, so the seed is always frozen. The functions `clock_message` and `set_modulation` do not exist. Only its tests, `vave-engine`, `vave-project`, and the emulator check use it.
+- The first part of the crate `vave-engine`: the parameter tables of the instruments, inserts, channel, and mixer, checked recordings, the report of a track, the choice of a voice, the tail of a replaced chop, what the instruments share, the sampler with its chops, the columns of a waveform for the screen, and the virtual analogue synthesizer. It has no kit, insert, mixer, or track. Only its tests and the emulator check use it.
+- The crate `vave-project`, which turns a project into the bytes of a flash place and loads it after every check, and the project store, which saves and deletes 4 projects in 5 flash places. The store has run only with a simulated flash in the tests on the host, because no crate implements the interface to the real flash. Only the tests and the emulator check use the crate, and the emulator check does not use the store.
+- The portable parts of the benchmark in `vave-kernels`: the full load, the modulation cases, the list of cases, the statistics, and the records. No image times them, and no tool reads the records. `just device-cost` estimates that the slowest block of the full load needs 0.98 times the cycles that both cores together may use, and a busy block that music can produce 0.90 times, by the calibrated value and with the firmware profile (Section 5.5 of `docs/design/benchmark.md`). Both loads use hand-made synthesizer voices. With those of `vave-engine`, they need an estimated 1.03 to 1.05 and 0.99 to 1.03 times these cycles, so the slowest one does not fit.
 - The pinned device toolchain, the crates `vave-kernels` and `vave-firmware`, the emulator runner, the recipes that build the images and check them in the emulator, and a check of the largest depth of their stacks. The firmware plays a test tone and answers the keep-alive message and the status request over USB MIDI.
 - The recovery core in the crates `vave-recovery` and `vave-recovery-core`, its glue in `vave-firmware`, and the test build, whose analogue output is silent.
 - The switch from 360 to 320 MHz, which leaves a record of a refused start in RAM, and the status message, both in `vave-firmware`. The emulator runs at a fixed rate, so it shows the register writes and not the clock of the chip.
@@ -116,7 +117,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | `docs/design/flash-gate.md` | The package, the programs that check and flash it, the attestation file, and the host tool |
 | `docs/design/modulation.md` | Parameters, modulators, connections, and automation curves |
 | `docs/design/ram-timing.md` | The timing program in download mode, its registers, its checks, and its run |
-| `docs/design/project-format.md` | The stored project, its versions, its validation, and the project store of the planned crate `vave-project` |
+| `docs/design/project-format.md` | The stored project, its versions, its validation, and the project store of the crate `vave-project` |
 | `docs/design/recovery-core.md` | The recovery core, its messages, and its emulator tests |
 | `docs/design/roadmap.md` | Milestones and their order |
 | `docs/design/sequencer.md` | The clock, clips, scenes, note effects, and tunings of the crate `vave-seq` |
@@ -157,6 +158,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | Format Rust and TOML files | `just fmt` |
 | A Markdown file | `just check-prose <path>`, `just check-typos`, `just check-doc-references` |
 | A manifest | `just check-deny`, `just check-unused-deps`, `just check-toml`, `just check-lint-tables` |
+| The project store of `vave-project` | `just test-host-long`, and `just test-host-store-search`, which takes hours |
 | Cargo features | `just check-host-features` |
 | `vave-unit`, for the Raspberry Pi 2 | `just unit-build`, which installs its pinned Rust release |
 | A shell script or a recipe | `just check-shell` |
@@ -164,7 +166,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | The scripts of the flash gate | `just flash-gate-self-test`, `just check-shell` |
 | A checker | Its recipe that ends in `-self-test` |
 
-`just check` and `just check-device` need network access for the advisory database. CI also runs `check-host-features`, `check-host-msrv`, `unit-build`, `test-host-long`, `coverage`, and `check-device`, which `just check` leaves out.
+`just check` and `just check-device` need network access for the advisory database. CI also runs `check-host-features`, `check-host-msrv`, `unit-build`, `test-host-long`, `coverage`, and `check-device`, which `just check` leaves out. Neither runs `test-host-store-search`.
 
 ## References
 

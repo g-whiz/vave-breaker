@@ -83,6 +83,31 @@ impl Oscillator {
         }
     }
 
+    /// Creates an oscillator at a place in its cycle, where 2 to the power of 32 is one
+    /// cycle.
+    ///
+    /// Oscillators of almost the same pitch sound like one loud one while their phases are
+    /// equal, so notes that several of them play start in different places.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_dsp::{Frequency, oscillator::{Oscillator, Shape}};
+    ///
+    /// let mut late = Oscillator::with_phase(Frequency::new(100.0)?, 1 << 31);
+    /// let mut block = [0.0; 4];
+    /// late.render(Shape::Saw, &mut block);
+    /// assert!(block[3].abs() < 0.05);
+    /// # Ok::<(), vave_dsp::RangeError>(())
+    /// ```
+    #[must_use]
+    pub fn with_phase(frequency: Frequency, phase: u32) -> Self {
+        Self {
+            phase,
+            ..Self::new(frequency)
+        }
+    }
+
     /// Changes the pitch from the next sample on and keeps the phase.
     ///
     /// The function is safe to call in the audio path, also for each sample.

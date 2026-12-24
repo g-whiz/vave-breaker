@@ -429,3 +429,14 @@ fn a_start_after_the_last_sample_gives_silence() {
         }
     }
 }
+
+#[test]
+fn a_frame_directly_after_the_last_sample_is_silent() {
+    let data = random_blocks(1);
+    let mut voice = decoder(11_184_811.0 / 16_777_216.0);
+    let mut output = [9.0; 4];
+    let recording = first_samples(&data, 3);
+    voice.render_samples(&recording, &mut output).unwrap();
+    assert!(output[2].abs() > 0.0);
+    assert_eq!(output[3], 0.0);
+}

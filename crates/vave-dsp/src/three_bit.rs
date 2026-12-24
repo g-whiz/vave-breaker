@@ -13,9 +13,12 @@
 use core::slice;
 
 use crate::decoder::{
-    BLOCK_SAMPLES, CODE_SIZES, DecodeError, End, FRACTION_BITS, LARGEST_AHEAD, LAST_STEP_INDEX,
-    ONE, ONE_AS_F32, PART_END, Speed, check, follow,
+    BLOCK_SAMPLES as SAMPLES_PER_BLOCK, CODE_SIZES, DecodeError, End, FRACTION_BITS, LARGEST_AHEAD,
+    LAST_STEP_INDEX, ONE, ONE_AS_F32, PART_END, Speed, check, follow,
 };
+
+/// The number of samples in a block.
+pub const BLOCK_SAMPLES: usize = SAMPLES_PER_BLOCK as usize;
 
 const BLOCK_BYTES: usize = 192;
 /// The bytes of a block after its header.
@@ -102,8 +105,8 @@ impl Decoder {
     /// before `sample`, which are up to 504. A place after the end of the data gives
     /// silence. The function is safe to call in the audio path.
     pub fn start_at(&mut self, sample: u32) {
-        self.part = Part::before(sample / BLOCK_SAMPLES);
-        self.ahead = sample % BLOCK_SAMPLES + 3;
+        self.part = Part::before(sample / SAMPLES_PER_BLOCK);
+        self.ahead = sample % SAMPLES_PER_BLOCK + 3;
         self.fraction = 0;
     }
 
@@ -165,17 +168,86 @@ impl Decoder {
         samples: &Samples<'_>,
         output: &mut [f32],
     ) -> Result<(), DecodeError> {
-        let end = End {
-            block: samples.data.len() / BLOCK_BYTES,
-            sample: samples.last,
-        };
+        let end = samples.end();
         let first_block = self.part.next_block;
         let result = self.render(samples.data, output);
         if let Some(blocks) = end.blocks_before(first_block, self.part.next_block) {
-            let samples = blocks * BLOCK_SAMPLES + self.part.decoded() + self.ahead;
+            let samples = blocks * SAMPLES_PER_BLOCK + self.part.decoded() + self.ahead;
             end.silence_surplus(samples, self.fraction, self.step, output);
         }
         result
+    }
+
+    /// Returns whether the last of `samples` lies before the next frame, so that
+    /// [`render_samples`](Self::render_samples) gives only silence from now on.
+    ///
+    /// The result holds after a call to that function with the same `samples`. If
+    /// the last sample is the first one of its block, it can be true only one call later,
+    /// because the decoder has not read that block yet. The function is safe to call in the
+    /// audio path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_dsp::{
+    ///     decoder::Speed,
+    ///     three_bit::{Decoder, Samples},
+    /// };
+    ///
+    /// let samples = Samples::new(&[0; 192], 3)?;
+    /// let mut decoder = Decoder::new(Speed::new(1.0)?);
+    /// decoder.render_samples(&samples, &mut [0.0; 2])?;
+    /// assert!(!decoder.has_played(&samples));
+    /// decoder.render_samples(&samples, &mut [0.0; 1])?;
+    /// assert!(decoder.has_played(&samples));
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn has_played(&self, samples: &Samples<'_>) -> bool {
+        let end = samples.end();
+        end.blocks_before(0, self.part.next_block)
+            .is_some_and(|blocks| {
+                let samples = blocks * SAMPLES_PER_BLOCK + self.part.decoded() + self.ahead;
+                end.distance_behind(samples, self.fraction) > 0
+            })
+    }
+
+    /// Returns how many samples lie between the next frame and the last of `samples`, with a
+    /// fraction, or a negative number after the last one.
+    ///
+    /// The result is exact to a thousandth of a sample within 8,000 samples of the end. The
+    /// function is safe to call in the audio path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_dsp::{
+    ///     decoder::Speed,
+    ///     three_bit::{Decoder, Samples},
+    /// };
+    ///
+    /// let samples = Samples::new(&[0; 192], 101)?;
+    /// let mut decoder = Decoder::new(Speed::new(1.5)?);
+    /// assert_eq!(decoder.samples_left(&samples), 100.0);
+    /// decoder.render_samples(&samples, &mut [0.0; 5])?;
+    /// assert_eq!(decoder.samples_left(&samples), 92.5);
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    #[must_use]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        clippy::cast_precision_loss,
+        reason = "data has fewer blocks than an i32 counts, and rounding far from the end changes nothing"
+    )]
+    pub fn samples_left(&self, samples: &Samples<'_>) -> f32 {
+        const FAR: i32 = 4_000_000;
+        let blocks = (samples.data.len() / BLOCK_BYTES) as i32;
+        let blocks = blocks.wrapping_sub_unsigned(self.part.next_block);
+        let place = (self.part.decoded() + self.ahead).cast_signed();
+        let whole = blocks.clamp(-FAR, FAR) * SAMPLES_PER_BLOCK.cast_signed();
+        let whole = whole + 2 + i32::from(samples.last) - place;
+        whole as f32 - self.fraction as f32 / ONE_AS_F32
     }
 
     /// Plays until all `frames` are written, or until the next one needs the header of
@@ -252,6 +324,99 @@ impl<'a> Samples<'a> {
     pub fn new(data: &'a [u8], count: u32) -> Result<Self, DecodeError> {
         let last = check::<BLOCK_BYTES>(data, count)?;
         Ok(Self { data, last })
+    }
+
+    /// Returns the first `count` of the samples, or all of them if there are fewer.
+    ///
+    /// The function is safe to call in the audio path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_dsp::three_bit::{BLOCK_SAMPLES, Samples};
+    ///
+    /// let samples = Samples::new(&[0; 384], 600)?.first(3);
+    /// assert_eq!(samples.decode_block(0, &mut [0; BLOCK_SAMPLES]), 3);
+    /// assert_eq!(samples.decode_block(1, &mut [0; BLOCK_SAMPLES]), 0);
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    #[must_use]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a place in a block is below 505"
+    )]
+    pub fn first(&self, count: u32) -> Self {
+        let Some(last) = count.checked_sub(1) else {
+            return Self { data: &[], last: 0 };
+        };
+        let (block, last) = (last / SAMPLES_PER_BLOCK, last % SAMPLES_PER_BLOCK);
+        let blocks = self.data.len() / BLOCK_BYTES;
+        let (block, last) = (block as usize, last as u16);
+        if block >= blocks || (block + 1 == blocks && last >= self.last) {
+            return *self;
+        }
+        let data = self.data.get(..(block + 1) * BLOCK_BYTES);
+        Self {
+            data: data.unwrap_or_default(),
+            last,
+        }
+    }
+
+    /// Writes the samples of a block to the start of `output`, and returns their number.
+    ///
+    /// Blocks count from 0. Each one but the last has [`BLOCK_SAMPLES`] samples, and one
+    /// after the last has none. The function is meant for a picture of the samples. It
+    /// decodes a whole block at once, which costs less than a [`Decoder`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_dsp::three_bit::{BLOCK_SAMPLES, Samples};
+    ///
+    /// let mut data = [0; 192];
+    /// data[..2].copy_from_slice(&8192_i16.to_le_bytes());
+    /// let samples = Samples::new(&data, 2)?;
+    ///
+    /// let mut output = [0; BLOCK_SAMPLES];
+    /// assert_eq!(samples.decode_block(0, &mut output), 2);
+    /// assert_eq!(output[..2], [8192, 8192]);
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    pub fn decode_block(&self, block: u32, output: &mut [i16; BLOCK_SAMPLES]) -> usize {
+        let (blocks, _) = self.data.as_chunks::<BLOCK_BYTES>();
+        let is_present = usize::try_from(block).is_ok_and(|block| block < blocks.len());
+        let Some(header) = is_present
+            .then(|| Header::read(blocks, block).ok())
+            .flatten()
+        else {
+            return 0;
+        };
+        let (mut sample, mut moves) = (header.sample, header.moves);
+        let [first, others @ ..] = output;
+        *first = to_16_bits(sample);
+        let (groups, _) = header.groups.as_chunks::<3>();
+        let (outputs, _) = others.as_chunks_mut::<8>();
+        for ([low, middle, high], outputs) in groups.iter().zip(outputs) {
+            let mut codes = u32::from_le_bytes([*low, *middle, *high, 0]) << 1;
+            for output in outputs {
+                let [code, ..] = codes.to_le_bytes();
+                (sample, moves) = follow(sample, moves, code & 0xe);
+                *output = to_16_bits(sample);
+                codes >>= 3;
+            }
+        }
+        if block as usize + 1 == blocks.len() {
+            usize::from(self.last) + 1
+        } else {
+            BLOCK_SAMPLES
+        }
+    }
+
+    const fn end(&self) -> End {
+        End {
+            block: self.data.len() / BLOCK_BYTES,
+            sample: self.last,
+        }
     }
 }
 
@@ -402,6 +567,14 @@ impl<'a> Header<'a> {
             groups,
         })
     }
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "each sample of a decoder is limited to 16 bits"
+)]
+const fn to_16_bits(sample: i32) -> i16 {
+    sample as i16
 }
 
 fn block_at(blocks: &[[u8; BLOCK_BYTES]], block: u32) -> &[u8; BLOCK_BYTES] {

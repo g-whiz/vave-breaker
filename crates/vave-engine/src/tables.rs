@@ -8,7 +8,7 @@ use vave_mod::{Access, Curve, Descriptor, Norm, Unit};
 
 pub use channel::CHANNEL;
 pub use inserts::{DISTORTION, FILTER};
-pub use instruments::{BREAKS, SYNTHESIZER};
+pub use instruments::{SAMPLER, SYNTHESIZER};
 pub use kit::KIT;
 pub use mixer::MIXER;
 

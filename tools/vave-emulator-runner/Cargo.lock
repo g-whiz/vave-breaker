@@ -39,7 +39,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "vave-kernels"
+name = "vave-engine"
 version = "0.1.0"
 dependencies = [
  "vave-dsp",
@@ -48,10 +48,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "vave-kernels"
+version = "0.1.0"
+dependencies = [
+ "vave-dsp",
+ "vave-engine",
+ "vave-mod",
+ "vave-project",
+ "vave-seq",
+]
+
+[[package]]
 name = "vave-mod"
 version = "0.1.0"
 dependencies = [
  "vave-dsp",
+]
+
+[[package]]
+name = "vave-project"
+version = "0.1.0"
+dependencies = [
+ "vave-mod",
+ "vave-seq",
 ]
 
 [[package]]

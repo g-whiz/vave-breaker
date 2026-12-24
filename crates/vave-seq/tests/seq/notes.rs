@@ -50,6 +50,51 @@ fn a_note_has_the_values_that_it_was_given() {
 }
 
 #[test]
+fn each_value_has_its_own_byte() {
+    let pitch = Pitch::Note(NoteNumber::new(61).unwrap());
+    let length = NoteLength::new(0x0203).unwrap();
+    let note = Note::new(ClipStep::new(7).unwrap(), length, pitch)
+        .with_fine_offset(FineOffset::new(-5).unwrap())
+        .with_micro_timing(-6)
+        .with_level(Level::new(99).unwrap())
+        .with_pan(Balance::new(-8).unwrap())
+        .with_engine_value(Balance::new(9).unwrap())
+        .with_chance(Chance::new(10).unwrap())
+        .with_condition(Condition::Cycle(PassCycle::new(2, 3).unwrap()))
+        .with_repeats(Repeats::new(4, RepeatLevel::Stays).unwrap());
+    let repeats = 4;
+    let bytes = [7, 3, 2, 61, 0xfb, 0xfa, 99, 0xf8, 9, 10, 0x21, repeats];
+    assert_eq!(note.to_bytes(), bytes);
+    assert_eq!(Note::from_bytes(bytes), Ok(note));
+}
+
+#[test]
+fn conditions_and_repeats_have_fixed_bytes() {
+    let cycle = |pass, passes| Condition::Cycle(PassCycle::new(pass, passes).unwrap());
+    let conditions = [
+        (0, Condition::Always),
+        (1, Condition::FirstPass),
+        (2, Condition::NotFirstPass),
+        (3, Condition::Fill),
+        (4, Condition::NotFill),
+        (0x10, cycle(1, 2)),
+        (0x77, cycle(8, 8)),
+    ];
+    for (byte, condition) in conditions {
+        assert_eq!(plain().with_condition(condition).to_bytes()[10], byte);
+    }
+    let levels = [
+        (0x01, RepeatLevel::Stays),
+        (0x11, RepeatLevel::Falls),
+        (0x21, RepeatLevel::Rises),
+    ];
+    for (byte, level) in levels {
+        let repeats = Repeats::new(1, level).unwrap();
+        assert_eq!(plain().with_repeats(repeats).to_bytes()[11], byte);
+    }
+}
+
+#[test]
 fn the_stored_form_has_12_bytes_in_a_fixed_order() {
     assert_eq!(
         plain().to_bytes(),

@@ -20,7 +20,7 @@ const START: u32 = 1000;
 const CALLS: u8 = 6;
 
 /// Eight blocks of random codes, each with a step index from 0 to 63.
-static DATA: [u8; 1536] = {
+pub(crate) static DATA: [u8; 1536] = {
     let mut data = [0; 1536];
     let mut word = 0x6c07_8965_u32;
     let mut place = 0;

@@ -34,6 +34,28 @@ impl StereoGain {
         self.0.set_target([left, right]);
     }
 
+    /// Multiplies the present gains by `factor` at once, and those to which they move.
+    ///
+    /// When a sounding voice takes over a note with another gain,
+    /// [`Envelope::scale`](crate::envelope::Envelope::scale) with the inverse ratio keeps
+    /// the loudness, so the change does not click. `factor` is finite. The function is safe
+    /// to call in the audio path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_dsp::StereoGain;
+    ///
+    /// let mut gain = StereoGain::new(1.0, 0.5);
+    /// gain.scale(2.0);
+    /// let (mut left, mut right) = ([0.0], [0.0]);
+    /// gain.render(&[1.0], &mut left, &mut right);
+    /// assert_eq!((left, right), ([2.0], [1.0]));
+    /// ```
+    pub fn scale(&mut self, factor: f32) {
+        self.0.scale(factor);
+    }
+
     /// Writes `input` over both channels.
     ///
     /// The slices have the same length, and the frames that only some of them have
@@ -158,6 +180,43 @@ impl FadeOut {
             self.gains.set_target(self.from.map(|gain| factor * gain));
             add(&mut self.gains, input, left, right);
         }
+    }
+
+    /// Makes the fade end within `frames` frames, or as soon as it can.
+    ///
+    /// If the rest of the fade fits, nothing changes. Otherwise the next call of
+    /// [`add`](Self::add) goes further along the curve, so a caller that knows its number of
+    /// frames before each call divides the rest over them. The shortest end takes 32 frames.
+    /// The function is safe to call in the audio path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_dsp::StereoGain;
+    ///
+    /// let mut fade = StereoGain::new(1.0, 1.0).fade_out();
+    /// let (mut left, mut right) = ([0.0; 32], [0.0; 32]);
+    /// for frames in [64, 32] {
+    ///     fade.end_within(frames);
+    ///     fade.add(&[1.0; 32], &mut left, &mut right);
+    /// }
+    /// assert!(fade.is_over());
+    /// ```
+    pub const fn end_within(&mut self, frames: usize) {
+        let calls = match frames / TICK {
+            0 => 1,
+            calls => calls,
+        };
+        let left = self.frames_left() / TICK;
+        if left > calls {
+            self.points += left.div_ceil(calls) - 1;
+        }
+    }
+
+    /// Returns the number of frames until the gains reach 0.
+    #[must_use]
+    pub const fn frames_left(&self) -> usize {
+        FADE_SHAPE.len().saturating_sub(self.points) * TICK
     }
 
     /// Returns whether the gains have reached 0.

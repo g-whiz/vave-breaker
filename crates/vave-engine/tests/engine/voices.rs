@@ -1,9 +1,7 @@
-use vave_dsp::{
-    FadeOut, StereoGain,
-    decoder::{Decoder, Speed},
-};
+use vave_dsp::{FadeOut, StereoGain, decoder::Speed, three_bit::Decoder};
 use vave_engine::{
     Recording, SOUNDING_HITS, SYNTHESIZER_VOICES, SampleFormat,
+    chops::Chop,
     voices::{Placement, Previous, Tail, Voices},
 };
 use vave_mod::{TICK_FRAMES, VOICES, VoiceIndex};
@@ -55,7 +53,7 @@ fn check_random_notes(rule: Rule, seed: u32) {
             .map(|_| random.byte_below(TICK_FRAMES.into()))
             .collect();
         offsets.sort_unstable();
-        if !matches!(rule, Rule::Slices) && random.below(3) == 0 {
+        if !matches!(rule, Rule::Chops) && random.below(3) == 0 {
             loop {
                 let voice = surplus(rule, &mut voices, limit, loudness);
                 assert_eq!(voice, model.surplus(rule, limit.into(), loudness));
@@ -239,13 +237,13 @@ fn a_loudness_that_is_no_number_does_not_stop_the_choice() {
 }
 
 #[test]
-fn a_slice_is_replaced_from_one_fade_length_after_its_start_on() {
+fn a_chop_is_replaced_from_one_fade_length_after_its_start_on() {
     let fade = u32::try_from(FadeOut::FRAMES).unwrap();
     let tick = u32::from(TICK_FRAMES);
     for start in 0..tick {
         for (distance, is_dropped) in [(1, true), (fade - 1, true), (fade, false)] {
             let mut voices = Voices::new();
-            voices.start_slice(note(u8::try_from(start).unwrap(), 0, 0));
+            voices.start_chop(note(u8::try_from(start).unwrap(), 0, 0));
             let second = start + distance;
             finish_ticks(&mut voices, second / tick);
             let frame = u8::try_from(second % tick).unwrap();
@@ -254,32 +252,33 @@ fn a_slice_is_replaced_from_one_fade_length_after_its_start_on() {
             } else {
                 started(0, Previous::Sounding)
             };
-            let placement = voices.start_slice(note(frame, 1, 1));
+            let placement = voices.start_chop(note(frame, 1, 1));
             assert_eq!(placement, expected, "{start} and {distance}");
         }
     }
 }
 
 #[test]
-fn a_slice_can_be_replaced_however_long_it_has_sounded() {
+fn a_chop_can_be_replaced_however_long_it_has_sounded() {
     let mut voices = Voices::new();
-    voices.start_slice(note(0, 0, 0));
+    voices.start_chop(note(0, 0, 0));
     let ticks = u32::try_from(FadeOut::FRAMES).unwrap() / u32::from(TICK_FRAMES);
     finish_ticks(&mut voices, ticks);
     for _ in 0..5000 {
-        let placement = voices.clone().start_slice(note(1, 1, 1));
+        let placement = voices.clone().start_chop(note(1, 1, 1));
         assert_eq!(placement, started(0, Previous::Sounding));
         voices.finish_tick();
     }
 }
 
-/// Plays random slices and returns the numbers of tails and of those that were cut off.
+/// Plays random chops and returns the numbers of tails and of those that were cut off.
 /// `is_late` starts each tail after its tick has been computed.
 fn count_tails(is_late: bool) -> (u32, u32) {
-    let data = [0; 256];
-    let recordings = [Recording::new(SampleFormat::FourBit, &data, 44_100.0, 505, 1).unwrap()];
+    let data = [0; 192];
+    let recordings = [Recording::new(SampleFormat::ThreeBit, &data, 44_100.0, 505, 1).unwrap()];
     let decoder = Decoder::new(Speed::new(1.0).unwrap());
     let gain = StereoGain::new(1.0, 1.0);
+    let chop = Chop::new(0, 0, Chop::MAX_END).unwrap();
     let mut random = Random::new(3);
     let (mut voices, mut tail) = (Voices::new(), Tail::new());
     let (mut tails, mut cut) = (0, 0);
@@ -287,7 +286,7 @@ fn count_tails(is_late: bool) -> (u32, u32) {
         let mut is_replaced = false;
         if random.below(3) == 0 {
             let frame = first_frame(tick) + random.byte_below(TICK_FRAMES.into());
-            let placement = voices.start_slice(note(frame, 0, random.byte_below(16)));
+            let placement = voices.start_chop(note(frame, 0, random.byte_below(16)));
             is_replaced = placement == started(0, Previous::Sounding);
         }
         if is_replaced {
@@ -295,13 +294,13 @@ fn count_tails(is_late: bool) -> (u32, u32) {
             cut += u32::from(tail.is_sounding());
         }
         if is_replaced && !is_late {
-            tail.start(0, decoder.clone(), 1.0, &gain);
+            tail.start(chop, decoder.clone(), 1.0, gain.fade_out());
         }
         let mut buffers = [[0.0; TICK_FRAMES as usize]; 2];
         let [left, right] = &mut buffers;
         tail.add(&recordings, left, right);
         if is_replaced && is_late {
-            tail.start(0, decoder.clone(), 1.0, &gain);
+            tail.start(chop, decoder.clone(), 1.0, gain.fade_out());
         }
         if random.below(20) == 0 {
             voices.end_voice(voice(0));

@@ -4,7 +4,10 @@ use vave_seq::{
     Song, StepCount, StepLength, Swing, SwingGrid,
 };
 
-use crate::stage::{Played, Stage, clip, note, track};
+use crate::{
+    random::Random,
+    stage::{Played, Stage, clip, note, track},
+};
 
 const STEP: u16 = 240;
 const BAR: u16 = 16 * STEP;
@@ -213,15 +216,74 @@ fn the_latest_of_the_notes_that_sound_on_a_step_is_found() {
     );
     let song = song([second, wrapped, first, note(3, BAR, 61)]);
     let at = |number| song.clip(id(0, 0)).note_at(step(number), first.pitch());
-    let expected = [first, first, second, second, second, second, second, first];
+    let expected = [first, first, second, second, second, second, second];
     for (number, expected) in (0..).zip(expected) {
         assert_eq!(at(number), Some(expected), "{number}");
     }
-    assert_eq!((at(8), at(13)), (None, None));
+    assert_eq!((at(7), at(13)), (None, None));
     assert_eq!(
         (at(14), at(15), at(16)),
         (Some(wrapped), Some(wrapped), None)
     );
+}
+
+#[test]
+fn a_later_note_with_the_same_pitch_ends_a_longer_one_also_for_a_split() {
+    let (long, short) = (note(0, 8 * STEP, 60), note(2, 60, 60));
+    let mut song = song([long, short]);
+    assert_eq!(song.clip(id(0, 0)).note_at(step(5), long.pitch()), None);
+    let edit = Edit::Split(id(0, 0), step(5), long.pitch());
+    assert_eq!(song.apply(&edit), Err(EditError::NoNote));
+    assert!(song.clip(id(0, 0)).notes().eq([long, short]));
+}
+
+/// Returns when the first track sounds from the second pass on, as frames
+/// without overlaps and gaps.
+fn sounding_frames(song: &Song) -> Vec<(u32, u32)> {
+    const WINDOW: core::ops::Range<u32> = 700 * 128..1_400 * 128;
+    let mut stage = Stage::new();
+    stage.song = song.clone();
+    stage.play(1);
+    let [played, ..] = stage.blocks(2_200);
+    let mut frames: Vec<(u32, u32)> = Vec::new();
+    for (start, started) in &played.starts {
+        let mut ends = played.ends.iter();
+        let end = ends.find(|(end, ended)| end > start && ended.id() == started.id());
+        let end = end.map_or(u32::MAX, |(end, _)| *end).min(WINDOW.end);
+        let start = (*start).max(WINDOW.start);
+        if start >= end {
+            continue;
+        }
+        match frames.last_mut() {
+            Some((_, last)) if *last == start => *last = end,
+            _ => frames.push((start, end)),
+        }
+    }
+    frames
+}
+
+#[test]
+fn a_split_leaves_the_sound_of_random_notes_with_one_pitch_as_it_was() {
+    let mut random = Random::new(0x5eed_0009);
+    let (mut splits, mut refusals) = (0, 0);
+    while splits < 40 {
+        let count = 1 + random.below(4);
+        let notes = (0..count).map(|_| {
+            let length = 1 + random.below(10 * u32::from(STEP));
+            note(random.byte_below(16), u16::try_from(length).unwrap(), 60)
+        });
+        let mut song = song(notes.collect::<Vec<_>>());
+        let before = sounding_frames(&song);
+        let pitch = note(0, 1, 60).pitch();
+        let edit = Edit::Split(id(0, 0), step(random.byte_below(16)), pitch);
+        if song.apply(&edit).is_err() {
+            refusals += 1;
+            continue;
+        }
+        assert_eq!(sounding_frames(&song), before, "{edit:?}");
+        splits += 1;
+    }
+    assert!(refusals > 10, "{refusals}");
 }
 
 #[test]

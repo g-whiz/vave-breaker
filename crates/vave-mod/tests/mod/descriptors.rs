@@ -162,3 +162,44 @@ fn projects_can_rely_on_the_numbers_of_the_modulators() {
         ]
     );
 }
+
+/// Projects store the index of a choice, so a name that moves changes their sound.
+#[test]
+fn the_choices_of_the_modulators_keep_their_order() {
+    let shapes: &[&str] = &["Sine", "Triangle", "Saw", "Square"];
+    let divisions: &[&str] = &[
+        "Free", "1/32", "1/16T", "1/16", "1/8T", "1/8", "1/4T", "1/4", "1/2T", "1/2", "1/1", "2/1",
+        "4/1",
+    ];
+    let restarts: &[&str] = &["Note", "Clip", "Never"];
+    let repeats: &[&str] = &[
+        "Off", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15",
+        "16",
+    ];
+    let lists: [&[(u8, &str, &[&str])]; 4] = [
+        &[
+            (0, "Shape", shapes),
+            (2, "Division", divisions),
+            (6, "Restart", restarts),
+        ],
+        &[],
+        &[
+            (0, "Length", &repeats[1..]),
+            (2, "Division", divisions),
+            (4, "Restart", restarts),
+        ],
+        &[
+            (1, "Division", divisions),
+            (3, "Repeat", repeats),
+            (4, "Restart", restarts),
+        ],
+    ];
+    for (kind, expected) in ModulatorKind::ALL.into_iter().zip(lists) {
+        let parameters = kind.descriptor().parameters().iter();
+        let choices = parameters.filter_map(|parameter| match parameter.curve() {
+            Curve::Choices(names) => Some((parameter.number(), parameter.name(), names)),
+            _ => None,
+        });
+        assert_eq!(choices.collect::<Vec<_>>(), expected, "{kind:?}");
+    }
+}

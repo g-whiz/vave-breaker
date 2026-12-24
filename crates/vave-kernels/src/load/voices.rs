@@ -113,7 +113,7 @@ fn decode(decoder: &mut Decoder, output: &mut Slice) {
     }
 }
 
-/// A voice of the break sampler.
+/// A voice of the sampler.
 #[derive(Clone, Debug)]
 pub(super) struct Break {
     decoder: Decoder,

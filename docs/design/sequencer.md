@@ -89,7 +89,7 @@ For each block, CPU0 fills this output for the job of Section 6.1 of `docs/desig
 With counts, a flag, and padding, a track takes 68 + 12 + 320 + 128 + 384 + 8 = 920 bytes, and the output of 4 tracks 4 x 920 + 4 + 12 + 32 = 3,728.
 
 - Ends and starts have separate lists in the order of their frames. CPU1 merges the two lists of a tick by frame, with ends first in the same frame, so a note shorter than a tick starts before it ends.
-- The number of a note start selects the drum hit or the slice of a break. The pitch cannot select it, because a fine offset of 100 cents gives hit 5 the pitch of hit 6. Neither the tuning nor the fine offset changes the number.
+- The number of a note start selects the drum hit or the chop of a sampler. The pitch cannot select it, because a fine offset of 100 cents gives hit 5 the pitch of hit 6. Neither the tuning nor the fine offset changes the number.
 - The note count, which `vave-mod` hashes for its random values, is made from the clip, the pass, the step, the pitch, and the repeat number of a sequenced note. Equal clips in two places of a track therefore get different values. Live notes use a counter of their own, so playing along never changes the random values of a clip.
 - A block ends at most the 16 notes that sound at its start and the 16 that start in it, so an end always fits. A track that has used its 16 starts refuses the next one, counts it, and steals no note for it. No track can take the room of another.
 - A segment goes out in the tick that contains its keyframe. Its phase belongs to the end of the tick, as in Section 7 of `docs/design/modulation.md`, so the tick already gives the new value.
@@ -110,7 +110,7 @@ A clip loops: after its last step, it goes on with its first one, until another 
 | Field | Range | Bytes |
 | --- | --- | --- |
 | Step, length | 0 to 63, and 1 pulse to the length of the clip (at most 61,440) | 1 + 2 |
-| Pitch, fine offset | Note 0 to 127 or scale degree -64 to 63, and -100 to 100 cents (PROP-13). On a drum track, the note is the number of the hit, and on a break track that of the slice, so a step can play any slice. Degree 0 is the key itself in the octave from note 60 upwards, so note 60 + key. | 1 + 1 |
+| Pitch, fine offset | Note 0 to 127 or scale degree -64 to 63, and -100 to 100 cents (PROP-13). On a drum track, the note is the number of the hit, and on a sampler track that of the chop, so a step can play any chop. Degree 0 is the key itself in the octave from note 60 upwards, so note 60 + key. | 1 + 1 |
 | Micro-timing | -128 to 127, in 1/256 of a step | 1 |
 | Level, pan, engine value | 0 to 128, and -64 to 64 for the other two. A factor of 256 converts them for `vave-mod`. | 3 |
 | Chance, condition, repeats | 1 to 100%, a condition, and 1 to 8 repeats with a level that stays, falls, or rises | 3 |
@@ -192,7 +192,7 @@ While a launch waits for time t, no note of the old clip plays whose step lies a
 The firmware decides what the 27 keys, 14 buttons, and 7 encoders do. The crate gives it:
 
 - Note start and end by key. The end names the key and neither the note nor the track, and the crate remembers both (rule 3 of Section 7.2). A change of octave or track during a held key therefore leaves nothing sounding.
-- Layouts from key to pitch (chromatic, degrees of the mode, drum hits, slices), and edits of a step, of the values of a held step, launches, fill, transport, tempo, and swing. A page of 16 steps leaves 11 keys for other uses.
+- Layouts from key to pitch (chromatic, degrees of the mode, drum hits, chops), and edits of a step, of the values of a held step, launches, fill, transport, tempo, and swing. A page of 16 steps leaves 11 keys for other uses.
 - The current step, the content of a page, playing and waiting clips, and the use of each pool, for the LEDs and the screen.
 
 ### 6.1. Status
@@ -200,9 +200,10 @@ The firmware decides what the 27 keys, 14 buttons, and 7 encoders do. The crate 
 `Sequencer::status` returns a small value that borrows nothing, so the firmware can take it after a block, keep it, and draw a whole frame from it. By PROP-4, the screen and the sequencer run on the same core. If they ever do not, the value can go through the mailbox like any other data.
 
 - The status belongs to one moment, the start of the next block, and holds what the last block used. If the user edits a clip after that block, the status follows with the next one, so its step can lie after the new end of the clip until then.
-- For each track, it names the clip that plays, or that the next start would play, and what a waiting launch will do. While the song plays, it also gives the position in the clip and the pulses until the launch.
-- A stopped song has no position, because the next start begins at step 0, and no time until the launch, because the launch waits for that start.
-- The position is the step and the part of the clip that has passed, from 0 to 1. Both come from the time without swing, so the step changes exactly when its notes play. The part therefore moves unevenly with swing. For a clip that starts late inside a swung pair (Section 3.2), it stays at 0 until the first step plays.
+- For each track, it names the clip that plays, or that the next start would play if no launch waits, and what a waiting launch will do. While the song plays, it also gives the position in the clip and the pulses until the launch.
+- A stopped song has no position, because the next start begins at step 0, and no time until the launch, because the launch waits for that start. After the start, both appear with the first block.
+- The position is the step and the part of the clip that has passed, from 0 to just below 1. Both come from the time without swing, so the step changes exactly when its notes play. The part therefore moves unevenly with swing. For a clip that starts late inside a swung pair (Section 3.2), it stays at 0 until the first step plays.
+- A change of the swing, the step length, or the number of steps during playback moves the position to the new grid at once. Until the next step plays, the position can go back or show a step that did not play.
 - The use of each pool comes from `Song`, which the screen reads anyway.
 - The tempo, the swing, and the launch quantization are those of the last commands, also before a block has used them.
 - For each track, the status gives the key and mode in force, which come from a lane, the patch, a scene, or the project (PROP-15). It also gives the note that a pitch would play now, so that the screen finds the piano key of a stored degree, or none if the track drops the note. The tuning does not change that note. `status` takes the patches for this reason.
@@ -211,7 +212,9 @@ The firmware decides what the 27 keys, 14 buttons, and 7 encoders do. The crate 
 
 ### 6.2. Splitting a Note
 
-`Edit::Split` names a clip, a step, and a pitch. It ends the note with that pitch that sounds on the step there, and a second one begins (proposal). `ClipView::note_at` finds the same note for the screen: the one that begins on the step, or else the latest one that still lasts there, also across the end of the clip.
+`Edit::Split` names a clip, a step, and a pitch. It ends the note with that pitch that sounds on the step there, and a second one begins (proposal). `ClipView::note_at` finds the same note for the screen: the one with the latest start at or before the step, also across the end of the clip, if it still lasts there. An older and longer note does not count, because the player ends it when the same pitch starts again.
+
+If the later note has a chance or a condition and does not play in a pass, the older one sounds on in that pass. The search ignores this, because it would otherwise depend on the pass. A split then finds the later note, or none if that one is already over.
 
 It is one edit, because the two edits `Edit::Note` for the second part and `Edit::Note` for the first cannot replace it safely. `Edit::Note` overwrites a note with the same step and pitch, so it would destroy one that already begins there. A block or a full queue between the two edits would also leave the clip with both the long note and the new one.
 
@@ -221,8 +224,8 @@ It is one edit, because the two edits `Edit::Note` for the second part and `Edit
 - The length of a note counts from the time at which it plays, with its micro-timing. The same micro-timing on both parts therefore leaves neither a gap nor an overlap.
 - Each part plays all repeats within its own length. A note with 4 repeats becomes two notes with 4 repeats each.
 - Each part draws its own chance. With a chance of 50%, both parts play in a quarter of the passes.
-- Each part follows the condition in the pass in which it begins. If a note lasts across the end of the clip, its second part lies at the start of the clip and so belongs to the next pass.
-- A note that already sounds goes on as it started. If the second part plays in the same pass, the older note ends in the frame in which the second one starts, because they have the same pitch. If the second part does not play, or if its step has passed, the older note keeps its old end until the next pass.
+- Each part follows the condition in the pass in which it begins. If a note lasts across the end of the clip, its second part lies at the start of the clip and so belongs to the next pass. That part also plays at the start of the first pass, where the whole note did not sound.
+- A note that already sounds goes on as it started. If the second part plays in the same pass, the older note ends in the frame in which the second one starts, because they have the same pitch. The parts of a scale degree have the same pitch only if the key and the mode have not changed since the older note started. If the second part does not play, or if its step has passed, the older note keeps its old end until the next pass.
 
 ### 6.3. Undo
 
@@ -355,7 +358,7 @@ The other built-in modes need no tuning. Their semitones are general knowledge a
 - Right after M6 (OD-46): Swing, live recording, and the external clock. Micro-timing, step recording, continue, and jumps come with them (proposal).
 - Note effects: The other settings of the phantom step, the seed that is not frozen, chance, conditions, and repeats per note, then the effects in the order of OD-25, with bounce last.
 - Arrangement: 4 clips per track, scenes, launch quantization, and key and mode per scene.
-- Format: The note format is complete in M6. Until a stage exists, the planned crate `vave-project` accepts only the neutral value of its fields.
+- Format: The note format is complete in M6. Until a stage exists, `vave-project` accepts only the neutral value of its fields.
 - Parallel work: The modules `counts`, `time`, `note`, and `event` come first. Then `sync`, `song`, `sounding`, `tuning`, and one file per effect can be written side by side. `player` and `record` join them.
 
 ## 10. Interface
@@ -419,9 +422,9 @@ impl Sequencer {
 | In each block, the tempo, the swing, and a lane of each track change, and 32 live notes arrive. 8 lanes have values on the first and the last of 64 steps, and 8 notes lie on each step. | 190,100 | 262,100 | 28% |
 | The same with values on every step of a clip of 16 thirty-second triplets | 183,700 | 287,000 | 31% |
 
-The functions for the screen run outside `next_block`. They were counted in the same way on 2026-12-24, and the cycles use the calibrated costs of `just device-cost`, so they are estimates too:
+`status` and the edits run outside `next_block`. They were counted in the same way on 2026-12-24, and the cycles use the calibrated costs of `just device-cost`, so they are estimates too:
 
-| Function | Largest number of instructions | Cycles | Share of a block |
+| Call | Largest number of instructions | Cycles | Share of a block |
 | --- | --- | --- | --- |
 | `status`, with 4 clips | 2,566 | 6,825 | 0.7% |
 | `Edit::Split`, in a clip that has 126 notes afterwards | 39,100 | 97,900 | 11% |

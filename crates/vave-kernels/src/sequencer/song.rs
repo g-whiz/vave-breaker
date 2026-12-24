@@ -2,8 +2,8 @@ use core::hint::black_box;
 
 use vave_mod::{Interpolation, LaneIndex, ParameterIndex};
 use vave_seq::{
-    BuiltInTuning, ClipId, ClipIndex, ClipSettings, ClipStep, ClipSwing, Clock, Edit, Key,
-    LaneSettings, Note, PhantomStep, Pitch, Song, SongTime, StepCount, StepLength, Swing,
+    BuiltInTuning, ClipId, ClipIndex, ClipSettings, ClipStep, ClipSwing, Clock, Edit, History, Key,
+    LaneSettings, Note, Other, PhantomStep, Pitch, Song, SongTime, StepCount, StepLength, Swing,
     SwingGrid, Tempo, TickIndex, TrackIndex, Tuning,
 };
 
@@ -11,6 +11,7 @@ use crate::{Digest, bits, random::Random};
 
 const EDITS: u32 = 3000;
 const BLOCKS: u32 = 400;
+const HISTORY_CALLS: u32 = 1_600;
 
 const STEP_LENGTHS: [StepLength; 4] = [
     StepLength::Quarter,
@@ -117,10 +118,52 @@ fn emit_song(song: &Song, emit: &mut dyn FnMut(u32)) {
     }
 }
 
+#[inline(never)]
+fn apply(song: &mut Song, history: &mut History, edit: &Edit) -> bool {
+    history.apply(song, edit).is_ok()
+}
+
+#[inline(never)]
+fn undo(song: &mut Song, history: &mut History) -> bool {
+    history.undo(song, Other::value).is_some()
+}
+
+#[inline(never)]
+fn redo(song: &mut Song, history: &mut History) -> bool {
+    history.redo(song, Other::value).is_some()
+}
+
+/// Edits a song in steps, of which it takes some back and does some again. At
+/// the end, it takes back all that the history holds.
+fn run_history(song: &mut Song, history: &mut History, emit: &mut dyn FnMut(u32)) {
+    let mut random = Random::new();
+    let mut digest = Digest::new();
+    for _ in 0..HISTORY_CALLS {
+        let is_done = match random.below(16) {
+            0..4 => {
+                history.end_step(song);
+                true
+            }
+            4..6 => undo(song, history),
+            6 => redo(song, history),
+            _ => edit(&mut random).is_some_and(|edit| apply(song, history, &edit)),
+        };
+        digest.add(is_done.into());
+    }
+    emit(digest.value());
+    emit_song(song, emit);
+    let mut count = 0;
+    while undo(song, history) {
+        count += 1;
+    }
+    emit(count);
+    emit_song(song, emit);
+}
+
 /// Fills `song`, which is empty, with random edits, and follows its lanes at
 /// changing tempos from before a quarter note on.
 #[inline(never)]
-pub(super) fn run(song: &mut Song, emit: &mut dyn FnMut(u32)) {
+pub(super) fn run(song: &mut Song, history: &mut History, emit: &mut dyn FnMut(u32)) {
     let mut random = Random::new();
     for _ in 0..EDITS / 100 {
         let mut digest = Digest::new();
@@ -131,6 +174,7 @@ pub(super) fn run(song: &mut Song, emit: &mut dyn FnMut(u32)) {
         emit(digest.value());
     }
     emit_song(song, emit);
+    run_history(song, history, emit);
 
     let mut clock = Clock::new(Tempo::MAX);
     let origin = SongTime::START.plus(black_box(2_640));

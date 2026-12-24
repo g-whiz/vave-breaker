@@ -126,7 +126,7 @@ fn check_shares(names: [&str; 3], [breaks, drums, synthesizer]: [usize; 3]) {
     let [whole, cpu0, cpu1] = names.map(events);
     for (stage, per_block) in [
         (Stage::Modulation, 4 * TICKS),
-        (Stage::Breaks, breaks * TICKS),
+        (Stage::Sampler, breaks * TICKS),
         (Stage::Drums, drums * TICKS),
         (Stage::Synthesizer, synthesizer * TICKS),
         (Stage::Distortion, 4 * TICKS),

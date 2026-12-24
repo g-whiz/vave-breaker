@@ -427,6 +427,14 @@ impl End {
             .then(|| u32::try_from(blocks).map_or(FAR, |blocks| blocks.min(FAR)))
     }
 
+    /// Returns how far the next frame lies behind the last sample, in the unit of a
+    /// position. The arguments are those of [`silence_surplus`](Self::silence_surplus).
+    #[inline]
+    pub(crate) fn distance_behind(&self, samples: u32, fraction: u32) -> i64 {
+        let whole = i64::from(samples) - 2 - i64::from(self.sample);
+        (whole << FRACTION_BITS) + i64::from(fraction)
+    }
+
     /// Silences the frames of `output` after the last sample.
     ///
     /// The decoder has written `output`, and its next frame lies `samples` samples and
@@ -439,8 +447,7 @@ impl End {
         step: u32,
         output: &mut [f32],
     ) {
-        let whole = i64::from(samples) - 2 - i64::from(self.sample);
-        let mut distance = (whole << FRACTION_BITS) + i64::from(fraction);
+        let mut distance = self.distance_behind(samples, fraction);
         for frames in output.rchunks_mut(SURPLUS_FRAMES as usize) {
             if distance <= 0 {
                 return;

@@ -1,0 +1,468 @@
+use core::cell::Cell;
+
+use vave_mod::{InsertIndex, Interpolation, LaneIndex, ModuleDescriptor, ModuleKind, Patch, Place};
+use vave_project::{
+    FlashError, FlashPlace, LoadFault, PAGE_BYTES, PLACE_BYTES, PLACES, PROJECTS, PageIndex,
+    Progress, Project, ProjectFlash, ProjectName, SaveError, SaveStart, SectorIndex, SlotContent,
+    Store,
+};
+
+use vave_seq::{Edit, LaneSettings, Note, PhantomStep, RepeatLevel, Repeats};
+
+use crate::{
+    compare::assert_same,
+    flash::{CONFIRMATION, Fault, Unit, slot},
+    modules::{BREAKS, CATALOGUE, FILTER},
+    projects::{add_module, clip, edit, largest, note, typical},
+    raw::{BODY, Image, body_of, correct, crc},
+};
+
+pub(crate) fn named(name: &str) -> Project {
+    let mut project = Project::new();
+    project.set_name(ProjectName::new(name).unwrap());
+    project
+}
+
+/// Returns what the list shows for a slot, with the two flags.
+fn state(unit: &Unit, number: u8) -> (SlotContent, bool, bool) {
+    let state = unit.store().slot(slot(number));
+    (
+        state.content(),
+        state.is_older_copy(),
+        state.is_interrupted(),
+    )
+}
+
+fn ready(name: &str) -> SlotContent {
+    SlotContent::Ready(Some(ProjectName::new(name).unwrap()))
+}
+
+#[test]
+fn projects_of_every_size_survive_a_restart() {
+    let mut unit = Unit::new(1);
+    let projects = vec![Project::new(), typical(), largest(), named("Four")];
+    for (number, project) in (0..).zip(&projects) {
+        unit.save(number, project).unwrap();
+    }
+    unit.start();
+    for (number, project) in (0..).zip(&projects) {
+        assert_same(&unit.load(number).unwrap(), project);
+    }
+}
+
+#[test]
+fn an_empty_flash_shows_empty_slots() {
+    let unit = Unit::new(1);
+    for number in 0..4 {
+        assert_eq!(state(&unit, number), (SlotContent::Empty, false, false));
+        let fault = unit.load(number).unwrap_err().fault();
+        assert_eq!(fault, LoadFault::EmptySlot);
+    }
+    assert_eq!(unit.writes(), 0);
+}
+
+#[test]
+fn an_unchanged_project_is_not_written_again() {
+    let mut unit = Unit::new(1);
+    let project = &mut typical();
+    unit.save(0, project).unwrap();
+    let writes = unit.writes();
+    unit.save(0, project).unwrap();
+    assert_eq!(unit.writes(), writes);
+
+    project.set_name(ProjectName::new("Other").unwrap());
+    unit.save(0, project).unwrap();
+    assert!(unit.writes() > writes, "a new name is a change");
+}
+
+#[test]
+fn the_first_save_after_a_start_always_writes() {
+    let mut unit = Unit::new(1);
+    unit.save(0, &named("A")).unwrap();
+    unit.start();
+    let writes = unit.writes();
+    unit.save(0, &named("A")).unwrap();
+    assert!(unit.writes() > writes);
+}
+
+#[test]
+fn a_copy_that_was_damaged_after_the_save_is_written_again() {
+    for byte in [0, 256, 512] {
+        let mut unit = Unit::new(1);
+        unit.save(0, &named("A")).unwrap();
+        unit.flip(0, byte);
+        unit.save(0, &named("A")).unwrap();
+        unit.start();
+        assert_eq!(state(&unit, 0).0, ready("A"));
+    }
+}
+
+#[test]
+fn a_deletion_leaves_an_empty_slot_and_is_not_repeated() {
+    let mut unit = Unit::new(1);
+    unit.save(2, &named("A")).unwrap();
+    unit.delete(2).unwrap();
+    let writes = unit.writes();
+    unit.delete(2).unwrap();
+    assert_eq!(unit.writes(), writes);
+    unit.start();
+    assert_eq!(state(&unit, 2), (SlotContent::Empty, false, false));
+    let fault = unit.load(2).unwrap_err().fault();
+    assert_eq!(fault, LoadFault::EmptySlot);
+}
+
+#[test]
+fn a_save_without_a_step_writes_nothing() {
+    let mut unit = Unit::new(1);
+    unit.save(0, &named("A")).unwrap();
+    let writes = unit.writes();
+    let progress = unit.save_partly((0, None), &named("B"), 0);
+    assert_eq!(progress, Ok(Progress::Working));
+    assert_eq!(unit.writes(), writes);
+    assert_eq!(state(&unit, 0).0, ready("A"));
+}
+
+#[test]
+fn a_finished_save_writes_nothing_more() {
+    let mut unit = Unit::new(1);
+    let (project, mut scratch) = (named("A"), Patch::new());
+    let save = unit.store_mut().save(slot(0), None, &project).unwrap();
+    let SaveStart::Writing(mut save) = save else {
+        panic!("nothing to write");
+    };
+    while save.step(&CATALOGUE, &mut scratch) == Ok(Progress::Working) {}
+    let progress = save.step(&CATALOGUE, &mut scratch);
+    assert_eq!(progress, Ok(Progress::Done));
+    let writes = unit.writes();
+    unit.save(0, &project).unwrap();
+    assert_eq!(unit.writes(), writes);
+}
+
+/// Projects that `Project` can hold and no load takes, each with the fault.
+fn refused_projects() -> Vec<(LoadFault, Project)> {
+    let with_note = |note: Note| {
+        let mut project = named("Refused");
+        edit(&mut project, Edit::Note(clip(1, 2), note));
+        project
+    };
+    let repeats = Repeats::new(2, RepeatLevel::Stays).unwrap();
+    let mut fixed = named("Refused");
+    let insert = Place::Insert(InsertIndex::new(0).unwrap());
+    add_module(&mut fixed, 0, insert, &FILTER);
+    let parameter = fixed.patches()[0].parameter(insert, 7).unwrap();
+    let lane = LaneSettings::new(parameter, Interpolation::Hold, PhantomStep::Wrap);
+    let lane = Edit::Lane(clip(0, 0), LaneIndex::new(0).unwrap(), Some(lane));
+    edit(&mut fixed, lane);
+    let mut unknown = named("Refused");
+    add_module(&mut unknown, 0, insert, &UNKNOWN);
+    let mut twice = named("Refused");
+    for on in [0, 3] {
+        add_module(&mut twice, on, Place::Instrument, &BREAKS);
+    }
+    vec![
+        (
+            LoadFault::LaterFeature,
+            with_note(note(0, 60).with_micro_timing(1)),
+        ),
+        (
+            LoadFault::LaterFeature,
+            with_note(note(0, 60).with_repeats(repeats)),
+        ),
+        (LoadFault::RefusedLane, fixed),
+        (LoadFault::UnknownModule, unknown),
+        (LoadFault::TooManyTracks, twice),
+    ]
+}
+
+/// A module that the catalogue does not have.
+static UNKNOWN: ModuleDescriptor = ModuleDescriptor::declare(ModuleKind::new(99), &[]);
+
+#[test]
+fn a_save_that_no_load_would_take_names_the_fault_and_writes_nothing() {
+    for (fault, project) in refused_projects() {
+        let mut unit = Unit::new(1);
+        for number in 0..4 {
+            unit.save(number, &named("Old")).unwrap();
+        }
+        unit.save(0, &named("New")).unwrap();
+        unit.flip(4, 512);
+        let writes = unit.writes();
+        let error = unit.save(1, &named("B")).unwrap_err();
+        let SaveError::DamagedCopy(copy) = error else {
+            panic!("another error than a damaged copy");
+        };
+        for number in 0..4 {
+            let result = unit.save_partly((number, Some(copy)), &project, usize::MAX);
+            let SaveError::Refused(error) = result.unwrap_err() else {
+                panic!("another error than a refusal");
+            };
+            assert_eq!(error.fault(), fault);
+            assert!(error.place().is_some());
+        }
+        assert_eq!(unit.writes(), writes);
+        unit.start();
+        assert_eq!(state(&unit, 0), (ready("Old"), true, false));
+    }
+}
+
+#[test]
+fn a_refused_save_does_not_make_the_store_forget_its_last_write() {
+    let mut unit = Unit::new(1);
+    unit.save(0, &named("A")).unwrap();
+    for (_, project) in refused_projects() {
+        unit.save(0, &project).unwrap_err();
+    }
+    let writes = unit.writes();
+    unit.save(0, &named("A")).unwrap();
+    assert_eq!(unit.writes(), writes);
+}
+
+#[test]
+fn saves_take_turns_on_the_free_places() {
+    let mut unit = Unit::new(1);
+    for name in ["A", "B", "C", "D", "E", "F"] {
+        unit.save(0, &named(name)).unwrap();
+    }
+    let order = &unit.erased()[PLACES..];
+    assert_eq!(order, [0, 1, 2, 3, 4, 0]);
+}
+
+#[test]
+fn a_damaged_newer_copy_shows_the_older_one() {
+    let mut unit = Unit::new(1);
+    unit.save(0, &named("Old")).unwrap();
+    unit.save(0, &named("New")).unwrap();
+    unit.flip(1, 512);
+    unit.start();
+    assert_eq!(state(&unit, 0), (ready("Old"), true, false));
+    assert_eq!(unit.load(0).unwrap().name().as_str(), "Old");
+}
+
+#[test]
+fn a_slot_without_a_sound_copy_is_damaged_and_keeps_its_name() {
+    let mut unit = Unit::new(1);
+    unit.save(0, &named("Only")).unwrap();
+    unit.flip(0, 512);
+    unit.start();
+    let name = ProjectName::new("Only").unwrap();
+    let damaged = SlotContent::Damaged(Some(name));
+    assert_eq!(state(&unit, 0), (damaged, false, false));
+    let fault = unit.load(0).unwrap_err().fault();
+    assert_eq!(fault, LoadFault::Damaged);
+
+    unit.protect(vec![0]);
+    for number in 1..4 {
+        unit.save(number, &named("Other")).unwrap();
+    }
+    unit.save(1, &named("More")).unwrap();
+    assert_eq!(state(&unit, 0).0, damaged);
+}
+
+#[test]
+fn an_unconfirmed_copy_shows_an_interruption() {
+    let mut unit = Unit::new(1);
+    unit.fail_after(2 * PLACES + CONFIRMATION, Fault::CutBefore);
+    unit.save(0, &named("First")).unwrap_err();
+    unit.start();
+    assert_eq!(state(&unit, 0), (ready("First"), false, true));
+
+    unit.save(0, &named("Second")).unwrap();
+    unit.fail_after(CONFIRMATION, Fault::CutBefore);
+    unit.save(0, &named("Third")).unwrap_err();
+    unit.start();
+    assert_eq!(state(&unit, 0), (ready("Second"), false, true));
+}
+
+#[test]
+fn both_flags_can_be_set_at_once() {
+    let mut unit = Unit::new(1);
+    let copy = |sequence, name: &str| {
+        let mut image = Image::of(&Project::new());
+        image.sequence = sequence;
+        image.name[..name.len()].copy_from_slice(name.as_bytes());
+        image.bytes()
+    };
+    unit.set_place(0, copy(1, "Old"));
+    unit.set_place(1, copy(2, "Broken"));
+    unit.flip(1, 512);
+    unit.set_place(2, copy(3, "Cut"));
+    unit.flip(2, 256);
+    unit.start();
+    assert_eq!(state(&unit, 0), (ready("Old"), true, true));
+}
+
+#[test]
+fn a_project_of_a_newer_firmware_is_shown_and_never_overwritten() {
+    let mut unit = Unit::new(1);
+    let mut image = Image::of(&Project::new());
+    image.version = 2;
+    image.name[..5].copy_from_slice(b"Later");
+    unit.set_place(3, image.bytes());
+    unit.protect(vec![3]);
+    unit.start();
+    assert_eq!(state(&unit, 0).0, ready("Later"));
+    let fault = unit.load(0).unwrap_err().fault();
+    assert_eq!(fault, LoadFault::NewerVersion);
+    for round in 0..4 {
+        for number in 1..4 {
+            let name = ["A", "B", "C", "D"][round];
+            unit.save(number, &named(name)).unwrap();
+        }
+    }
+    assert_eq!(unit.place(3), &image.bytes());
+}
+
+#[test]
+fn a_new_save_is_newer_than_every_copy_with_a_valid_header() {
+    let mut unit = Unit::new(1);
+    let mut image = Image::of(&Project::new());
+    image.sequence = 700;
+    unit.set_place(2, image.bytes());
+    unit.flip(2, 512);
+    unit.start();
+    unit.save(0, &named("A")).unwrap();
+    assert_eq!(unit.place(3)[8..12], 701_u32.to_le_bytes());
+}
+
+#[test]
+fn a_header_that_changes_after_the_scan_is_damaged() {
+    let mut unit = Unit::new(1);
+    unit.save(0, &named("A")).unwrap();
+    let mut image = Image::of(&Project::new());
+    image.sequence = 2;
+    unit.set_place(0, image.bytes());
+    let fault = unit.load(0).unwrap_err().fault();
+    assert_eq!(fault, LoadFault::Damaged);
+}
+
+/// A flash whose bytes change after a number of reads.
+struct Unstable {
+    flash: [Unit; 2],
+    reads: Cell<usize>,
+}
+
+impl ProjectFlash for Unstable {
+    fn bytes(&self, place: FlashPlace) -> &[u8; PLACE_BYTES] {
+        let is_changed = self.reads.get() > PLACES;
+        self.reads.set(self.reads.get() + 1);
+        self.flash[usize::from(is_changed)].place(place.number())
+    }
+
+    fn erase(&mut self, _: FlashPlace, _: SectorIndex) -> Result<(), FlashError> {
+        Err(FlashError::new())
+    }
+
+    fn program(
+        &mut self,
+        _: FlashPlace,
+        _: PageIndex,
+        _: &[u8; PAGE_BYTES],
+    ) -> Result<(), FlashError> {
+        Err(FlashError::new())
+    }
+}
+
+/// Changes the 4 bytes of the seed so that the body has the given checksum. Each bit
+/// of them flips a fixed set of bits of the checksum, which gives 32 linear equations.
+fn forge(body: &mut [u8], checksum: u32) {
+    const SEED: usize = 4 + 7;
+    let present = crc(body);
+    let mut rows: Vec<(u32, u32)> = Vec::new();
+    let reduce = |rows: &[(u32, u32)], mut row: (u32, u32)| {
+        for (change, bits) in rows {
+            if row.0 ^ change < row.0 {
+                row = (row.0 ^ change, row.1 ^ bits);
+            }
+        }
+        row
+    };
+    for bit in 0..32 {
+        let byte = SEED + bit / 8;
+        body[byte] ^= 1 << (bit % 8);
+        let row = reduce(&rows, (crc(body) ^ present, 1 << bit));
+        body[byte] ^= 1 << (bit % 8);
+        rows.push(row);
+        rows.sort_unstable_by(|first, second| second.cmp(first));
+    }
+    let (rest, bits) = reduce(&rows, (checksum ^ present, 0));
+    assert_eq!(rest, 0);
+    for (byte, bits) in body[SEED..].iter_mut().zip(bits.to_le_bytes()) {
+        *byte ^= bits;
+    }
+}
+
+#[test]
+fn a_flash_that_reads_differently_leaves_an_empty_project() {
+    let mut sound = Unit::new(1);
+    sound.save(0, &typical()).unwrap();
+    let bytes = sound.place(0).clone();
+    let length = body_of(&bytes).len();
+
+    let mut other_body = bytes.clone();
+    other_body[600] ^= 1;
+    let mut other_header = bytes.clone();
+    other_header[8] ^= 1;
+    correct(&mut other_header);
+    let mut wrong_record = bytes.clone();
+    let body = &mut wrong_record[BODY..][..length];
+    body[length - 1] = 0xff;
+    forge(body, crc(body_of(&bytes)));
+    assert_eq!(crc(body_of(&wrong_record)), crc(body_of(&bytes)));
+
+    for changed in [other_body, other_header, wrong_record] {
+        let other = Unit::new(1);
+        other.set_place(0, changed);
+        let store = Store::scan(Unstable {
+            flash: [sound.clone(), other],
+            reads: Cell::new(0),
+        });
+        let mut project = largest();
+        let mut scratch = Patch::new();
+        let result = store.load(slot(0), &CATALOGUE, &mut scratch, &mut project);
+        assert_eq!(result.unwrap_err().fault(), LoadFault::Unstable);
+        assert_same(&project, &Project::new());
+        assert_eq!(project.patches(), Project::new().patches());
+    }
+}
+
+/// A body that changes in flash and keeps its checksum, but that no load would take.
+#[test]
+fn a_save_checks_the_body_that_flash_holds() {
+    let project = typical();
+    let mut other = Unit::new(1);
+    other.save(0, &project).unwrap();
+    let mut bytes = other.place(0).clone();
+    let length = body_of(&bytes).len();
+    let checksum = crc(body_of(&bytes));
+    bytes[..BODY].fill(0xff);
+    let body = &mut bytes[BODY..][..length];
+    body[length - 1] = 0xff;
+    forge(body, checksum);
+
+    let mut unit = Unit::new(1);
+    unit.set_place_after(other.writes() - 2, 0, bytes);
+    let result = unit.save(0, &project);
+    assert!(matches!(result, Err(SaveError::Refused(_))), "{result:?}");
+    unit.start();
+    assert_eq!(state(&unit, 0), (SlotContent::Empty, false, false));
+}
+
+#[test]
+fn a_failed_load_changes_no_project() {
+    let mut unit = Unit::new(1);
+    unit.save(0, &named("A")).unwrap();
+    unit.flip(0, 512);
+    unit.start();
+    let mut project = typical();
+    let mut scratch = Patch::new();
+    let result = unit
+        .store()
+        .load(slot(0), &CATALOGUE, &mut scratch, &mut project);
+    assert_eq!(result.unwrap_err().fault(), LoadFault::Damaged);
+    assert_same(&project, &typical());
+}
+
+#[test]
+fn every_slot_has_room_and_one_place_stays_free() {
+    assert_eq!(PLACES, PROJECTS + 1);
+}

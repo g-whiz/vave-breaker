@@ -6,7 +6,10 @@ use crate::{
 };
 
 /// What a connection reads.
-#[non_exhaustive]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "projects store the source, so a new one changes their format"
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
     /// The output of a modulator, from 0 to 1 or from -1 to 1.

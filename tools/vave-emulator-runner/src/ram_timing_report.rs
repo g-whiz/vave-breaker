@@ -16,7 +16,7 @@ const RATIO_TOLERANCE: f64 = 0.01;
 
 const STAGES: [Stage; Stage::COUNT] = [
     Stage::Modulation,
-    Stage::Breaks,
+    Stage::Sampler,
     Stage::Drums,
     Stage::Synthesizer,
     Stage::Distortion,

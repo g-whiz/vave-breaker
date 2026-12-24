@@ -1,7 +1,7 @@
 use super::{Cores, FullLoad, LoadKernel, render_all, render_cpu0, render_cpu1, track::Instrument};
 use crate::{Kernel, record::Core};
 
-/// How a voice of the break sampler reads its sample.
+/// How a voice of the sampler reads its sample.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Reading {
     /// The sample with which each note starts.

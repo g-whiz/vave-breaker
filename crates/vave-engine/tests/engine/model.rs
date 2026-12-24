@@ -6,13 +6,13 @@ use vave_seq::{FineOffset, Frame, Key, Level, NoteEnd, NoteId, NoteNumber, NoteS
 /// The rule by which notes get their voices.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Rule {
-    Slices,
+    Chops,
     Hits,
     Notes,
 }
 
 impl Rule {
-    pub(crate) const ALL: [Self; 3] = [Self::Slices, Self::Hits, Self::Notes];
+    pub(crate) const ALL: [Self; 3] = [Self::Chops, Self::Hits, Self::Notes];
 
     pub(crate) fn start(
         self,
@@ -23,14 +23,14 @@ impl Rule {
     ) -> Placement {
         let loudness = |voice: VoiceIndex| loudness[usize::from(voice.number())];
         match self {
-            Self::Slices => voices.start_slice(note),
+            Self::Chops => voices.start_chop(note),
             Self::Hits => voices.start_hit(note, limit, loudness),
             Self::Notes => voices.start_note(note, limit, loudness),
         }
     }
 }
 
-/// Calls the function for surplus voices of a rule, which slices do not have.
+/// Calls the function for surplus voices of a rule, which chops do not have.
 pub(crate) fn surplus(
     rule: Rule,
     voices: &mut Voices,
@@ -39,7 +39,7 @@ pub(crate) fn surplus(
 ) -> Option<VoiceIndex> {
     let loudness = |voice: VoiceIndex| loudness[usize::from(voice.number())];
     match rule {
-        Rule::Slices => None,
+        Rule::Chops => None,
         Rule::Hits => voices.surplus_hit(limit, loudness),
         Rule::Notes => voices.surplus_note(limit, loudness),
     }
@@ -139,7 +139,7 @@ impl Model {
             .flatten();
         let is_full = staying >= limit.min(VOICES);
         let given_way = match rule {
-            Rule::Slices => match self.entries.first() {
+            Rule::Chops => match self.entries.first() {
                 Some(slice) if start - slice.start < u32::try_from(FadeOut::FRAMES).unwrap() => {
                     self.lost += 1;
                     return Placement::Dropped;
@@ -169,7 +169,7 @@ impl Model {
         let given_way = given_way.map(|place| self.entries.remove(place));
         let voice = given_way.map(|entry| entry.voice).or_else(|| {
             let is_free = |voice: &usize| self.entries.iter().all(|entry| entry.voice != *voice);
-            let limit = if matches!(rule, Rule::Slices) {
+            let limit = if matches!(rule, Rule::Chops) {
                 1
             } else {
                 limit
@@ -230,7 +230,7 @@ impl Model {
         candidates.sort_by(|a, b| {
             let loudness = |entry: &Entry| match rule {
                 Rule::Notes if entry.end.is_none() => f32::MAX,
-                Rule::Slices | Rule::Hits | Rule::Notes => loudness[entry.voice],
+                Rule::Chops | Rule::Hits | Rule::Notes => loudness[entry.voice],
             };
             loudness(a).total_cmp(&loudness(b))
         });

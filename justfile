@@ -241,10 +241,15 @@ check-host-doctest:
 test-host:
     CARGO_BUILD_WARNINGS=deny cargo nextest run ${CI:+--locked} --workspace --all-features --profile default --no-tests=fail
 
-# Run the long random tests of the sequencer on the host, with optimization and overflow checks, run by CI only
+# Run the long tests of the sequencer and the projects on the host, with optimization and overflow checks, run by CI only
 [group('host')]
 test-host-long:
-    CARGO_BUILD_WARNINGS=deny CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo nextest run ${CI:+--locked} --release --package vave-seq --run-ignored only --no-tests=fail
+    CARGO_BUILD_WARNINGS=deny CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo nextest run ${CI:+--locked} --release --package vave-seq --package vave-project --run-ignored only --no-tests=fail -E 'not test(/::large_/)'
+
+# Search the states of the project store with 3 and 4 projects, which takes hours, after a change to the store
+[group('host')]
+test-host-store-search:
+    CARGO_BUILD_WARNINGS=deny CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo nextest run --release --package vave-project --run-ignored only --no-tests=fail --no-capture -E 'test(/::large_/)'
 
 # Check licences, security advisories, duplicate crates, and crate sources with cargo-deny, which needs network access
 [group('checks')]
@@ -276,7 +281,7 @@ check-host-features:
 check-host-msrv:
     CARGO_BUILD_WARNINGS=deny cargo hack check ${CI:+--locked} --workspace --all-targets --rust-version
 
-# Turn a part of a WAV file into compressed samples, by default of 3 bits at 22,050 Hz. ARGUMENTS are the options, the WAV file, and the file to write, with paths from the current directory. --help prints the options
+# Turn a part of a WAV file into compressed samples, by default of 3 bits at 22,050 Hz. The breaks of the firmware need --shaping 0.5. ARGUMENTS are the options, the WAV file, and the file to write, with paths from the current directory. --help prints the options
 [group('host')]
 [no-cd]
 samples *ARGUMENTS:

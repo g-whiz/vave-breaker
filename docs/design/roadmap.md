@@ -75,7 +75,7 @@ If the answers show that the plan does not fit, sound design depth comes first (
 
 The owner chose a thin slice of everything:
 
-- 4 tracks (OD-4), with the break sampler, the drum kit, and the virtual analogue synthesizer.
+- 4 tracks (OD-4), with the sampler, the drum kit, and the virtual analogue synthesizer.
 - A step sequencer with one looping clip per track (OD-36, OD-46) and values per step.
 - A few modulators.
 - Glide for the synthesizer, with two curves (OD-47).
@@ -96,7 +96,7 @@ Swing, live recording, and the external clock come right after the first playabl
 | Group | Content |
 | --- | --- |
 | Timing and recording | Swing, live recording, and the external clock, right after M6. Micro-timing, step recording, continue, and jumps come with them (proposal). |
-| Note effects | The core effects of OD-25, with the tunings of OD-30 and OD-31, for the synthesizer. The rhythm effects of OD-33 for the drum kit and the break sampler. Bouncing repeats come later than the core effects (OD-26). The proposed order of the core effects is the one in which OD-25 lists them. |
+| Note effects | The core effects of OD-25, with the tunings of OD-30 and OD-31, for the synthesizer. The rhythm effects of OD-33 for the drum kit and the sampler. Bouncing repeats come later than the core effects (OD-26). The proposed order of the core effects is the one in which OD-25 lists them. |
 | Arrangement | 4 clips per track (OD-37) and 4 scenes (OD-56). Key and mode per scene need the scenes, so they arrive here and not with the note effects (OD-32). A scene has no tuning, because tuning is only a note effect of each track (OD-45). |
 | Insert effects | Compressor, gate, multiband EQ, and ring modulation |
 | Filters | Acid or dirty, then comb, formant, and phaser (owner's order) |

@@ -5,8 +5,8 @@ use vave_seq::{
     BLOCK_FRAMES, BuiltInTuning, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, ClipSwing,
     Command, Condition, Degree, Edit, Event, Frames, Key, LaneSettings, Launch, LaunchQuantization,
     Level, LiveNote, MELODIC_EFFECTS, MidiChannel, Mode, Note, NoteLength, NoteNumber, NoteSource,
-    PassCycle, PhantomStep, Pitch, STEPS_PER_PAGE, Status, StepCount, StepLength, Swing, SwingGrid,
-    Tempo, TickIndex, TrackIndex, Tuning, UserTuningIndex,
+    PassCycle, PhantomStep, Pitch, STEPS_PER_PAGE, SceneIndex, Song, Status, StepCount, StepLength,
+    Swing, SwingGrid, Tempo, TickIndex, TrackIndex, Tuning, UserTuningIndex,
 };
 
 use super::{
@@ -32,13 +32,6 @@ const QUANTIZATIONS: [LaunchQuantization; 3] = [
     LaunchQuantization::Sixteenth,
     LaunchQuantization::Quarter,
 ];
-
-#[inline(never)]
-fn next_block(state: &mut State) {
-    state
-        .sequencer
-        .next_block(&state.song, &state.patches, &mut state.output);
-}
 
 #[inline(never)]
 fn status(state: &State) -> Status {
@@ -82,7 +75,7 @@ fn play_chords(state: &mut State) {
 /// Computes a block, passes its patch changes on, and returns the hash of its
 /// events.
 fn play_block(state: &mut State) -> u32 {
-    next_block(state);
+    state.next_block();
     state.block_count += 1;
     let mut digest = Digest::new();
     for (track, patch) in TrackIndex::all().zip(&mut state.patches) {
@@ -256,7 +249,7 @@ fn random_note(random: &mut Random) -> Option<Note> {
     )
 }
 
-fn random_command(random: &mut Random) -> Option<Command> {
+fn random_command(song: &Song, random: &mut Random) -> Option<Command> {
     let track = TrackIndex::new(random.below(4)).ok()?;
     Some(match random.below(32) {
         0 => Command::Start,
@@ -277,6 +270,10 @@ fn random_command(random: &mut Random) -> Option<Command> {
         }
         20 => Command::CancelLaunch(track),
         21 => Command::CancelScene,
+        22 | 23 => {
+            let scene = SceneIndex::new(random.below(4)).ok()?;
+            Command::Scene(scene, *song.scene(scene))
+        }
         _ => return None,
     })
 }
@@ -302,6 +299,19 @@ fn play_random(state: &mut State, random: &mut Random, emit: &mut dyn FnMut(u32)
         }
     }
     emit(digest.value());
+    for scene in SceneIndex::all() {
+        for track in TrackIndex::all() {
+            let start = ClipIndex::new(random.below(4)).map_or(Launch::Keep, Launch::Start);
+            let launch = item(random, [Launch::Keep, Launch::Stop, start, start]);
+            let change = Edit::Launch(scene, track, launch);
+            let _is_accepted = state.song.apply(&change).is_ok();
+        }
+        if let Ok(key) = Key::new(random.below(12)) {
+            let mode = Some((key, item(random, MODES)));
+            let change = Edit::SceneMode(scene, item(random, [None, mode]));
+            let _is_accepted = state.song.apply(&change).is_ok();
+        }
+    }
     for track in TrackIndex::all() {
         if let Ok(clip) = ClipIndex::new(0) {
             let launch = Launch::Start(clip);
@@ -310,7 +320,7 @@ fn play_random(state: &mut State, random: &mut Random, emit: &mut dyn FnMut(u32)
     }
     state.sequencer.command(Command::Start);
     for _ in 0..RANDOM_BLOCKS {
-        if let Some(command) = random_command(random) {
+        if let Some(command) = random_command(&state.song, random) {
             state.sequencer.command(command);
         }
         for _ in 0..random.below(6) {

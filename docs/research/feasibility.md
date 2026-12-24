@@ -8,7 +8,7 @@
 
 ## Abstract
 
-A four-track groovebox with a break sampler, drums, and synthesizers has been built on the FM-1 by others. Three insert effects on every track have not, and they are the main risk. This document gives a verdict for each goal with its basis, the arithmetic for processor time, RAM, flash, and USB, and the questions that only a benchmark can answer.
+A four-track groovebox with a sampler, drums, and synthesizers has been built on the FM-1 by others. Three insert effects on every track have not, and they are the main risk. This document gives a verdict for each goal with its basis, the arithmetic for processor time, RAM, flash, and USB, and the questions that only a benchmark can answer.
 
 ## 1. Scope
 
@@ -27,7 +27,7 @@ A calculated figure is arithmetic from sourced figures. The overall confidence i
 | --- | --- | --- |
 | 4 tracks | Proven | Felucca, Loom, SLOOP, MC-1 |
 | 6 tracks | Proven, with other features than ours | Skiff, on both cores |
-| Break sampler from flash with 2 crossfading voices | Proven | X0X, IMA ADPCM at 22.05 kHz |
+| Sampler from flash with 2 crossfading voices | Proven | X0X, IMA ADPCM at 22.05 kHz |
 | The same at 44.1 kHz | Likely | Half the playing time |
 | Slices that keep their pitch at another tempo | Likely | Slices are triggered at the new tempo and played at their own speed |
 | Record-style speed change | Proven | X0X |

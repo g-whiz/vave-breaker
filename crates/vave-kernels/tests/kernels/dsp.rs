@@ -2,6 +2,7 @@ mod compressor;
 mod decoder;
 mod delay;
 mod distortion;
+mod engine;
 mod envelope;
 mod eq;
 mod filter;
@@ -16,7 +17,7 @@ mod three_bit;
 
 /// The name, the number of results, and their digest for each kernel of the
 /// sound engine, in the order of `Kernel::ALL`.
-pub(crate) const KNOWN: [&[(&str, usize, u64)]; 15] = [
+pub(crate) const KNOWN: [&[(&str, usize, u64)]; 16] = [
     oscillator::KNOWN,
     filter::KNOWN,
     distortion::KNOWN,
@@ -30,6 +31,7 @@ pub(crate) const KNOWN: [&[(&str, usize, u64)]; 15] = [
     ring_down::KNOWN,
     envelope::KNOWN,
     limiter::KNOWN,
+    engine::KNOWN,
     three_bit::KNOWN,
     load::KNOWN,
 ];

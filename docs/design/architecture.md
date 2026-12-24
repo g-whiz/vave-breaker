@@ -42,7 +42,7 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 
 ## 3. Owner Decisions
 
-The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-18, OD-32, and OD-43, which date from 2026-12-23.
+The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-18, OD-32, and OD-43, which date from 2026-12-23, and OD-90 to OD-92, which date from 2026-12-24.
 
 | Decision | Subject | Content |
 | --- | --- | --- |
@@ -55,8 +55,8 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the pres
 | OD-7 | Insert types | Compressor, gate, distortion, multiband EQ, ring modulation, and filters |
 | OD-8 | Filters | Clean multimode first, then acid or dirty, then comb, formant, and phaser. A ladder filter was not chosen. |
 | OD-9 | Mixing | A mixer, and a master chain with EQ, compressor, and limiter. A sidechain for the compressor and the gate is nice to have. |
-| OD-10 | Break sampler | Streams compressed breaks from flash, with 2 voices that crossfade |
-| OD-11 | Tempo of breaks | Slices that keep their pitch, or a record-style speed change. Time-stretch is a later experiment. |
+| OD-10 | Sampler | Streams compressed breaks from flash, with 2 voices that crossfade |
+| OD-11 | Tempo of breaks | Chops that keep their pitch, or a record-style speed change. Time-stretch is a later experiment. |
 | OD-12 | Drum kit | 8 configurable hits, with sampled transients and synthesized tones. OD-63 adds noise. |
 | OD-13 | Synthesizer | Virtual analogue first, then FM, then wavetable. OD-57 adds a fourth engine. |
 | OD-14 | Modulation | A fixed number of modulator slots per track. Each slot can drive any parameter of that track. |
@@ -78,7 +78,7 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the pres
 | OD-30 | Tunings | A built-in set. The pitch of each note can be edited on the device and saved with the project. Loading tuning files was not chosen. |
 | OD-31 | First maqamat | The ones with quarter tones: Rast, Bayati, Sikah, and Saba |
 | OD-32 | Changes within a song | Key and mode can change per scene. A scene sets no tuning (OD-45). |
-| OD-33 | Note effects for drums and breaks | The drum kit and the break sampler support the rhythm effects only: note repeats, randomize/humanize, latch, and bouncing repeats |
+| OD-33 | Note effects for drums and breaks | The drum kit and the sampler support the rhythm effects only: note repeats, randomize/humanize, latch, and bouncing repeats |
 | OD-34 | Interface modes | The user interface has several modes, for example sound design, arrangement and sequencing, and performance. The set is not final, and the details come later. |
 | OD-35 | Battery information | The firmware lets a host read battery information over USB, so that an agent can manage charging |
 | OD-36 | Clip playback | Clips loop, as in the clip launcher of Bitwig Studio. A launched clip repeats until another clip is launched on the track or the track stops. |
@@ -94,7 +94,7 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the pres
 | OD-46 | First playable version | It includes glide, besides one looping clip per track with values per step. Swing, live recording, and the external clock come right after it. |
 | OD-47 | Glide curves | Two to start with: an even slide, and one that starts fast and settles slowly. An adjustable curve comes later. |
 | OD-48 | Screens and controls | Planned with the owner after the first flash of this project's firmware |
-| OD-49 | Break tracks | At most one track of a project uses the break sampler |
+| OD-49 | Break tracks | At most one track of a project uses the sampler |
 | OD-50 | Sounding drum hits | At most 4 hits of a drum kit sound at the same time. The owner said "less than 8 at a time (e.g. 4)", and 4 is the value chosen from that example. The kit keeps its 8 configurable hits (OD-12). |
 | OD-51 | Longer control tick | "Option 1 sounds good if we need it." A control tick may last 64 frames instead of 32 if the load does not fit otherwise. It stays at 32 until a measurement on the unit shows that the load does not fit. |
 | OD-52 | Drum tracks | At most 2 tracks of a project use the drum kit. The owner said "you may also limit to 1 or 2 drum tracks", and 2 is the value chosen. 1 is also accepted if the load does not fit otherwise. |
@@ -111,6 +111,9 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the pres
 | OD-63 | Noise in drum hits | Noise is a choice in the parameter that selects the recording of a hit, so a hit has a recording or noise beside its tone, and never both. For noise, `Smp level` sets the level and `Smp pitch` the brightness. Each hit also gets three parameters: a separate decay for the recording or noise, the FM feedback of the tone, and a choke for hi-hats. The owner answered "Yes, sounds good" to this proposal. |
 | OD-64 | Format of the breaks | Mono, in 3 bits per sample at about 22.05 kHz: "mono is fine for the breaks. just sum their channels" and "i think 3 bit is acceptable for all 3. sample rate matters way more". The paragraphs after this table describe the tests, and two ways to save space that are not used. |
 | OD-65 | Breaks in the firmware | 11 bars from 6 breaks: 3 of the Amen, 2 of Think (the one with the voices and one with drums only), 2 of Soul Pride, 2 of Hot Pants, 1 of Apache, and 1 of Funky Drummer. Which bars of each recording are used is an agent's choice, except for Think. The owner has not judged the cuts yet. |
+| OD-90 | Name of the instrument for breaks | Sampler: "This instrument should really be called a sampler" |
+| OD-91 | Chops of a sampler | 16 for each track, one for each white key. The chops of one track may come from different breaks: "Yes, mix breaks". The user sets them by hand: "When chopping a break, I'll set the start point graphically from the waveform, then fine-tune it" (spelling corrected). |
+| OD-92 | Start and end of a chop | Each chop has both. The owner asked for an editor that "lets you edit chop start and end, and also to change the break source" (spelling corrected). An earlier answer was that a chop stops at the next start point. |
 
 The owner was also offered four as the number of connections, inserts, and drum hits, and did not choose it. The 32 connections (OD-43), 3 inserts (OD-6), and 8 configurable hits (OD-12) therefore stay.
 
@@ -158,7 +161,7 @@ Project Status of `AGENTS.md` says which crates exist. The names of crates that 
 
 Section 4 of `docs/design/device-toolchain.md` specifies `vave-dsp-check`, `vave-kernels`, and the runner. `docs/design/recovery-core.md` specifies the two recovery crates, and `docs/design/clock-and-status.md` specifies the clock switch and the status message in `vave-firmware`. Section 9 of `docs/design/flash-gate.md` specifies `vave-unit`, and Section 4.2.1 of `docs/design/engine.md` the formats that `vave-samples` writes. `docs/design/engine.md` specifies `vave-engine`, which also uses `vave-seq`.
 
-Dependencies point downwards only. `vave-dsp` and `vave-recovery` depend on no other crate of the project, `vave-engine`, `vave-seq`, and `vave-project` use `vave-mod`, which uses `vave-dsp`, `vave-project` also uses `vave-seq`, and only `vave-firmware` depends on `vave-hal`. `vave-recovery-core` and `vave-unit` use `vave-recovery`, and no firmware image contains `vave-unit` or `vave-samples`, which uses `vave-dsp`. `vave-firmware` embeds the linked program `vave-recovery-core` and takes the interface to it from `vave-recovery`. `vave-kernels` and `vave-firmware` use `vave-dsp`, and `vave-kernels` also uses `vave-mod` and `vave-seq`. The runner uses `vave-kernels`, and `vave-firmware` uses it only with its feature `emulator-log`. Until `vave-hal` exists, `vave-firmware` depends on `fm1`, the board support crate of fm1-rust, directly.
+Dependencies point downwards only. `vave-dsp` and `vave-recovery` depend on no other crate of the project, `vave-engine`, `vave-seq`, and `vave-project` use `vave-mod`, which uses `vave-dsp`, `vave-project` also uses `vave-seq`, and only `vave-firmware` depends on `vave-hal`. `vave-recovery-core` and `vave-unit` use `vave-recovery`, and no firmware image contains `vave-unit` or `vave-samples`, which uses `vave-dsp`. `vave-firmware` embeds the linked program `vave-recovery-core` and takes the interface to it from `vave-recovery`. `vave-kernels` and `vave-firmware` use `vave-dsp`, and `vave-kernels` also uses `vave-mod`, `vave-seq`, `vave-engine`, and `vave-project`. The runner uses `vave-kernels`, and `vave-firmware` uses it only with its feature `emulator-log`. Until `vave-hal` exists, `vave-firmware` depends on `fm1`, the board support crate of fm1-rust, directly.
 
 Portable crates use `no_std` and allocate nothing. They take buffers and tables from their caller, so the same code runs in a host test, in the emulator, and on the unit.
 
@@ -235,7 +238,7 @@ Randomize/humanize comes before key and mode, and the tuning comes last, so a ra
 
 The sequencer records before the first effect (OD-28), so recorded notes pass through the chain on playback, and a changed effect also changes how they sound.
 
-The chain of a drum kit or break sampler track holds only latch, note repeats, bouncing repeats, and randomize/humanize (OD-33). It has no key, mode, or tuning, so a randomized pitch there follows none.
+The chain of a drum kit or sampler track holds only latch, note repeats, bouncing repeats, and randomize/humanize (OD-33). It has no key, mode, or tuning, so a randomized pitch there follows none.
 
 Randomize/humanize varies velocity through the per-note level, and timbre through the per-note parameter that depends on the engine (OD-16). It can only delay a live note, because the note has no earlier time at which it could play. A note from the sequencer can also play early if the sequencer reads ahead.
 

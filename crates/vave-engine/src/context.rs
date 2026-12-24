@@ -3,7 +3,7 @@
 //! The track lends a [`TickContext`] to its instrument in each tick. A
 //! [`ParameterTable`] finds the parameters of a module in it.
 
-use vave_mod::{ParameterIndex, Patch, Place, TrackModulation, VoiceIndex};
+use vave_mod::{ModuleDescriptor, ParameterIndex, Patch, Place, TrackModulation, VoiceIndex};
 
 use crate::Recording;
 
@@ -54,20 +54,21 @@ impl<'a> TickContext<'a> {
 
 /// The places of the parameters of a module, found by their numbers.
 ///
-/// `COUNT` is one more than the largest number that the module declares. The table is
-/// made once when the module enters the patch, and a lookup in it takes the same time for
-/// each number.
+/// `COUNT` is at least the [`table_size`] of the module, so that no parameter is left out.
+/// The table is made once when the module enters the patch, and a lookup in it takes the
+/// same time for each number.
 ///
 /// # Examples
 ///
 /// ```
-/// use vave_engine::{KIT, context::ParameterTable};
+/// use vave_engine::{KIT, context::{ParameterTable, table_size}};
 /// use vave_mod::{PatchChange, Place, TrackModulation};
 ///
 /// let mut modulation = TrackModulation::new();
 /// modulation.apply(&PatchChange::Module(Place::Instrument, Some(&KIT)))?;
 ///
-/// let kit = ParameterTable::<127>::new(modulation.patch(), Place::Instrument);
+/// const SIZE: usize = table_size(&KIT);
+/// let kit = ParameterTable::<SIZE>::new(modulation.patch(), Place::Instrument);
 /// let level_of_second_hit = kit.track_value(&modulation, 26);
 /// assert!((level_of_second_hit - 1.0).abs() < 1e-6);
 /// assert_eq!(kit.get(31), None);
@@ -75,6 +76,33 @@ impl<'a> TickContext<'a> {
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub struct ParameterTable<const COUNT: usize>([u16; COUNT]);
+
+/// Returns the smallest size of a [`ParameterTable`] with a place for every parameter of
+/// `module`: one more than its largest number.
+///
+/// Numbers can have gaps, so the result can be larger than the number of parameters.
+///
+/// # Examples
+///
+/// ```
+/// use vave_engine::{SYNTHESIZER, context::{ParameterTable, table_size}};
+///
+/// type Table = ParameterTable<{ table_size(&SYNTHESIZER) }>;
+/// assert_eq!(size_of::<Table>(), 2 * SYNTHESIZER.parameters().len());
+/// ```
+#[must_use]
+pub const fn table_size(module: &ModuleDescriptor) -> usize {
+    let mut size = 0;
+    let mut rest = module.parameters();
+    while let [first, others @ ..] = rest {
+        let needed = first.number() as usize + 1;
+        if needed > size {
+            size = needed;
+        }
+        rest = others;
+    }
+    size
+}
 
 /// A number that no parameter of a track has.
 const UNDECLARED: u16 = u16::MAX;
@@ -84,6 +112,8 @@ impl<const COUNT: usize> ParameterTable<COUNT> {
     pub const EMPTY: Self = Self([UNDECLARED; COUNT]);
 
     /// Finds the parameters that the module in `place` declares.
+    ///
+    /// A parameter with a number from `COUNT` up is left out.
     ///
     /// The function goes through the table of the module once. It is safe to call in the
     /// audio path.
@@ -99,6 +129,7 @@ impl<const COUNT: usize> ParameterTable<COUNT> {
     }
 
     /// Returns the parameter with a number, or `None` if the module declares none.
+    #[inline]
     #[must_use]
     pub fn get(&self, number: u8) -> Option<ParameterIndex> {
         let index = self.0.get(usize::from(number))?;
@@ -108,6 +139,7 @@ impl<const COUNT: usize> ParameterTable<COUNT> {
     /// Returns the value of a parameter for the whole track, or 0 for an undeclared one.
     ///
     /// The function is safe to call in the audio path.
+    #[inline]
     #[must_use]
     pub fn track_value(&self, modulation: &TrackModulation, number: u8) -> f32 {
         self.get(number)
@@ -117,6 +149,7 @@ impl<const COUNT: usize> ParameterTable<COUNT> {
     /// Returns the value of a parameter for a voice, or 0 for an undeclared one.
     ///
     /// The function is safe to call in the audio path.
+    #[inline]
     #[must_use]
     pub fn voice_value(&self, modulation: &TrackModulation, number: u8, voice: VoiceIndex) -> f32 {
         self.get(number)

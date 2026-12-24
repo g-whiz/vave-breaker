@@ -46,10 +46,12 @@ static SOUND: [Descriptor; 6] = {
     ]
 };
 
-static INSTRUMENT: ModuleDescriptor = ModuleDescriptor::declare(ModuleKind::new(0), &SOUND);
-static CHANNEL: ModuleDescriptor = ModuleDescriptor::declare(ModuleKind::new(0), &MACRO_PARAMETERS);
+pub(crate) static INSTRUMENT: ModuleDescriptor =
+    ModuleDescriptor::declare(ModuleKind::new(0), &SOUND);
+pub(crate) static CHANNEL: ModuleDescriptor =
+    ModuleDescriptor::declare(ModuleKind::new(0), &MACRO_PARAMETERS);
 
-fn amount(random: &mut Random) -> Amount {
+pub(crate) fn amount(random: &mut Random) -> Amount {
     let [low, high, ..] = random.word().to_le_bytes();
     Amount::new(i16::from_le_bytes([low, high]) / 2).unwrap_or_default()
 }

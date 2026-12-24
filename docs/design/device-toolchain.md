@@ -228,7 +228,8 @@ The host and the target run the same kernels with the same inputs, and every res
 | `sine` of `vave-dsp` | Phase arithmetic and an `f32` polynomial |
 | `exp2` of `vave-dsp` | Exponent arithmetic, an `f32` polynomial, and special values as inputs |
 | Track of `vave-mod` | All modulators, curves, note values, and macros, with connections, lanes, and a jump in the song, over 300 control ticks |
-| Song of `vave-seq` | 3,000 random edits, tuned notes, and 400 blocks of the clock and of every lane, with swing and changes of tempo. Then the events of 600 blocks with random clips, commands, and live notes, of 96 blocks with a full song, and of 2 x 48 blocks in which the swing, the tempo, and the lanes change. |
+| Song of `vave-seq` | 3,000 random edits, 1,600 calls of the history that edit, end steps, undo, and redo, tuned notes, and 400 blocks of the clock and of every lane, with swing and changes of tempo. Then 200 random splits of notes, and the events and the status of 600 blocks with random clips, scenes, commands, launches that are taken back, and live notes, of 96 blocks with a full song, and of 2 x 48 blocks in which the swing, the tempo, and the lanes change. |
+| Project of `vave-project` | A project with full lists that is encoded, loaded, and encoded again, 20 copies with a wrong bit, and 80 with a wrong byte and corrected checksums |
 | `tan` and `log2` of `vave-dsp` | Division, conversions through the bits of an `f32`, and special values |
 | Empty kernel | The noise and the silence that every component gets as input |
 | Each component of the sound engine | Blocks at full scale, of subnormal numbers, and of silence. The reverb runs for 100 blocks and gives one digest for each, because its moving diffusers reach the output late. Section 3.4 of `docs/design/benchmark.md` says how one joins. |

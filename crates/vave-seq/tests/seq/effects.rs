@@ -1,8 +1,8 @@
-use vave_mod::{Interpolation, LaneIndex, Norm, Patch, PatchChange, Place};
+use vave_mod::{Curve, Interpolation, LaneIndex, Norm, Patch, PatchChange, Place};
 use vave_seq::{
     BuiltInTuning, ClipId, ClipStep, Command, Degree, Edit, FineOffset, Frames, Key, LaneSettings,
-    Level, LiveNote, Mode, NoteNumber, NoteSource, NoteStart, PhantomStep, Pitch, Tuning,
-    TuningOffset, UserTuningIndex,
+    Level, LiveNote, MELODIC_EFFECTS, Mode, NoteNumber, NoteSource, NoteStart, PhantomStep, Pitch,
+    Tuning, TuningOffset, UserTuningIndex,
 };
 
 use crate::stage::{Stage, clip, note, track};
@@ -261,4 +261,55 @@ fn a_lane_of_the_tuning_moves_the_pitch_and_not_the_number() {
         .map(|(_, start)| number_and_pitch(*start))
         .collect();
     assert_eq!(played, [(64, 64_000), (64, 63_500)]);
+}
+
+/// Projects store the index of a choice, so a name that moves changes their sound.
+#[test]
+fn the_choices_keep_their_order() {
+    let choices: [(&str, &[&str]); 4] = [
+        (
+            "Key",
+            &[
+                "Project", "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+            ],
+        ),
+        (
+            "Mode",
+            &[
+                "Project",
+                "Chromatic",
+                "Major",
+                "Natural minor",
+                "Harmonic minor",
+                "Melodic minor",
+                "Dorian",
+                "Phrygian",
+                "Lydian",
+                "Mixolydian",
+                "Locrian",
+                "Major pentatonic",
+                "Minor pentatonic",
+                "Blues",
+                "Rast",
+                "Bayati",
+                "Sikah",
+                "Huzam",
+                "Saba",
+            ],
+        ),
+        ("Out of mode", &["Nearest", "Up", "Drop"]),
+        (
+            "Tuning",
+            &[
+                "Off", "Rast", "Bayati", "Sikah", "Huzam", "Saba", "User 1", "User 2", "User 3",
+                "User 4",
+            ],
+        ),
+    ];
+    let found = MELODIC_EFFECTS.parameters();
+    assert_eq!(found.len(), choices.len());
+    for ((number, descriptor), (name, names)) in (0..).zip(found).zip(choices) {
+        assert_eq!((descriptor.number(), descriptor.name()), (number, name));
+        assert_eq!(descriptor.curve(), Curve::Choices(names));
+    }
 }

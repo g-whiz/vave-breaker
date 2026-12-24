@@ -158,7 +158,7 @@ A jump takes no time. These rules keep the phases of synchronized modulators def
 | Parameters | 240 | Instrument 128 (16 for each of 8 drum hits), inserts 3 x 12, note effects 36, channel 8, slots 4 x 8 |
 | Active targets | 35, of which 19 per voice | One for each connection and each of the 3 note values. Per voice, the 16 connections and the 3 note values. A parameter that only a lane moves is no target. |
 | Active lanes | At most 8 | Assumption |
-| Voices | At most 4 | A drum track uses 4 (OD-50) and a break track 1, because a slice that fades out reads no parameters. A synthesizer uses at most 4 by the proposal in Section 4.4 of `docs/design/engine.md`. Question 4 in Section 10 of `docs/design/architecture.md` asks the owner about it. |
+| Voices | At most 4 | A drum track uses 4 (OD-50) and a sampler track 1, because a chop that fades out reads no parameters. A synthesizer uses at most 4 by the proposal in Section 4.4 of `docs/design/engine.md`. Question 4 in Section 10 of `docs/design/architecture.md` asks the owner about it. |
 
 The module `counts` of `vave-mod` holds every count as a constant. The length of a control tick is the constant `TICK_FRAMES` of `vave-dsp`, because the ramps of that crate also last one tick. Another number of macros or steps also needs their names in the tables of the channel and of the modulators, and the build fails until they match.
 

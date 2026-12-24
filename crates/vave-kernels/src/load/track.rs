@@ -21,7 +21,7 @@ use crate::BLOCK_FRAMES;
 /// What a track plays.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Instrument {
-    /// One voice of the break sampler, which replaces one that still sounds.
+    /// One voice of the sampler, which replaces one that still sounds.
     Breaks(Reading),
     /// 4 hits of the drum kit, of which this number replace others that still sound.
     Drums(usize),
@@ -165,7 +165,7 @@ impl Sound {
                         *replaced = None;
                     }
                 }
-                Stage::Breaks
+                Stage::Sampler
             }
             Voices::Drums(kit) => {
                 kit.render(values, left, right);

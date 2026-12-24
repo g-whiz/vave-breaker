@@ -438,7 +438,8 @@ impl Sequencer {
         self.is_running
     }
 
-    /// Returns the clip that a track plays, or that the next start would play.
+    /// Returns the clip that a track plays, or that the next start would play if no
+    /// launch waits.
     #[must_use]
     pub fn clip(&self, track: TrackIndex) -> Option<ClipIndex> {
         self.track(track)?.playing.map(|playing| playing.clip)

@@ -157,3 +157,47 @@ fn a_loud_low_tone_clicks_far_less_than_with_a_straight_line() {
     assert!(level < -55.0, "the click has {level} dB");
     assert!(short > -30.0, "the short fade makes only {short} dB");
 }
+
+#[test]
+fn a_scaled_gain_goes_on_to_its_scaled_target_in_the_same_time() {
+    let mut plain = StereoGain::new(0.0, 1.0);
+    plain.set(1.0, 0.25);
+    let mut scaled = plain;
+    let render = |gain: &mut StereoGain, input: f32, frames: usize| {
+        let (mut left, mut right) = (vec![0.0; frames], vec![0.0; frames]);
+        gain.render(&vec![input; frames], &mut left, &mut right);
+        (left, right)
+    };
+    assert_eq!(render(&mut plain, 1.0, 13), render(&mut scaled, 1.0, 13));
+    scaled.scale(4.0);
+    assert_eq!(render(&mut plain, 4.0, 40), render(&mut scaled, 1.0, 40));
+}
+
+#[test]
+fn a_fade_that_has_to_end_early_falls_in_the_frames_that_are_left() {
+    for (frames, calls) in [
+        (0, 1),
+        (31, 1),
+        (32, 1),
+        (95, 2),
+        (160, 5),
+        (255, 7),
+        (256, 8),
+        (900, 8),
+    ] {
+        let mut fade = StereoGain::new(1.0, 1.0).fade_out();
+        let mut output = Vec::new();
+        for call in 0..calls {
+            assert!(!fade.is_over(), "{frames}");
+            fade.end_within(frames - (32 * call).min(frames));
+            let (mut left, mut right) = ([0.0; TICK], [0.0; TICK]);
+            fade.add(&[1.0; TICK], &mut left, &mut right);
+            output.extend(left);
+        }
+        assert!(fade.is_over(), "{frames}");
+        assert!(output.windows(2).all(|pair| pair[1] <= pair[0]));
+        assert!(output.last().unwrap().abs() < 1e-6);
+        let largest = output.windows(2).map(|pair| pair[0] - pair[1]);
+        assert!(largest.fold(0.0, f32::max) < 0.15 / f32::from(u8::try_from(calls).unwrap()));
+    }
+}

@@ -1,30 +1,28 @@
 use vave_mod::{Curve, Descriptor, ModuleDescriptor, ModuleKind, Norm, NoteValue, Unit};
 
 use super::{
-    CUTOFF, FILTER_TYPES, FLAT, ON_OFF, RESONANCE, SHARE, choice, kit, level, pan, pitch, time,
+    CUTOFF, FILTER_TYPES, FLAT, ON_OFF, RESONANCE, SHARE, choice, level, pan, pitch, time,
 };
 use crate::SYNTHESIZER_VOICES;
 
-/// The break sampler, which plays slices of a recording.
-pub static BREAKS: ModuleDescriptor =
-    ModuleDescriptor::declare(ModuleKind::new(1), &BREAKS_PARAMETERS);
+/// The sampler, which plays chops of recordings.
+pub static SAMPLER: ModuleDescriptor =
+    ModuleDescriptor::declare(ModuleKind::new(1), &SAMPLER_PARAMETERS);
 
-static BREAKS_PARAMETERS: [Descriptor; 8] = [
-    choice(0, "Sample", kit::RECORDINGS, 0),
-    choice(1, "Slices", &["1", "2", "4", "8", "16", "32", "64"], 4),
-    choice(2, "Speed", &["Keep pitch", "Follow tempo"], 0),
-    pitch(3, "Pitch").with_note_value(NoteValue::Engine),
-    time(4, "Attack", 0.1, Norm::saturating(3277)),
-    time(5, "Release", 1.0, Norm::saturating(5676)),
-    level(6, "Level", Norm::ONE).per_voice(),
-    pan(7, "Pan").per_voice(),
+static SAMPLER_PARAMETERS: [Descriptor; 6] = [
+    choice(0, "Speed", &["Keep pitch", "Follow tempo"], 0),
+    pitch(1, "Pitch").with_note_value(NoteValue::Engine),
+    time(2, "Attack", 0.1, Norm::saturating(3277)),
+    time(3, "Release", 1.0, Norm::saturating(5676)),
+    level(4, "Level", Norm::ONE).per_voice(),
+    pan(5, "Pan").per_voice(),
 ];
 
 /// The virtual analogue synthesizer, which filters the sum of two oscillators.
 pub static SYNTHESIZER: ModuleDescriptor =
     ModuleDescriptor::declare(ModuleKind::new(3), &SYNTHESIZER_PARAMETERS);
 
-static SYNTHESIZER_PARAMETERS: [Descriptor; 21] = [
+static SYNTHESIZER_PARAMETERS: [Descriptor; 24] = [
     choice(0, "Osc 1 shape", SHAPES, 0),
     share(1, "Osc 1 width", WIDTH),
     choice(2, "Osc 2 shape", SHAPES, 0),
@@ -53,8 +51,18 @@ static SYNTHESIZER_PARAMETERS: [Descriptor; 21] = [
     choice(18, "Glide when", &["Always", "Connected"], 0),
     level(19, "Level", Norm::saturating(26_214)).per_voice(),
     pan(20, "Pan").per_voice(),
+    choice(21, "Unison", &["Off", "On"], 0),
+    Descriptor::new(
+        22,
+        "Detune",
+        Unit::Semitones,
+        DETUNE,
+        Norm::saturating(13_107),
+    ),
+    Descriptor::new(23, "Spread", Unit::Percent, SHARE, Norm::HALF),
 ];
 
+const DETUNE: Curve = Curve::Square { max: 1.0 };
 const SHAPES: &[&str] = &["Saw", "Pulse"];
 const VOICE_COUNTS: &[&str] = &["1", "2", "3", "4"];
 const WIDTH: Curve = Curve::Linear {

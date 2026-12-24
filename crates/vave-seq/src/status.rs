@@ -98,14 +98,15 @@ impl TrackStatus {
         pulses_until_launch: None,
     };
 
-    /// Returns the clip that the track plays, or that the next start would play.
+    /// Returns the clip that the track plays, or that the next start would play if
+    /// no launch waits.
     #[must_use]
     pub const fn clip(&self) -> Option<ClipIndex> {
         self.clip
     }
 
-    /// Returns the place in the clip, or `None` when the track plays none or the
-    /// song is stopped.
+    /// Returns the place in the clip, or `None` when the track plays none, when the
+    /// song is stopped, and while a start waits for its block.
     #[must_use]
     pub const fn position(&self) -> Option<ClipPosition> {
         self.position
@@ -172,7 +173,9 @@ impl TrackStatus {
 /// A place in a clip that plays.
 ///
 /// It leaves out the swing, so a step begins exactly when its notes play, also
-/// when they are late.
+/// when they are late. A change of the swing, of the step length, or of the number
+/// of steps gives the clip another grid at once. Until the next step plays, the
+/// place can then go back or name a step that did not play.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClipPosition {
     pub(crate) step: ClipStep,

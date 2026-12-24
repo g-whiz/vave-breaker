@@ -171,16 +171,18 @@ impl Model {
         Ok(())
     }
 
-    /// Follows each note step by step, as a player does.
+    /// Follows each note step by step. The latest one that has started ends the
+    /// others.
     fn split(&mut self, id: ClipId, step: ClipStep, pitch: Pitch) -> Result<(), EditError> {
         let clip = self.clip(id);
         let steps = clip.settings.steps().number();
         let step_length = clip.settings.step_length().pulses();
         let mut found = None;
-        for note in clip.notes.iter().filter(|note| note.pitch() == pitch) {
+        let is_audible = |note: &&Note| note.pitch() == pitch && note.step().number() < steps;
+        for note in clip.notes.iter().filter(is_audible) {
             let mut rest = note.length().number().min(clip.settings.pulses());
             let (mut at, mut passed) = (note.step().number(), 0);
-            while at < steps && rest > 0 {
+            for _ in 0..steps {
                 if at == step.number() && found.is_none_or(|(_, best, _)| passed < best) {
                     found = Some((*note, passed, rest));
                 }
@@ -189,7 +191,8 @@ impl Model {
                 passed += step_length;
             }
         }
-        let Some((note, passed, rest)) = found.filter(|(_, passed, _)| *passed > 0) else {
+        let Some((note, passed, rest)) = found.filter(|(_, passed, rest)| *passed > 0 && *rest > 0)
+        else {
             return Err(EditError::NoNote);
         };
         let second = note.with_step(step);

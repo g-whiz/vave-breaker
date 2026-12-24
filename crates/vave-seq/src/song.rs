@@ -598,10 +598,11 @@ impl<'a> ClipView<'a> {
 
     /// Returns the note with this pitch that sounds on a step.
     ///
-    /// It is the note that begins there, or else the latest one that began before
-    /// and still lasts, also across the end of the clip. Chance, conditions,
-    /// micro-timing, and repeats do not count. A step after the end of the clip has
-    /// no note.
+    /// It is the note that began last, there or before, also across the end of the
+    /// clip, if it still lasts. An older note does not count, because the later one
+    /// ends it. Chance, conditions, micro-timing, and repeats do not count, so the
+    /// function also names a note that does not play in every pass. A step after
+    /// the end of the clip has no note.
     ///
     /// The function is safe to call in the audio path.
     ///
@@ -637,11 +638,9 @@ impl<'a> ClipView<'a> {
     fn sounding_note(self, step: ClipStep, pitch: Pitch) -> Option<(u16, Note)> {
         self.notes()
             .filter(|note| note.pitch() == pitch)
-            .filter_map(|note| {
-                let passed = self.settings().pulses_between(note.step(), step)?;
-                (passed < note.length().number()).then_some((passed, note))
-            })
+            .filter_map(|note| Some((self.settings().pulses_between(note.step(), step)?, note)))
             .min_by_key(|(passed, _)| *passed)
+            .filter(|(passed, note)| *passed < note.length().number())
     }
 
     /// Returns a lane, if the clip has it.

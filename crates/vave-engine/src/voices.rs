@@ -1,8 +1,8 @@
-//! The choice of a voice for each note, and the end of a replaced slice.
+//! The choice of a voice for each note, and the end of a replaced chop.
 //!
 //! An instrument passes the notes of a control tick to its [`Voices`] before it computes
 //! the tick. It gets the voice for each note and, afterwards, the frames at which the
-//! notes of a voice start and end. A [`Tail`] is a slice of a break that fades out after
+//! notes of a voice start and end. A [`Tail`] is a chop of a sampler that fades out after
 //! another one has taken its voice.
 
 mod tail;
@@ -44,7 +44,8 @@ pub enum Placement {
     },
     /// The note found no voice.
     Dropped,
-    /// The note has the level 0, so it neither starts nor counts as lost.
+    /// The note has the level 0, or its instrument is set to play nothing, so it neither
+    /// starts nor counts as lost.
     Silent,
 }
 
@@ -169,7 +170,7 @@ impl Default for Voices {
 
 const _: () = assert!(
     FadeOut::FRAMES >= TICK_FRAMES as usize,
-    "a slice starts at most once in a tick"
+    "a chop starts at most once in a tick"
 );
 
 impl Voices {
@@ -191,21 +192,21 @@ impl Voices {
         Self(voices)
     }
 
-    /// Finds the voice for a slice of a break, which is always the first one.
+    /// Finds the voice for a chop, which is always the first one.
     ///
-    /// A sounding slice gives way, and the caller moves it into a [`Tail`]. The new slice
+    /// A sounding chop gives way, and the caller moves it into a [`Tail`]. The new chop
     /// is dropped if the sounding one started less than [`FadeOut::FRAMES`] frames before.
-    /// The tail of a slice that a note replaces therefore ends before the next such tail
-    /// begins. A slice that ends for another reason has no such guarantee. The function is
+    /// The tail of a chop that a note replaces therefore ends before the next such tail
+    /// begins. A chop that ends for another reason has no such guarantee. The function is
     /// safe to call in the audio path.
-    pub fn start_slice(&mut self, note: NoteStart) -> Placement {
+    pub fn start_chop(&mut self, note: NoteStart) -> Placement {
         if is_silent(note) {
             return Placement::Silent;
         }
-        let Some((voice, slice)) = self.all().next() else {
+        let Some((voice, state)) = self.all().next() else {
             return Placement::Dropped;
         };
-        if let Some(sounding) = slice.sounding {
+        if let Some(sounding) = state.sounding {
             let start = sounding.frames.start.unwrap_or(0);
             let age = sounding
                 .age
@@ -336,7 +337,9 @@ impl Voices {
     /// Ends a note and returns its voice, which goes on sounding.
     ///
     /// The result is `None` when the note was dropped or replaced, or its voice has ended.
-    /// The function is safe to call in the audio path.
+    /// A voice that is [leaving](Self::is_leaving) is returned too, although it already
+    /// fades out, so a caller must not give it a longer end than it has. The function is
+    /// safe to call in the audio path.
     pub fn note_off(&mut self, end: NoteEnd) -> Option<VoiceIndex> {
         let (voice, ..) = self
             .sounding()
@@ -511,7 +514,7 @@ impl Voices {
     }
 }
 
-fn is_silent(note: NoteStart) -> bool {
+pub(crate) fn is_silent(note: NoteStart) -> bool {
     note.level().number() == 0
 }
 

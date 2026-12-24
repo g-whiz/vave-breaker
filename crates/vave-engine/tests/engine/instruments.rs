@@ -1,5 +1,5 @@
 use vave_engine::{
-    BREAK_TRACKS, BREAKS, DRUM_TRACKS, InstrumentLimit, KIT, SYNTHESIZER, check_instruments,
+    DRUM_TRACKS, InstrumentLimit, KIT, SAMPLER, SAMPLER_TRACKS, SYNTHESIZER, check_instruments,
 };
 use vave_seq::TRACKS;
 
@@ -7,7 +7,7 @@ use vave_seq::TRACKS;
 fn only_so_many_tracks_play_breaks_or_drums() {
     let kinds = [
         None,
-        Some(BREAKS.kind()),
+        Some(SAMPLER.kind()),
         Some(KIT.kind()),
         Some(SYNTHESIZER.kind()),
     ];
@@ -20,8 +20,8 @@ fn only_so_many_tracks_play_breaks_or_drums() {
             choice
         });
         let count = |wanted: usize| tracks.iter().filter(|choice| **choice == wanted).count();
-        let expected = if count(1) > BREAK_TRACKS {
-            Err(InstrumentLimit::Breaks)
+        let expected = if count(1) > SAMPLER_TRACKS {
+            Err(InstrumentLimit::Samplers)
         } else if count(2) > DRUM_TRACKS {
             Err(InstrumentLimit::Drums)
         } else {

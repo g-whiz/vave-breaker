@@ -19,7 +19,7 @@ loudest sample of each part is set to -1 dBFS, so two parts of one recording los
 relative level unless the player undoes the printed gain.
 
 The rate moves by up to 2%, so that the samples fill their last block and a loop needs no
-silence. --pad keeps the rate and fills the last block with silence, for a sound that
+silence. For the breaks of the firmware, use --shaping 0.5. --pad keeps the rate and fills the last block with silence, for a sound that
 does not loop. The program prints the exact rate and the number of samples.
 
 OUTPUT must not exist, and it must not lie in a git repository that does not ignore it.

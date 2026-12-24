@@ -1,7 +1,7 @@
 use audio_codec_algorithms::decode_adpcm_ima_ms;
 use vave_dsp::{
     decoder::{DecodeError, Speed},
-    three_bit::{Decoder, Samples},
+    three_bit::{BLOCK_SAMPLES, Decoder, Samples},
 };
 
 use crate::support::{
@@ -344,5 +344,90 @@ fn a_start_after_the_last_sample_gives_silence() {
                 assert_eq!(output, [0.0; 7], "from {start} after {count}");
             }
         }
+    }
+}
+
+#[test]
+fn a_recording_is_played_as_soon_as_the_next_frame_lies_behind_its_last_sample() {
+    let data = random_blocks(3);
+    for count in [1011, 1012, 1013, 1300, 1514, 1515] {
+        let samples = first_samples(&data, count);
+        for start in [0, 504, 505, 1010, count - 1] {
+            let mut decoder = decoder(1.0);
+            decoder.start_at(start);
+            let mut left = count - start;
+            while left > 0 {
+                assert!(!decoder.has_played(&samples), "{count} {start} {left}");
+                let frames = left.min(7);
+                let mut output = vec![0.0; usize::try_from(frames).unwrap()];
+                decoder.render_samples(&samples, &mut output).unwrap();
+                left -= frames;
+            }
+            assert!(decoder.has_played(&samples), "{count} {start}");
+            decoder.render_samples(&samples, &mut [0.0; 3000]).unwrap();
+            assert!(decoder.has_played(&samples), "{count} {start}");
+        }
+    }
+}
+
+#[test]
+fn the_first_samples_play_like_a_shorter_recording() {
+    let data = random_blocks(4);
+    let samples = Samples::new(&data, 1700).unwrap();
+    for count in [1, 2, 504, 505, 506, 1009, 1010, 1011, 1515, 1516, 1699] {
+        let part = samples.first(count);
+        let shorter = first_samples(&data, count);
+        for speed in [0.7, 1.0, 3.9] {
+            let play = |samples: &Samples<'_>| {
+                let mut output = [9.0; 2600];
+                decoder(speed).render_samples(samples, &mut output).unwrap();
+                output
+            };
+            assert_eq!(play(&part), play(&shorter), "{count}");
+        }
+    }
+    for count in [1700, 1701, 2020, 2021, u32::MAX] {
+        let mut output = [[0; BLOCK_SAMPLES]; 2];
+        assert_eq!(samples.first(count).decode_block(3, &mut output[0]), 185);
+        samples.decode_block(3, &mut output[1]);
+        assert_eq!(output[0], output[1]);
+    }
+    assert_eq!(samples.first(0).decode_block(0, &mut [0; BLOCK_SAMPLES]), 0);
+}
+
+#[test]
+fn the_samples_left_fall_by_the_speed_in_each_frame() {
+    let data = random_blocks(4);
+    let samples = Samples::new(&data, 1700).unwrap();
+    for (speed, start) in [(1.0, 0), (0.5, 504), (0.625, 505), (3.25, 1011)] {
+        let mut decoder = decoder(speed);
+        decoder.start_at(start);
+        let mut expected = 1699.0 - f32::from(u16::try_from(start).unwrap());
+        for _ in 0..700 {
+            assert_eq!(decoder.samples_left(&samples), expected, "{speed}");
+            assert_eq!(decoder.has_played(&samples), expected < 0.0);
+            decoder.render_samples(&samples, &mut [0.0; 5]).unwrap();
+            expected -= 5.0 * speed;
+        }
+    }
+    let mut decoder = decoder(1.0);
+    decoder.start_at(u32::MAX);
+    assert!(decoder.samples_left(&samples) < -1e9);
+}
+
+#[test]
+fn a_decoded_block_holds_the_samples_of_the_reference_decoder() {
+    let data = random_blocks(89);
+    let samples = Samples::new(&data, 89 * 505 - 3).unwrap();
+    let expected = reference(&data);
+    for (place, expected) in expected.chunks(505).enumerate() {
+        let mut output = [0; BLOCK_SAMPLES];
+        let count = samples.decode_block(u32::try_from(place).unwrap(), &mut output);
+        assert_eq!(count, if place == 88 { 502 } else { 505 });
+        let output: Vec<f32> = output.map(|sample| f32::from(sample) / 32_768.0).into();
+        assert_eq!(output[..count], expected[..count]);
+    }
+    for block in [89, 90, u32::MAX] {
+        assert_eq!(samples.decode_block(block, &mut [0; BLOCK_SAMPLES]), 0);
     }
 }

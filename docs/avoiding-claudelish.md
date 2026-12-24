@@ -33,7 +33,7 @@ An author MUST follow these rules, because a reader who finds one habit doubts t
 | CLD-1 | Use no marker word, promotional adjective, or substitute for "is" or "has" | `The mixer serves as a powerful hub.` | The mixer sums the tracks and the send returns. |
 | CLD-2 | Write out the relation that agent shorthand compresses | `Flashing is gated on the backup.` | An agent flashes a unit only after two matching backups are stored. |
 | CLD-3 | Make a person, a program, or a component the actor | `The budget refuses a third reverb.` | A third reverb does not fit in the RAM that is left. |
-| CLD-4 | Deny no claim that nobody made | `This is not a sampler, it is an instrument.` | The break sampler plays slices of a recorded loop. |
+| CLD-4 | Deny no claim that nobody made | `This is not a sampler, it is an instrument.` | The sampler plays slices of a recorded loop. |
 | CLD-5 | Append no participle phrase of commentary | `The build failed, highlighting the need for pins.` | The build failed because the compiler version was not pinned. |
 | CLD-6 | List exactly the items that exist, not three for rhythm | `fast, light, and elegant` | uses 17 KB of RAM |
 | CLD-7 | State what is unknown plainly, and what is known with its source | `This could potentially work on CPU1.` | No source shows the FFT unit used from CPU1. |

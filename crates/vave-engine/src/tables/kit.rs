@@ -75,9 +75,6 @@ const SOUNDS: &[&str] = &[
     "Noise",
 ];
 
-/// The entries of [`SOUNDS`] without the noise.
-pub(super) const RECORDINGS: &[&str] = SOUNDS.split_at(SOUNDS.len() - 1).0;
-
 const fn tone_frequency(number: u8, name: &'static str) -> Descriptor {
     let curve = Curve::Exponential {
         min: 20.0,

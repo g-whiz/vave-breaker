@@ -201,3 +201,16 @@ fn the_state_fits_its_limit() {
     let size = size_of::<Oscillator>();
     assert!(size <= 32, "the state has {size} bytes");
 }
+
+#[test]
+fn a_phase_starts_the_same_wave_at_a_later_place() {
+    let frequency = frequency(vave_dsp::SAMPLE_RATE / 64.0);
+    for shape in [Shape::Saw, Shape::Pulse(Width::new(0.3).unwrap())] {
+        let (mut early, mut late) = ([0.0; 128], [0.0; 128]);
+        Oscillator::new(frequency).render(shape, &mut early);
+        Oscillator::with_phase(frequency, 1 << 30).render(shape, &mut late);
+        for (early, late) in early[17..].iter().zip(&late[1..]) {
+            assert!((early - late).abs() < 1e-3, "{early} {late}");
+        }
+    }
+}
