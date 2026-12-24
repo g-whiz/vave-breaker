@@ -45,7 +45,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
         |_, _, drive| {
             play(&presets::SNARE_909, 0.0, drive);
         },
-        (24, 0xbd0c_d036_fc97_c095),
+        (24, 0x9383_2638_46f2_c160),
     ),
     hit(
         "hit-hat",
@@ -80,7 +80,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
         |_, _, drive| {
             play(&presets::SNARE_909, 1.0, drive);
         },
-        (24, 0x9c35_973c_6070_d4fc),
+        (24, 0xc552_9192_0344_a52d),
     ),
     hit(
         "hit-hat-moving",

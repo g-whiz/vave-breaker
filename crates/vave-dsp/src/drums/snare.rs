@@ -3,16 +3,15 @@
 use core::mem;
 
 use super::{
-    Amount, Changes, Drive, END, Fall, FallTime, Line, Segment, Shift, Sweep, WORD, advanced, bend,
-    cut_off, limited_increment, ratio, segment_factor, shifted, smoothing, sweep_rise,
+    Amount, Changes, Drive, END, Fall, FallTime, Line, Segment, Shift, Sweep, WORD, bend, cut_off,
+    limited_increment, ratio, segment_factor, shifted, smoothing, sweep_rise,
 };
 use crate::{
-    Frequency,
+    Frequency, SteadySine, TICK_FRAMES,
     filter::{Filter, Output, Resonance},
     fm::Ratio,
     noise::Random,
-    sine,
-    unrolled::{each, each_in_pairs},
+    unrolled::each,
 };
 
 /// The machine and the sound that the constants of a [`Snare`] belong to.
@@ -255,8 +254,10 @@ pub struct Snare {
     changes: Changes,
     rates: Rates,
     segment: Segment,
+    /// The phases at the end of the segment.
     phases: [u32; 2],
-    increments: [u32; 2],
+    /// The sines of the segment. One without a level stays as it is.
+    sines: [SteadySine; 2],
     sweep: f32,
     falls: [Fall; 2],
     drive: Drive,
@@ -288,7 +289,7 @@ impl Snare {
             rates: Rates::new(constants, &settings),
             segment: Segment::NEW,
             phases: [0; 2],
-            increments: [0; 2],
+            sines: [const { SteadySine::new(0, 0) }; 2],
             sweep: 1.0,
             falls: [Fall(1.0); 2],
             drive,
@@ -398,12 +399,20 @@ impl Snare {
         self.sweep *= rates.sweep_fall;
         let end = settings.frequency.hertz();
         let hertz = end + self.sweep * (end * rates.sweep);
-        self.increments = [hertz, hertz * settings.ratio.value()].map(limited_increment);
+        let increments = [hertz, hertz * settings.ratio.value()].map(limited_increment);
 
         let ([first, second], after) = sine_levels(settings, self.drive.advance(settings.drive));
         self.levels[0].start(first * self.falls[0].advance(rates.falls[0]));
         self.levels[1].start(second * self.falls[1].advance(rates.falls[1]));
         self.after.start(after);
+        let sines = self.sines.iter_mut().zip(&mut self.phases);
+        for ((steady, phase), (increment, level)) in sines.zip(increments.iter().zip(&self.levels))
+        {
+            if !level.is_silent() {
+                *steady = SteadySine::new(*phase, *increment);
+            }
+            *phase = phase.wrapping_add(increment.wrapping_mul(TICK_FRAMES.into()));
+        }
 
         if self.noise_fall.0 == 0.0 {
             self.noise_level.start(0.0);
@@ -418,21 +427,17 @@ impl Snare {
     /// Each of the loops holds all its values in registers, which one loop for everything
     /// could not.
     fn render_sines(&mut self, output: &mut [f32]) {
-        let [increment, other_increment] = self.increments;
-        let [mut phase, other_phase] = self.phases;
         let ([mut first, mut second], mut after) = (self.levels, self.after);
-        each_in_pairs(output, |output| {
-            *output = first.advance() * sine(phase);
-            phase = phase.wrapping_add(increment);
+        let [mut sine, mut other_sine] = self.sines;
+        each(output, |output| {
+            *output = first.advance() * sine.advance();
         });
-        self.phases = [phase, advanced(other_phase, other_increment, output.len())];
         if !second.is_silent() {
-            let mut phase = other_phase;
-            each_in_pairs(output, |output| {
-                *output += second.advance() * sine(phase);
-                phase = phase.wrapping_add(other_increment);
+            each(output, |output| {
+                *output += second.advance() * other_sine.advance();
             });
         }
+        self.sines = [sine, other_sine];
         let ([smoothing, _], lean) = (self.rates.smoothing, self.constants.lean);
         if lean == 0.0 && smoothing == 0.0 {
             each(output, |output| *output = after.advance() * bend(*output));

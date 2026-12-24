@@ -198,15 +198,6 @@ fn limited_increment(hertz: f32) -> u32 {
     increment(hertz.min(Frequency::MAX.hertz()))
 }
 
-/// Returns `phase` after `frames` steps of `increment`.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "a segment has few frames, and a phase wraps around"
-)]
-const fn advanced(phase: u32, increment: u32, frames: usize) -> u32 {
-    phase.wrapping_add(increment.wrapping_mul(frames as u32))
-}
-
 /// Returns by how much a low-pass filter of the first order approaches its input in one
 /// frame, where `hertz` is its cutoff. At 0 Hz, it never moves.
 fn smoothing(hertz: f32) -> f32 {
