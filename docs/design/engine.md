@@ -1039,9 +1039,9 @@ A change of the insert runs the old and the new one for 256 frames. These figure
 | One slot, from the gate to the ring modulator | 24,704 | 41,940 |
 | Three slots at once, from three EQs to EQ, filter, and compressor | 128,038 | 162,897 |
 
-The modulation is dearer in such a block, because the patch changes too. The other figures leave out this block. The kernel `inserts` changes three slots at once and takes 164,164 with the modulation in its slowest block. The other cases come from trials with other modules in it. A change of a filter's `Type` takes 10,400 more for the length of its fade (measured in an earlier build).
+The modulation is dearer in such a block, because the patch changes too. The other figures leave out this block. The kernel `inserts` changes three slots at once and takes 163,932 with the modulation in its slowest block. The other cases come from trials with other modules in it. A change of a filter's `Type` takes 10,400 more for the length of its fade (measured in an earlier build).
 
-Section 5.5 of `docs/design/benchmark.md` lists the quiet passage as a trial beside the load, and an estimate of the worst case has to add it. The kernel `inserts` uses at most 1,100 bytes of stack.
+Section 5.5 of `docs/design/benchmark.md` lists the quiet passage as a trial beside the load, and an estimate of the worst case has to add it. The kernel `inserts` needs about 1,300 bytes of stack, by the frames of its functions in the linked image. The deepest path goes through the modulation. The path through a moving EQ takes 516 bytes below the slot.
 
 The tests turn each knob by one step of 1/128 under a sine of 55 Hz, and change every insert but the distortion into every other one under 40 and 55 Hz. The values are the loudest clicks in the measure of Section 12.1, whose limit is -48.5 dB (measured in simulation):
 
@@ -1255,7 +1255,7 @@ Neither changes the ordinary limits, and `limit_voices` stays for a limit from o
 | Fixed cost | Estimate |
 | --- | --- |
 | Three inserts and the channel of a track | 67 with the hand-made inserts of the load if their parameters move, and 62 if they rest. Section 8.1 gives the cost of each insert. |
-| Mixer, both sends, and the master chain | 225, on CPU1 |
+| Mixer, both sends, and the master chain | 226, on CPU1 |
 | Modulation of a synthesizer track with 4 voices | 43 if all connections are used, and 20 with a usual patch |
 | Kit in which no hit sounds | 6 |
 | Modulation of a drum track | 25 if LFOs of the track use all connections, and up to 55 with modulators of the voices |
@@ -1418,11 +1418,11 @@ The table takes the slowest block of each planned load with division A and press
 
 | Load | Left on CPU0 | Voices that go | Left on CPU1 | Voices that go |
 | --- | --- | --- | --- | --- |
-| `song-busy` with a usual patch | 18 | 0 | 16 | 0 |
-| `song-busy` with every parameter moving | -33 | 2 | -84 | 3 of 8 |
-| `song-breaks` | -59 | 3 | -166 | 5 of 8 |
-| `song-slowest` | -135 | 5 of 8 | -166 | 5 of 8 |
-| `song-synthesizers` | -135 | 5 of 8 | -14 | 1 of 8 |
+| `song-busy` with a usual patch | 18 | 0 | 15 | 0 |
+| `song-busy` with every parameter moving | -33 | 2 | -85 | 3 of 8 |
+| `song-breaks` | -59 | 3 | -167 | 5 of 8 |
+| `song-slowest` | -135 | 5 of 8 | -167 | 5 of 8 |
+| `song-synthesizers` | -135 | 5 of 8 | -15 | 1 of 8 |
 
 With 44% of a block for CPU0 in place of 40%, 37 more are left there. On CPU0, `song-busy` then loses no voice, `song-breaks` 1, and `song-slowest` 4.
 
@@ -1430,14 +1430,14 @@ An ordinary song has fewer voices than `song-busy` and does not start all of the
 
 #### What It Cannot Solve
 
-Stealing frees only voices. On CPU1, 225 for the mixer and 134 for the inserts and channels of two tracks are fixed if the parameters move, which is 48% of its limit. On CPU0, 134 are fixed, which is 36%. These costs also stay:
+Stealing frees only voices. On CPU1, 226 for the mixer and 134 for the inserts and channels of two tracks are fixed if the parameters move, which is 48% of its limit. On CPU0, 134 are fixed, which is 36%. These costs also stay:
 
 - The modulation. If all connections are used, two synthesizer tracks take 86 for it.
 - A change of an insert, which adds up to 34 for each slot, from an EQ to a compressor (Section 8.1), and a movement of the reverb decay.
 - The sequencer, whose cost on the unit is unknown, and cache misses.
 - Inserts that cost more than the hand-made ones of the load, such as several EQs on one track.
 
-One new voice on each track, with all connections in use, brings CPU0 to 284 and, with two synthesizers there, CPU1 to 509. This exceeds the budgets of pressure 2 and 3 on CPU0 and of pressure 3 on CPU1. The plan then keeps these voices and exceeds the budget. If blocks are still late at that point, only a limit on the modules of a project or a longer control tick helps (OD-51).
+One new voice on each track, with all connections in use, brings CPU0 to 284 and, with two synthesizers there, CPU1 to 510. This exceeds the budgets of pressure 2 and 3 on CPU0 and of pressure 3 on CPU1. The plan then keeps these voices and exceeds the budget. If blocks are still late at that point, only a limit on the modules of a project or a longer control tick helps (OD-51).
 
 ### 10.2. Errors
 
@@ -1503,7 +1503,7 @@ The limits leave room for what exists. These depths include every function below
 | `Kit::render`, with the frame of the kernels `kit-*`, into which the compiler puts it | 1,168 |
 | The function of the kernel `synthesizer` that creates a synthesizer | 1,648 |
 
-`vave-dsp-check` uses up to 4,800 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,164 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
+`vave-dsp-check` uses up to 4,840 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,164 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
 
 No check measures the engine alone. `just check-device-stack-depth` covers its calls on CPU0 once the firmware contains it.
 
