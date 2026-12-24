@@ -5,7 +5,7 @@ use vave_mod::{
 };
 use vave_seq::{
     CLIP_NOTES, CLIP_STEPS, ClipId, ClipIndex, ClipSettings, ClipStep, Edit, Key, LANE_PAGES,
-    LaneSettings, NOTE_CHUNKS, NOTES_PER_CHUNK, Note, OCTAVE, PhantomStep, Repeats, STEP_NOTES,
+    LaneSettings, NOTE_CHUNKS, NOTES_PER_CHUNK, Note, OCTAVE, PhantomStep, STEP_NOTES,
     STEPS_PER_PAGE, SceneIndex, StepCount, TRACKS, Tempo, TrackIndex, Tuning, TuningOffset,
     UserTuningIndex,
 };
@@ -572,9 +572,6 @@ impl Reader<'_> {
                 return Err(self.input.error(LoadFault::StepFull));
             }
             last = Some(order);
-            if note.micro_timing() != 0 || note.repeats() != Repeats::ONCE {
-                return Err(self.input.error(LoadFault::LaterFeature));
-            }
             self.edit(&Edit::Note(clip, note), LoadFault::StepFull)?;
         }
         Ok(())

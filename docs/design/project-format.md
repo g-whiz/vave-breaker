@@ -82,8 +82,7 @@ A project whose recording is missing still loads (proposal). This crate does not
 
 | Feature | Place in the format |
 | --- | --- |
-| Micro-timing, note repeats | Fields of the 12 bytes of a note. Only the neutral value is accepted until the sequencer plays them (Section 9 of `docs/design/sequencer.md`). |
-| Seed that is not frozen (OD-40) | A field of the settings, under the same rule |
+| Seed that is not frozen (OD-40) | A field of the settings. Only the value for a frozen seed is accepted until the sequencer draws new ones (Section 9 of `docs/design/sequencer.md`). |
 | Other note effects (OD-25, OD-26, OD-33) | New parameter numbers in the note effects of the track, or a new kind for drums and breaks |
 | Adjustable glide curve (OD-47), sidechain source (OD-9, OD-44), time-stretch (OD-11) | New parameter numbers |
 | FM, wavetable, and physical modelling (OD-13, OD-57), other inserts and filters (OD-7, OD-8) | New kinds in the catalogue |
@@ -303,7 +302,7 @@ The alternative of decoding straight into the open project needs no scratch memo
 | Chop | The instrument of the track plays chops, by its entry in the catalogue. The number is 0 to 15, the recording below 64, and the end at least 256 samples after the start. |
 | Lane | The parameter exists and is not `Fixed`, and no other lane of the clip moves it. `Song` does not check the first two, so this crate does. |
 | Pools | All clips together take at most 64 note chunks and 64 lane pages. A clip with n notes takes n / 8 chunks, rounded up. A lane takes a page for each group of 16 steps with a value. |
-| Later features | Micro-timing, repeats, and the seed mode have their neutral values: 0, `Repeats::ONCE`, and frozen |
+| Later features | The seed mode has its neutral value, which is frozen |
 
 A parameter that the project does not name takes its default. Every loop is bounded by the length of the body, which is at most 15,872 bytes, or by a count of `vave-seq` or `vave-mod`. No function allocates, recurses, or panics.
 

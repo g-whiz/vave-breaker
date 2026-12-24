@@ -1,6 +1,5 @@
 use vave_mod::{Descriptor, ModuleDescriptor, ModuleKind, Patch};
 use vave_project::{Catalogue, LoadError, LoadFault, ModuleLists, Project, StoredCopy};
-use vave_seq::{RepeatLevel, Repeats};
 
 use crate::{
     projects::typical,
@@ -413,14 +412,4 @@ fn lanes_that_cannot_move_their_parameter_are_refused() {
     assert_eq!(after_filter(0x14, &fixed), LoadFault::RefusedLane);
     let twice = clip(&[], &[lane(0, 1, 2), lane(4, 1, 2)]);
     assert_eq!(after_filter(0x14, &twice), LoadFault::RefusedLane);
-}
-
-#[test]
-fn values_of_later_features_are_refused() {
-    let plain = crate::projects::note(0, 60);
-    let repeats = Repeats::new(2, RepeatLevel::Stays).unwrap();
-    for note in [plain.with_micro_timing(-1), plain.with_repeats(repeats)] {
-        let clip = clip(&[note.to_bytes()], &[]);
-        assert_fault(0x14, &clip, LoadFault::LaterFeature, 6);
-    }
 }

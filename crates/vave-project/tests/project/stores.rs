@@ -7,13 +7,13 @@ use vave_project::{
     Store,
 };
 
-use vave_seq::{Edit, LaneSettings, Note, PhantomStep, RepeatLevel, Repeats};
+use vave_seq::{Edit, LaneSettings, PhantomStep};
 
 use crate::{
     compare::assert_same,
     flash::{CONFIRMATION, Fault, Unit, slot},
     modules::{CATALOGUE, FILTER, SAMPLER},
-    projects::{add_module, clip, edit, largest, note, typical},
+    projects::{add_module, clip, edit, largest, typical},
     raw::{BODY, Image, body_of, correct, crc},
 };
 
@@ -140,12 +140,6 @@ fn a_finished_save_writes_nothing_more() {
 
 /// Projects that `Project` can hold and no load takes, each with the fault.
 fn refused_projects() -> Vec<(LoadFault, Project)> {
-    let with_note = |note: Note| {
-        let mut project = named("Refused");
-        edit(&mut project, Edit::Note(clip(1, 2), note));
-        project
-    };
-    let repeats = Repeats::new(2, RepeatLevel::Stays).unwrap();
     let mut fixed = named("Refused");
     let insert = Place::Insert(InsertIndex::new(0).unwrap());
     add_module(&mut fixed, 0, insert, &FILTER);
@@ -160,14 +154,6 @@ fn refused_projects() -> Vec<(LoadFault, Project)> {
         add_module(&mut twice, on, Place::Instrument, &SAMPLER);
     }
     vec![
-        (
-            LoadFault::LaterFeature,
-            with_note(note(0, 60).with_micro_timing(1)),
-        ),
-        (
-            LoadFault::LaterFeature,
-            with_note(note(0, 60).with_repeats(repeats)),
-        ),
         (LoadFault::RefusedLane, fixed),
         (LoadFault::UnknownModule, unknown),
         (LoadFault::TooManyTracks, twice),
