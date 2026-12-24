@@ -151,7 +151,7 @@ The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (
 | `Patch` of each track | 4 x 944 | 3,776 |
 | Content of a project, in RAM | | 13,984 |
 | Held, sounding, and waiting notes, effect state, pitches for glide, returned modulation | 4 x (16 x 12 + 16 x 12 + 48 x 24 + 128 + 2 x 4 x 4 + 36 x 4) | 7,360 |
-| The movement that each lane makes, a count of the edits of each clip, and one of the new modules of each track | 4 x 8 x 24 + 16 x 2 + 4 x 4 | 816 |
+| The movement that each lane makes, a count of the edits of each clip, and one of the replaced and removed modules of each track | 4 x 8 x 24 + 16 x 2 + 4 x 4 | 816 |
 | Arriving notes, external clock | 32 x 12 + 128 | 512 |
 | Output of a block | Section 3.5 | 3,728 |
 | History for the undo (Section 6.3) | 256 x 16 + 60 | 4,156 |
@@ -243,7 +243,7 @@ Three ways to go back were compared. The RAM is calculated. The cycles come from
 
 | | Old values in a ring | Copy of the affected clip | Copy of the song |
 | --- | --- | --- | --- |
-| RAM for one step | 16 bytes for each changed note or value | 372 bytes for a clip with 16 notes and 2 lanes of 8 values, 2,676 for the largest | 10,240 bytes, and 14,016 with the patches |
+| RAM for one step | 16 bytes for each changed note or value | 372 bytes for a clip with 16 notes and 2 lanes of 8 values, 2,676 for the largest | 10,256 bytes, and 14,032 with the patches |
 | Steps in 4 KiB | 256 with one change each | 11 of the smaller clips, 1 of the largest | None |
 | Time to record | 23,000 cycles for a note in a full clip while the step is short | About 7,000 cycles at the start of a step (estimate) | 25,700 cycles at the start of a step |
 | Time to go back | 4,800 cycles for one note, and 227,000 for the fullest clip | About 7,000 cycles (estimate) | 25,700 cycles |
@@ -305,7 +305,7 @@ An undo or a redo is one call, and the song changes as a whole between two block
 
 - Expensive calls are an undo, a redo, `end_step`, and the edits that clear a clip, remove a lane, or split a note. All others are cheap.
 - All calls for the song wait in one queue and run in the order of the gestures. Later edits, undos, and redos wait behind an expensive call, and none overtakes it.
-- Before each `next_block`, the interface runs calls from the queue until it has run one expensive or four cheap ones.
+- Before each `next_block`, the interface runs calls from the queue until it has run one expensive or four cheap ones. At most, that is three cheap calls and one expensive one, or 56% of a block. M5 also has to measure how much a quiet block leaves free.
 - An expensive call waits for a quiet block. That is one for which the firmware passes no launch, start, stop, or change of the tempo or the swing, and at most 8 live notes. The interface knows this before the block, because it passes all of these itself.
 - The wait ends 8 blocks, or 23 ms, after the call entered the queue. From then on, it runs as soon as it is the first one. In the worst block, both together then need more than a whole block, which only the lead of CPU0 over the output can cover. M5 has to show how long that lead is.
 
@@ -323,9 +323,9 @@ Some changes cannot be undone. A new module, or a modulator of another kind, rem
 
 The crate empties the history, because the user sees no difference. A border becomes useful only if the change can itself be undone later, and then it is an ordinary step.
 
-A new module does this only if a lane depends on it, which means that a clip loses a lane, or that an undo or a redo could bring back a lane of that track. Otherwise, all steps stay.
+A new module does this only if a lane depends on it, which means that a clip loses a lane, or that an undo or a redo could bring back a lane of that track. Otherwise, all steps stay, as they do after a module for an empty place, because `Project` refuses a lane whose parameter no module has.
 
-`Song` counts its changes, and the history compares the count. If a change went past the history, it empties itself. This covers a load, which begins with `Edit::Reset`, and any mistake of the firmware. An edit without an effect and a changed value in a patch do not count. `Song` also counts the new modules of each track, and after one, the history looks through its entries for a lane. A program that puts another `Project` in the place of the old one calls `clear`. Saving keeps the history.
+`Song` counts its changes, and the history compares the count. If a change went past the history, it empties itself. This covers a load, which begins with `Edit::Reset`, and any mistake of the firmware. An edit without an effect and a changed value in a patch do not count. `Song` also counts the modules that each track loses or replaces, and after one, the history looks through its entries for a lane. A program that puts another `Project` in the place of the old one calls `clear`. Saving keeps the history.
 
 Edits outside the sequencer are the values and modules of a `Patch`, the chops, and the mixer:
 

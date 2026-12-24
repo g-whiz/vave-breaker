@@ -396,6 +396,7 @@ impl Song {
                 if let Some(clip) = clip_mut(&mut self.clips, id) {
                     clip.settings = settings;
                 }
+                self.revise(id);
             }
             Entry::Launch(scene, track, launch) => {
                 if let Some(entry) = self

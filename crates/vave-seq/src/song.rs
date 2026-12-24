@@ -112,6 +112,9 @@ pub enum EditError {
     NoLane,
     /// Another lane of the clip moves the parameter.
     AlreadyAutomated,
+    /// No module of the track has the parameter. Only a caller that knows the sound
+    /// can find this.
+    NoParameter,
 }
 
 impl core::fmt::Display for EditError {
@@ -124,6 +127,7 @@ impl core::fmt::Display for EditError {
             Self::LanePoolFull => "no room for automation in the song",
             Self::NoLane => "no such lane",
             Self::AlreadyAutomated => "parameter already has a lane",
+            Self::NoParameter => "no such parameter",
         })
     }
 }
@@ -167,7 +171,7 @@ pub struct Song {
     revisions: [[u16; CLIPS]; TRACKS],
     /// How often anything has changed that a history describes.
     changes: u32,
-    /// How often each track has got another module or modulator.
+    /// How often each track has lost or replaced a module or modulator.
     module_changes: [u32; TRACKS],
 }
 
@@ -199,6 +203,10 @@ impl Song {
     }
 
     /// Applies a change.
+    ///
+    /// The song does not know the sound, so it accepts a lane for a parameter that no
+    /// module of the track has. The caller has to refuse such a lane, because an undo
+    /// could otherwise bring it back after a new module has taken the parameter.
     ///
     /// The function has a bounded cost and is safe to call in the audio path.
     ///
@@ -303,12 +311,13 @@ impl Song {
             }
             _ => None,
         };
+        let had_module = place.is_some_and(|place| patch.module(place).is_some());
         patch.apply(change)?;
         if let Some(place) = place {
             if self.remove_lanes(track, place) {
                 self.count_change();
             }
-            if let Some(changes) = self.module_changes.get_mut(track.position()) {
+            if had_module && let Some(changes) = self.module_changes.get_mut(track.position()) {
                 *changes = changes.wrapping_add(1);
             }
         }

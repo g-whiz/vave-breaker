@@ -944,6 +944,44 @@ fn a_new_module_empties_the_history_only_if_a_lane_depends_on_it() {
 }
 
 #[test]
+fn a_module_in_another_place_empties_the_history_only_if_it_replaces_one() {
+    let lfo = Some(Modulator::new(ModulatorKind::Lfo, Scope::Track));
+    let [first, second] = [0, 1].map(|slot| SlotIndex::new(slot).unwrap());
+    let run = |is_present: bool, is_replaced: bool| {
+        let (mut song, mut history) = (Song::new(), History::new());
+        let mut patch = Patch::new();
+        patch.apply(&PatchChange::Slot(first, lfo)).unwrap();
+        if is_replaced {
+            patch.apply(&PatchChange::Slot(second, lfo)).unwrap();
+        }
+        let rate = patch.parameter(Place::Slot(first), 1).unwrap();
+        let settings = LaneSettings::new(rate, Interpolation::Linear, PhantomStep::Wrap);
+        let clip = id(1, 0);
+        let add = Edit::Lane(clip, lane(0), Some(settings));
+        history.apply(&mut song, &add).unwrap();
+        history.end_step(&song);
+        if !is_present {
+            let remove = Edit::Lane(clip, lane(0), None);
+            history.apply(&mut song, &remove).unwrap();
+            history.end_step(&song);
+        }
+        let steps = Some(Modulator::new(ModulatorKind::Steps, Scope::Track));
+        song.change_patch(track(1), &mut patch, &PatchChange::Slot(second, steps))
+            .unwrap();
+        let is_kept = history.undo(&mut song, Other::value).is_some();
+        assert_eq!(
+            song.clip(clip).lane(lane(0)).is_some(),
+            is_present != is_kept
+        );
+        is_kept
+    };
+    assert!(run(true, true));
+    assert!(run(true, false));
+    assert!(run(false, false));
+    assert!(!run(false, true));
+}
+
+#[test]
 fn the_caller_gets_its_own_values_back() {
     let mut model = Model::new(Song::new());
     model.change_other(7, 1);

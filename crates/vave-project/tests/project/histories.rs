@@ -65,6 +65,42 @@ fn a_refused_edit_leaves_the_project_and_the_history() {
     assert!(project.redo(&mut history, Other::value).is_some());
 }
 
+#[test]
+fn an_undo_brings_back_no_lane_of_a_parameter_that_was_missing() {
+    let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Track);
+    let add = PatchChange::Slot(slot(0), Some(lfo));
+    let mut other = Project::new();
+    change(&mut other, 2, add);
+    let rate = other.patches()[2]
+        .parameter(Place::Slot(slot(0)), 1)
+        .unwrap();
+    let settings = LaneSettings::new(rate, Interpolation::Linear, PhantomStep::Wrap);
+    let index = LaneIndex::new(0).unwrap();
+    let lane = Edit::Lane(clip(2, 0), index, Some(settings));
+
+    let (mut project, mut history) = (Project::new(), History::new());
+    change(&mut project, 1, add);
+    let refused = Err(EditError::NoParameter);
+    assert_eq!(project.edit_song(&lane), refused);
+    let refused = refused.map_err(HistoryError::Edit);
+    assert_eq!(project.edit_song_in(&mut history, &lane), refused);
+    assert_same(&project, &{
+        let mut project = Project::new();
+        change(&mut project, 1, add);
+        project
+    });
+
+    change(&mut project, 2, add);
+    assert_eq!(project.undo(&mut history, Other::value), None);
+    project.edit_song_in(&mut history, &lane).unwrap();
+    let remove = Edit::Lane(clip(2, 0), index, None);
+    history.end_step(project.song());
+    project.edit_song_in(&mut history, &remove).unwrap();
+    change(&mut project, 2, PatchChange::Slot(slot(1), Some(lfo)));
+    assert!(project.undo(&mut history, Other::value).is_some());
+    assert!(project.song().clip(clip(2, 0)).lane(index).is_some());
+}
+
 type Make<'a> = &'a dyn Fn(&mut Project);
 
 #[test]
