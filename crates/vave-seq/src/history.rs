@@ -299,14 +299,13 @@ impl History {
     }
 
     /// Adds an entry to the present step, which must have room for it. Forgets the
-    /// undone steps, and the oldest one if the ring is full.
+    /// undone steps, and the oldest entry if the ring is full. The rest of its step
+    /// then has no start, so undo never reaches it.
     fn push(&mut self, entry: Entry) {
         self.undone = 0;
         if self.done == ENTRIES {
-            let next = (1..self.done).find(|offset| self.is_start(*offset));
-            let length = next.unwrap_or(self.done);
-            self.oldest = self.position(length);
-            self.done -= length;
+            self.oldest = self.position(1);
+            self.done -= 1;
         }
         let position = self.position(self.done);
         if let Some(place) = self.entries.get_mut(usize::from(position)) {

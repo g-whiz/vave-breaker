@@ -2,7 +2,10 @@ extern crate alloc;
 
 use alloc::collections::BTreeMap;
 
-use vave_mod::{Interpolation, LaneIndex, Norm, ParameterIndex, Patch, PatchChange, Place};
+use vave_mod::{
+    Interpolation, LaneIndex, Modulator, ModulatorKind, Norm, ParameterIndex, Patch, PatchChange,
+    Place, Scope, SlotIndex,
+};
 use vave_seq::{
     CLIP_NOTES, Changed, ClipId, ClipIndex, ClipSettings, ClipStep, ClipSwing, Edit, EditError,
     History, Key, LaneSettings, Launch, Level, MELODIC_EFFECTS, Mode, Note, NoteLength, NoteNumber,
@@ -649,6 +652,117 @@ fn a_step_holds_256_notes() {
     }
     assert!(history.undo(&mut song, Other::value).is_some());
     assert_eq!(Snapshot::new(&song), before);
+}
+
+#[test]
+fn a_clear_that_starts_a_new_step_keeps_the_notes_that_the_old_step_has() {
+    let (mut song, mut history) = (full_song(), History::new());
+    let louder = |place: u8| {
+        let note = note(place % 64, 100, place / 64);
+        note.with_level(Level::new(9).unwrap())
+    };
+    for (on, count) in [(0, 100), (1, 128)] {
+        for place in 0..count {
+            let edit = Edit::Note(id(on, 0), louder(place));
+            history.apply(&mut song, &edit).unwrap();
+        }
+    }
+    let before = Snapshot::new(&song);
+    history.apply(&mut song, &Edit::Clear(id(0, 0))).unwrap();
+    assert!(history.undo(&mut song, Other::value).is_some());
+    assert_eq!(Snapshot::new(&song), before);
+    assert_eq!(history.undo(&mut song, Other::value), None);
+}
+
+#[test]
+fn notes_come_back_from_the_last_to_the_first_into_a_pool_that_is_almost_full() {
+    let (mut song, mut history) = (full_song(), History::new());
+    let before = Snapshot::new(&song);
+    let notes: Vec<Note> = song.clip(id(0, 0)).notes().collect();
+    for note in notes.iter().skip(112).rev() {
+        let edit = Edit::RemoveNote(id(0, 0), note.step(), note.pitch());
+        history.apply(&mut song, &edit).unwrap();
+    }
+    for number in 0..8 {
+        let edit = Edit::Note(id(0, 1), note(number, 100, 0));
+        history.apply(&mut song, &edit).unwrap();
+    }
+    let after = Snapshot::new(&song);
+    assert_eq!(song.free_note_chunks(), 1);
+    assert!(history.undo(&mut song, Other::value).is_some());
+    assert_eq!(Snapshot::new(&song), before);
+    assert!(history.redo(&mut song, Other::value).is_some());
+    assert_eq!(Snapshot::new(&song), after);
+}
+
+#[test]
+fn a_playing_lane_follows_an_undo_of_its_settings_and_of_the_clip() {
+    let clip = id(0, 0);
+    let steps = StepCount::new(12).unwrap();
+    let shorter = ClipSettings::new(steps, StepLength::Sixteenth, ClipSwing::Follows);
+    let edits = |settings: LaneSettings| {
+        let held = LaneSettings::new(
+            settings.parameter(),
+            Interpolation::Hold,
+            settings.phantom_step(),
+        );
+        [
+            Edit::Lane(clip, lane(0), Some(held)),
+            Edit::Settings(clip, shorter),
+            Edit::Value(clip, lane(0), step(8), Some(value(30_000))),
+        ]
+    };
+    for number in 0..3 {
+        let (mut first, mut second) = (Stage::new(), Stage::new());
+        let mut history = History::new();
+        let slot = SlotIndex::new(0).unwrap();
+        let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Track);
+        for stage in [&mut first, &mut second] {
+            let change = PatchChange::Slot(slot, Some(lfo));
+            stage.patches[0].apply(&change).unwrap();
+        }
+        let parameter = first.patches[0].parameter(Place::Slot(slot), 1).unwrap();
+        let settings = LaneSettings::new(parameter, Interpolation::Linear, PhantomStep::Wrap);
+        for stage in [&mut first, &mut second] {
+            stage.edit(Edit::Lane(clip, lane(0), Some(settings)));
+            for (on_step, amount) in [(0, 0), (15, 32_768)] {
+                let edit = Edit::Value(clip, lane(0), step(on_step), Some(value(amount)));
+                stage.edit(edit);
+            }
+            stage.play(1);
+            stage.blocks(200);
+        }
+        let old = second.song.clone();
+        let edit = edits(settings)[number];
+        history.apply(&mut first.song, &edit).unwrap();
+        second.edit(edit);
+        assert_eq!(first.blocks(20), second.blocks(20));
+        history.undo(&mut first.song, Other::value).unwrap();
+        second.song = old;
+        let played = first.blocks(100);
+        assert_ne!(played[0].segments, []);
+        assert_eq!(played, second.blocks(100));
+    }
+}
+
+#[test]
+fn a_lane_takes_room_only_for_the_steps_with_values() {
+    let (mut song, mut history) = (Song::new(), History::new());
+    let clip = id(0, 0);
+    for _ in 0..64 {
+        for edit in [
+            Edit::Lane(clip, lane(0), Some(lane_settings(3))),
+            Edit::Value(clip, lane(0), step(40), Some(value(5))),
+        ] {
+            history.apply(&mut song, &edit).unwrap();
+        }
+        history.end_step(&song);
+        let remove = Edit::Lane(clip, lane(0), None);
+        history.apply(&mut song, &remove).unwrap();
+        history.end_step(&song);
+    }
+    let undone = core::iter::from_fn(|| history.undo(&mut song, Other::value));
+    assert_eq!(undone.count(), 128);
 }
 
 #[test]
