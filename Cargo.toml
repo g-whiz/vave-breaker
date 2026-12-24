@@ -45,6 +45,15 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 
+[profile.firmware.package.vave-dsp]
+opt-level = 3
+
+[profile.firmware.package.vave-engine]
+opt-level = 3
+
+[profile.firmware.package.vave-mod]
+opt-level = 3
+
 [profile.test.package.vave-dsp]
 opt-level = 3
 

@@ -65,6 +65,8 @@ pub struct Filter {
     /// The tangent of half the angle that the cutoff turns in one sample, and the
     /// damping 1/Q.
     shape: Ramps<2, TICK_FRAMES>,
+    /// The parameters from which the targets of `shape` come.
+    parameters: (Cutoff, Resonance),
     output: OutputFade,
     states: [[f32; 2]; 2],
 }
@@ -75,6 +77,7 @@ impl Filter {
     pub fn new(output: Output, cutoff: Cutoff, resonance: Resonance) -> Self {
         Self {
             shape: Ramps::new(shape(cutoff, resonance)),
+            parameters: (cutoff, resonance),
             output: OutputFade::new(output),
             states: [[0.0; 2]; 2],
         }
@@ -88,7 +91,10 @@ impl Filter {
     /// time waits until it is over, and then only the newest one counts. None of this
     /// clicks. The function is safe to call in the audio path.
     pub fn set(&mut self, output: Output, cutoff: Cutoff, resonance: Resonance) {
-        self.shape.set_target(shape(cutoff, resonance));
+        if (cutoff, resonance) != self.parameters {
+            self.shape.set_target(shape(cutoff, resonance));
+            self.parameters = (cutoff, resonance);
+        }
         self.output.wanted = output;
     }
 

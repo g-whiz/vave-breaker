@@ -14,8 +14,8 @@ use crate::{
 /// One of the places of a track for an insert effect.
 ///
 /// The slot follows the patch of the track. When the patch gets another kind of effect, or
-/// `On` or the `Type` of a filter changes, the old and the new effect process the same
-/// signal, and the output moves from one to the other over [`Crossfade::FRAMES`] frames. The old effect keeps the
+/// `On` changes, the old and the new effect process the same signal, and the output moves
+/// from one to the other over [`Crossfade::FRAMES`] frames. The old effect keeps the
 /// parameters that it had. A change during this time waits until it is over, and then only
 /// the newest one counts. An effect that is off costs nothing.
 ///
@@ -91,7 +91,7 @@ impl InsertSlot {
         if !self.is_started {
             self.is_started = true;
             self.present = Insert::new(wanted, context, Place::Insert(self.index));
-        } else if self.present.goes_on(wanted, context) {
+        } else if self.present.is(wanted) {
             self.present.set(context);
         } else if self.leaving.is_none() {
             let next = Insert::new(wanted, context, Place::Insert(self.index));

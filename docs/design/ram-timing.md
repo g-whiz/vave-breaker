@@ -30,7 +30,7 @@ The present program has the same cases and newer kernels. A replaced drum hit no
 
 - case: One thing that the program times. The table `vave_ram_timing::CASES` lists them, and each has a command of its own.
 - sample: One timed run of a case. A case takes at most 32 samples.
-- level: `s`, which builds everything as in the firmware, or `3`, which builds `vave-dsp` and `vave-mod` with `opt-level = 3` and the rest as before. The estimates of the loads mean the same by 3. The first version of the program had everything at 3. Each level is a program of its own.
+- level: `3`, which builds everything as in the firmware, with the sound engine at `opt-level = 3` and the rest at `"s"`, or `s`, which builds everything at `"s"`. The estimates of the loads mean the same by 3. The first version of the program had everything at 3. Each level is a program of its own.
 - counter: The cycle counter of CPU0 at `0x01EEE218`.
 - timer: TIMER4, which counts a quarter of the 24 MHz crystal here, so 6 MHz.
 - estimate: The low, the high, and the calibrated cost that the emulator runner computes for the same program, as `just device-cost` does (Section 5.5 of `docs/design/benchmark.md`).
@@ -188,7 +188,7 @@ The remaining risk is a hang, which costs a person one use of the power switch.
 
 ## 12. Operational Considerations
 
-The crate has no Cargo features. The library builds for the host and for `pi32v2-none`, and the program `ram-timing` does work only on the second. `scripts/ram-timing-build` sets the level of `vave-dsp` and `vave-mod` on the command line of Cargo, so the profile of the firmware and the hashes of the recovery core stay as they are.
+The crate has no Cargo features. The library builds for the host and for `pi32v2-none`, and the program `ram-timing` does work only on the second. For the level `s`, `scripts/ram-timing-build` lowers that of the sound engine on the command line of Cargo, so the profile of the firmware and the hashes of the recovery core stay as they are.
 
 | Message of the recipe | Meaning and recovery |
 | --- | --- |

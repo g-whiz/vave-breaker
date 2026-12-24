@@ -42,7 +42,7 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 
 ## 3. Owner Decisions
 
-The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-18, OD-32, and OD-43, which date from 2026-12-23, and OD-90 to OD-93, which date from 2026-12-24.
+The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-18, OD-32, and OD-43, which date from 2026-12-23, and OD-90 to OD-95, which date from 2026-12-24.
 
 | Decision | Subject | Content |
 | --- | --- | --- |
@@ -115,6 +115,8 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the pres
 | OD-91 | Chops of a sampler | 16 for each track, one for each white key. The chops of one track may come from different breaks: "Yes, mix breaks". The user sets them by hand: "When chopping a break, I'll set the start point graphically from the waveform, then fine-tune it" (spelling corrected). |
 | OD-92 | Start and end of a chop | Each chop has both. The owner asked for an editor that "lets you edit chop start and end, and also to change the break source" (spelling corrected). An earlier answer was that a chop stops at the next start point. |
 | OD-93 | Drum models | The drum kit has separate models for the drums of the Roland TR-808 and TR-909, beside the tone of OD-12 and the noise of OD-63. The owner accepted their sound: "The new 808 and 909s sound very good". The hi-hats and cymbals of the 909 stay recordings, and the LinnDrum is next in priority. The paragraphs after this table quote the owner. |
+| OD-94 | Voices under overload | A direction and not a decision on details: "If we're running into computing power constraints under extreme conditions, rather than ordinary conditions, consider the idea of using a voice stealing scheme where the least recently triggered voice is just cancelled and swapped out for anyone." Section 10.1 of `docs/design/engine.md` proposes the details. |
+| OD-95 | Last voice of a track | Under overload, the last voice that still sounds on a track goes last: "Yes, last on the track." Section 10.1 of `docs/design/engine.md` proposes what this means for chords, held notes, and releases. |
 
 The owner was also offered four as the number of connections, inserts, and drum hits, and did not choose it. The 32 connections (OD-43), 3 inserts (OD-6), and 8 configurable hits (OD-12) therefore stay.
 
@@ -139,6 +141,17 @@ About the first set of these cuts, the owner said on 2026-12-24: "loops are smoo
 For OD-93, the owner compared a first set of sounds from the FM tone and noise with recordings of both machines. On 2026-12-24 they said: "some of the 808 sounds are quite off. consider: could we use several different synthesis engines for different drum hits (e.g. kicks vs snares vs cymbals)? is there compute budget for more accurate emulation of the 808 and 909?" They added that otherwise fewer recordings and better 808 and 909 drums may be the better choice.
 
 About the recordings they said on the same day: "cymbal samples for the 909 sounds good. linndrum takes priority after 808 and 909." After hearing the models beside the originals, they said: "The new 808 and 909s sound very good". This accepts the use of separate models. The owner was also asked whether the 808 clap, closed hi-hat, and cymbal should be recordings, and named no exception. That all three are therefore synthesized is an agent's reading and not a decision. Sections 4.3.1 to 4.3.4 of `docs/design/engine.md` propose the design.
+
+For OD-94, the owner compared three ways to end a stolen synthesizer voice on 2026-12-24, in blind files. In each file, one take ends the voices in the ring-down of OD-62, one with a hard cut, and one with a fade over 256 frames, which lets the old voice go on under the new note:
+
+| File | Sound | Take 1 | Take 2 | Take 3 |
+| --- | --- | --- | --- | --- |
+| 1 | Loud low saw through a dark filter | Ring-down | Fade | Hard cut |
+| 2 | Two loud low saws through an open filter | Fade | Ring-down | Hard cut |
+| 3 | Pad chords that lose their oldest note | Ring-down | Hard cut | Fade |
+| 4 | Line in which each pluck is stolen by the next one | Ring-down | Hard cut | Fade |
+
+They said: "1: take 3 clicks / 2: 3 clicks / 3: maybe 2 clicks. Not super clear / 4: no clicks, last take sounds louder". An agent reads the answers for files 2 and 3 as takes 3 and 2. The takes that click are then the hard cut each time, and the owner named no fault of the ring-down. The louder take of file 4 is the fade. Its peak is 0.15 dB higher, and its mean level is the same (measured). The owner judged the sound and did not choose a method. Section 10.1 of `docs/design/engine.md` gives the choice of this project.
 
 `docs/design/project-format.md` proposes the details of OD-58 to OD-61. `docs/design/sequencer.md` proposes the details of OD-40 and OD-41 in its Section 4, and those of OD-45 in its Section 8. PROP-18 proposes what happens to a fifth hit (OD-50) and how the replaced hit ends (OD-62). Sections 4.3 and 7.2 of `docs/design/engine.md` propose the details of OD-63, such as the seed and the level of the noise, the choke groups, and all ranges and defaults.
 
@@ -405,6 +418,6 @@ The firmware has no network function. It leaves the radio off (proposal), so an 
 
 ## 12. Operational Considerations
 
-- Overload: the audio path drops voices when the load of the last blocks is high (Section 10.1 of `docs/design/engine.md`), and the missed blocks are counted and logged.
+- Overload: a voice ends before a new note would exceed the budget of its core, and the budget of a core falls after a block that took more than its limit (Section 10.1 of `docs/design/engine.md`, a proposal). The missed blocks are counted and logged.
 - Crash: the watchdog resets the unit, and repeated failed boots put it into download mode (Section 9.1 of `docs/design/device-access.md`).
 - Loudness: output starts muted, rises by a ramp, and passes the limiter.

@@ -432,15 +432,24 @@ impl Project {
     /// Changes the clips, the scenes, the tunings, or the seed, without an undo. A
     /// [`History`] of the project then forgets its steps at its next call.
     ///
-    /// The song does not know the sound, so it accepts a lane for a parameter that no
-    /// module of the track has. Only a save refuses such a project.
-    ///
     /// # Errors
     ///
-    /// Returns the reason why the song refuses the edit, which leaves the project as it
-    /// was.
+    /// Returns [`EditError::NoParameter`] for a lane whose parameter no module of the
+    /// track has, or the reason why the song refuses the edit. Either leaves the project
+    /// as it was.
     pub fn edit_song(&mut self, edit: &Edit) -> Result<(), EditError> {
+        self.check_parameter(edit)?;
         self.song.apply(edit)
+    }
+
+    fn check_parameter(&self, edit: &Edit) -> Result<(), EditError> {
+        if let Edit::Lane(clip, _, Some(settings)) = *edit {
+            let patch = self.patches.get(usize::from(clip.track().number()));
+            patch
+                .and_then(|patch| patch.descriptor(settings.parameter()))
+                .ok_or(EditError::NoParameter)?;
+        }
+        Ok(())
     }
 
     /// Changes the clips, the scenes, the tunings, or the seed, and adds the change to
@@ -468,9 +477,10 @@ impl Project {
     ///
     /// # Errors
     ///
-    /// Returns the reason why the song refuses the edit or the step has no room for it,
-    /// which leaves the project as it was.
+    /// Returns the same reasons as [`edit_song`](Self::edit_song), or that the step has no
+    /// room for the change. Each leaves the project as it was.
     pub fn edit_song_in(&mut self, history: &mut History, edit: &Edit) -> Result<(), HistoryError> {
+        self.check_parameter(edit).map_err(HistoryError::Edit)?;
         history.apply(&mut self.song, edit)
     }
 

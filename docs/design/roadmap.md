@@ -57,6 +57,7 @@ From M4 on, the unit is connected to the recovery computer, which is the Raspber
 6. How large is the image?
 7. Do 64-bit multiplies beside 16-bit and 32-bit loads fail on this unit at 320 MHz, and what does the workaround in Section 9 of `docs/design/device-toolchain.md` cost?
 8. What do a modulator, the common phase of a slot per voice, a connection, and a target or lane cost per control tick (proposal)? Section 6 of `docs/design/modulation.md` gives only counted instructions.
+9. How much of a block can CPU0 give to rendering? The division between the cores assumes 40% (Section 5.6 of `docs/design/benchmark.md`).
 
 The timing program has answered parts of these questions before M4, on CPU0, in RAM, and at 48 MHz (Section 2.2 of `docs/research/hardware.md`). No question has its full answer:
 
@@ -65,9 +66,11 @@ The timing program has answered parts of these questions before M4, on CPU0, in 
 | 1 | The oscillator, the filter, and the EQ alone, and the compressor as a part of the loads | CPU1, 320 MHz, and the cache |
 | 2 | The full load, the busy load, and one track of each instrument with its 3 inserts, all on one core | The split between both cores, 320 MHz, the cache, and samples in flash |
 | 8 | The modulation of a full load, and one track with 8 voices | The cost of each modulator, connection, and target |
-| 3 to 7 | Nothing | Everything |
+| 3 to 7, and 9 | Nothing | Everything |
 
 `docs/design/benchmark.md` proposes how each question is measured, and which result leads to which decision. The first bootstrap session does not wait for the benchmark, which needs a second one (proposal).
+
+Question 9 is a point for the first session on the unit. The first image has neither the interface nor the sequencer, so its answer is only an upper limit, and M5 has to repeat the measurement. No image measures it yet.
 
 If the answers show that the plan does not fit, sound design depth comes first (OD-5). The first step is then a control tick of 64 frames (OD-51), which removes no feature, the second is one drum track instead of two (OD-52), and the third is fewer voices. Section 5.3 of `docs/design/benchmark.md` gives the whole order.
 

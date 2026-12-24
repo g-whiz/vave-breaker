@@ -138,7 +138,7 @@ If later counts exceed 15,872 bytes, these are the options, in the order in whic
 3. A larger store at the cost of samples or code. Five flash places of 5 sectors take 100 KiB. This changes the allow-list in Section 9.2 of `docs/design/device-access.md`, so the owner decides.
 4. Fewer projects. Four flash places of 5 sectors take 80 KiB and hold 3 projects.
 
-In RAM, `Project` takes about 14.7 KiB on the device: 10,240 bytes for `Song`, 4 x 944 for the `Patch` and 4 x 192 for the chops of each track, and about 260 for the rest. Saving and loading also need one `Patch` for checks. The buffers on the stack are in Section 9.
+In RAM, `Project` takes about 14.7 KiB on the device: 10,256 bytes for `Song`, 4 x 944 for the `Patch` and 4 x 192 for the chops of each track, and about 260 for the rest. Saving and loading also need one `Patch` for checks. The buffers on the stack are in Section 9.
 
 No buffer holds a whole project, so most of the room that Section 4 of `docs/design/sequencer.md` leaves free in the 48 KiB of the open project stays free.
 
@@ -732,7 +732,7 @@ impl DamagedCopy {
 - `StoredCopy` and `write_copy` turn a flash place in RAM into a project and back, without the store. The host tests and the emulator check use them, and the store reads each place through `StoredCopy`. The result `true` of `write_copy` says only that the body fits. A `Project` can hold things that no load takes, such as a module outside the catalogue, so only `StoredCopy::check` shows whether a copy loads.
 - `change_patch` removes the lanes of a module that goes away, as `Song::change_patch` does. The firmware cannot reach a patch of a project in another way, so no change of the sound leaves a lane without its parameter.
 - `edit_song_in`, `undo`, and `redo` keep the history of Section 6.3 of `docs/design/sequencer.md`, which the firmware holds beside the project. `edit_song` goes past it and so empties it, as a load does.
-- `edit_song` and `edit_song_in` accept a lane for a parameter that no module of the track has, because a `Song` does not know the patches. The first step of a save then ends with `Refused` and writes nothing. The firmware therefore adds lanes only for parameters that `Patch::descriptor` knows.
+- `edit_song` and `edit_song_in` refuse a lane for a parameter that no module of the track has, with `EditError::NoParameter`. A `Song` does not know the patches and accepts it. No save could store such a lane, and an undo could bring it back after a new module has taken the parameter.
 - `chops_mut` works for every track, because a `Project` does not know which instruments play chops. The first step of a save ends with `Refused` if a track without such an instrument has a chop. The firmware therefore offers chops only on a track with a sampler.
 - `ModuleLists` holds the instruments with the number of tracks that may use each and whether it plays chops, the inserts, the note effects, the channels, and a list for each shared place.
 - `Catalogue::new` refuses a list with two equal kinds, a parameter number of 255, a module that does not fit in its place, and lists whose largest body exceeds 15,872 bytes. A constant evaluates it, so such a catalogue stops the compiler.
