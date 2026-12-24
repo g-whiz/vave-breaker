@@ -5,7 +5,7 @@ use vave_engine::{
     Recording, SAMPLER, SampleFormat, TickBuffer, TrackReport, chops::Chop, context::TickContext,
     sampler::Sampler, voices::Placement,
 };
-use vave_mod::{CONNECTIONS, TrackModulation};
+use vave_mod::{CONNECTIONS, ModulatorKind, Scope, TrackModulation};
 use vave_seq::{
     BLOCK_FRAMES, Frames, Level, LiveNote, NoteEnd, NoteNumber, NoteSource, NoteStart, Pitch,
     TrackIndex,
@@ -33,6 +33,19 @@ const SET_UP: SetUp = SetUp {
     connections: CONNECTIONS,
     voice_parameters: &[1, 4, 5],
     track_parameters: &[2, 3],
+    settings: &[],
+};
+
+/// A usual patch: an LFO of the track moves the pan, and an envelope for each chop its level.
+const PLAIN: SetUp = SetUp {
+    module: &SAMPLER,
+    modulators: &[
+        (ModulatorKind::Lfo, Scope::Track),
+        (ModulatorKind::Envelope, Scope::Voice),
+    ],
+    connections: 2,
+    voice_parameters: &[5, 4],
+    track_parameters: &[],
     settings: &[],
 };
 
@@ -74,10 +87,19 @@ impl Instrument for Sampler {
 /// Plays a recording whose rate asks for more than the largest speed, so that the decoder
 /// stays at that speed while the pitch moves.
 pub(super) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+    play(memory, &SET_UP, 8.0 * SAMPLE_RATE, emit);
+}
+
+/// Plays the chops of a usual patch at their original speed.
+pub(super) fn run_plain(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+    play(memory, &PLAIN, SAMPLE_RATE, emit);
+}
+
+fn play(memory: &mut Memory, kind: &SetUp, sample_rate: f32, emit: &mut dyn FnMut(Event)) {
     let recording = Recording::new(
         SampleFormat::ThreeBit,
         black_box(&THREE_BIT_SAMPLES),
-        8.0 * SAMPLE_RATE,
+        sample_rate,
         SAMPLES,
         1,
     );
@@ -92,7 +114,7 @@ pub(super) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
         block,
         ..
     } = memory.start().state;
-    set_up(&SET_UP, modulation, sequencer);
+    set_up(kind, modulation, sequencer);
     let sampler = create(sampler, modulation);
     let chop = Chop::new(0, START, END);
     if sampler.chops_mut().set(NUMBER, chop.ok()).is_err() {

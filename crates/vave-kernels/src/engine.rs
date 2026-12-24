@@ -1,6 +1,7 @@
 mod inserts;
 pub(crate) mod kit;
 pub(crate) mod mixer;
+mod plan;
 mod sampler;
 mod waveform;
 
@@ -40,6 +41,11 @@ pub(crate) const KERNELS: &[Kernel] = &[
         (80, 0xbea0_e0c8_2ffd_c6d2),
     ),
     Kernel::from_state("sampler", sampler::run, (80, 0x41ee_2afe_7949_0813)),
+    Kernel::from_state(
+        "sampler-plain",
+        sampler::run_plain,
+        (80, 0x6812_d742_7e21_c93e),
+    ),
     Kernel::from_state("inserts", inserts::run, (160, 0xbf58_dbe8_a779_c323)),
     Kernel::from_state("waveform", waveform::run, (33, 0x512c_b617_817f_5d56)),
     Kernel::from_state("kit-models", kit::run_models, (82, 0xf58e_b00e_91f2_af52)),
@@ -53,6 +59,12 @@ pub(crate) const KERNELS: &[Kernel] = &[
         "kit-recordings-4-bit",
         kit::run_four_bit,
         (82, 0x3bae_22c4_00a1_be6e),
+    ),
+    Kernel::from_state("voice-plan", plan::run, (48, 0xc803_32e8_6609_0b81)),
+    Kernel::from_state(
+        "voice-plan-quiet",
+        plan::run_quiet,
+        (48, 0x9fb9_7756_a260_4775),
     ),
     Kernel::from_state("mixer", mixer::run, (336, 0xf94e_a6d4_e79c_6bb3)),
 ];

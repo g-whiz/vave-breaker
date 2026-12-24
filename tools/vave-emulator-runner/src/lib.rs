@@ -12,7 +12,8 @@
 //! [`Package`] unpacks the application from a package for M-Flasher.
 //! [`emulator_package`] writes a package that only the emulator opens.
 //! [`measure_cost`] estimates the cycles of the kernels, by stage for those that render a
-//! part of the full load.
+//! part of the full load, and [`compare_cost_table`] sets them beside the table with which
+//! the engine plans.
 //! The crate runs on the host only. It is a workspace of its own, so that the
 //! firmware never depends on the emulator.
 //!
@@ -34,6 +35,7 @@ mod bus;
 mod clock;
 mod clock_and_status;
 mod cost;
+mod cost_table;
 mod cpu1;
 mod emulator_package;
 mod hold;
@@ -52,6 +54,7 @@ mod unit;
 
 pub use block::{BlockError, check_block};
 pub use cost::{Cost, Meter};
+pub use cost_table::{CostFigure, compare_cost_table};
 pub use emulator_package::emulator_package;
 pub use load::{BlockCost, CostError, ImageCost, largest_stages, measure_cost};
 pub use machine::{RecordError, Recording, StopAt, describe_log, holds_log_register, record};
