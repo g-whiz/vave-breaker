@@ -105,6 +105,7 @@ The verifier itself crashes now and then while it builds `core` (Section 2.2 of 
 | `vave-firmware-test` | The firmware with `recovery-test`, a test build |
 | `vave-firmware-emulator` | The firmware with `emulator-log` |
 | `vave-dsp-check` | The binary `vave-dsp-check` with `emulator-log` |
+| `vave-prototype` | The binary `vave-prototype` with `emulator-prototype`, for the emulator only (`docs/design/interface-code.md`) |
 
 The recipe links the program `vave-recovery-core` first and writes it to `target/device/vave-recovery-core.bin`. The build of the firmware embeds these bytes.
 
@@ -118,13 +119,13 @@ The image tool `fm1-cli` of fm1-rust was rejected for raw images, because its co
 | --- | --- | --- |
 | `vave-dsp` | Portable | The project's DSP code: the parameter ramp, the stereo gain, the functions `sine`, `exp2`, `tan`, and `log2`, and the components that `docs/design/benchmark.md` specifies. The tone uses `sine`, and the kernels run all of them. |
 | `vave-kernels` | Portable | The kernels of Section 7, the full load, the cases, the statistics, and the records of the benchmark (`docs/design/benchmark.md`), and what an image and the runner must agree on about the log: `LOG_REGISTER`, `TONE_LINE`, `RESULTS_START`, and `RESULTS_END` |
-| `vave-firmware` | Hardware | The firmware binary, which plays the tone in M2 and embeds the recovery core, and the second binary `vave-dsp-check`, which runs the kernels as target code and emits the results |
+| `vave-firmware` | Hardware | The firmware binary, which plays the tone in M2 and embeds the recovery core, and the second binary `vave-dsp-check`, which runs the kernels as target code and emits the results. A third binary, `vave-prototype`, runs the interface. |
 | `vave-ram-timing` | Portable library, hardware program | The cases and results of the timing program, and the program `ram-timing` that runs in RAM in download mode (`docs/design/ram-timing.md`) |
 | `tools/vave-emulator-runner` | Host tool | Section 5. It has its own workspace, which keeps the emulator's dependencies out of the firmware's lockfile. |
 
 `docs/design/recovery-core.md` specifies `vave-recovery` and `vave-recovery-core`. `vave-hal` is not created in M2, because it would have one user. The other crates that access hardware are the recovery core, which must not share code with the firmware, and `vave-ram-timing`, which uses five registers and must not use `fm1`, because that crate takes over the whole chip. `vave-firmware` depends on `fm1` directly until `vave-hal` exists.
 
-`vave-dsp-check` is in the package `vave-firmware` because both binaries write to the emulator's log through the same module. That module holds unsafe code, a volatile write to a register, and a second package would need a copy of it or a crate for it. The binary requires the feature `emulator-log`, so a default build leaves it out. The same feature brings in `vave-kernels`, on which the default build of `vave-firmware` does not depend.
+`vave-dsp-check` is in the package `vave-firmware` because all binaries write to the emulator's log through the same module. That module holds unsafe code, a volatile write to a register, and a second package would need a copy of it or a crate for it. The binary requires the feature `emulator-log`, so a default build leaves it out. The same feature brings in `vave-kernels`, on which the default build of `vave-firmware` does not depend.
 
 The memory that the binary lends to the kernels is too large for the stack. It lies in a static of the crate `static_cell`, which lends it once and needs no unsafe code here. The feature brings in this crate too.
 
@@ -186,7 +187,7 @@ Two alternatives were rejected:
 
 `just device-cost` uses `vave-dsp-check` for an estimate. The runner steps through the image one instruction at a time, decodes each instruction with the table of pi32v2-isa in `fm1-isa`, and adds its cost and its waits. The words between the stages of a block show to which stage an instruction belongs. The output gives the stages of the slowest block of each kernel. The column `largest` holds the largest calibrated cost of each stage in any block, and their sum, because a stage can cost more in another block than in the slowest one. For both decoders of `vave-dsp`, it also gives the cost of each frame at two speeds, less that of the kernel `empty`. Section 5.5 of `docs/design/benchmark.md` holds the results. The estimate is not a check, so `just check-device` leaves it out.
 
-The log goes through the debug-message register at `0x1EEE244`, which the emulator turns into text [EMU-SOC]. On the chip this register reports the cause of a fault [BSP-IRQ]. The code that writes it is therefore compiled only with the Cargo feature `emulator-log`, which is off by default. The images `vave-firmware-emulator` and `vave-dsp-check` turn it on, and `vave-firmware` does not. Logging over USB MIDI also worked in the trial and is the route for a real unit, but it needs an emulated USB connection.
+The log goes through the debug-message register at `0x1EEE244`, which the emulator turns into text [EMU-SOC]. On the chip this register reports the cause of a fault [BSP-IRQ]. The code that writes it is therefore compiled only with the Cargo feature `emulator-log`, which is off by default. The images `vave-firmware-emulator`, `vave-dsp-check`, and `vave-prototype` turn it on, and `vave-firmware` does not. Logging over USB MIDI also worked in the trial and is the route for a real unit, but it needs an emulated USB connection.
 
 The command `ram-reader` of the runner boots no image. It calls the RAM reader of `tools/ram-reader/`, the program that answers the command `FD61` in download mode, as the ROM does according to Section 10 of the specification of M-Bootloader [MBOOT-SPEC]. The runner supplies the three parameter words, the send function, and command blocks with the layout that M-Flasher uses [MF-USB]. Any access outside the memory that the program may use is a failure. `check-device-ram-reader` also disassembles the program and follows every path through it, because the runner sees only the paths that its commands take. These checks cannot show that the ROM of a unit keeps to that specification.
 
@@ -254,7 +255,7 @@ The chip can get a multiply with a 64-bit result wrong (Section 9 of `docs/resea
 
 ## 8. Recipes and CI
 
-`just check` stays limited to the host, so it needs no device toolchain. `just check-device` runs Clippy, rustdoc, `check-feature-docs`, `cargo-deny`, and the tests on the runner, builds the four images, runs the checks of Sections 6 and 7, of Section 11 of `docs/design/recovery-core.md`, of Section 5 of `docs/design/clock-and-status.md`, of the RAM reader (Section 5), of the timing program (Section 7 of `docs/design/ram-timing.md`), of the stacks (Section 5), and of Section 4 of `docs/design/flash-gate.md` with their self-tests, and reports the image sizes. `AGENTS.md` says when it is required.
+`just check` stays limited to the host, so it needs no device toolchain. `just check-device` runs Clippy, rustdoc, `check-feature-docs`, `cargo-deny`, and the tests on the runner, builds the five images, runs the checks of Sections 6 and 7, of Section 11 of `docs/design/recovery-core.md`, of Section 5 of `docs/design/clock-and-status.md`, of the RAM reader (Section 5), of the timing program (Section 7 of `docs/design/ram-timing.md`), of the stacks (Section 5), of the interface (Section 4 of `docs/design/interface-code.md`), and of Section 4 of `docs/design/flash-gate.md` with their self-tests, and reports the image sizes. `AGENTS.md` says when it is required.
 
 The CI job `device` does the following:
 

@@ -39,6 +39,7 @@ There is one FM-1, called the unit, and no spare. An agent MUST read `docs/desig
 11. Files change only in a git worktree under `.worktrees/`, on a branch named `feature/<short-description>`. Publishing follows these limits:
     - Without asking, an agent may commit, push a branch, open a draft pull request, squash-merge locally with `just merge BRANCH`, and push `main` after that merge.
     - The owner's go-ahead in the current session is needed to open a pull request that is ready for review, mark a draft ready, post a comment or a review, resolve a thread, and create a release or a tag.
+    - `just interface-page-publish` publishes the page of the interface, and everyone can see it. The owner approved publishing this page on 2026-12-24. Before each deploy, the conditions in Section 5.3 of `docs/design/interface-code.md` MUST be true. A new kind of content on the page needs the owner's approval again.
     - Nobody force-pushes `main`.
 12. Documents, API documentation, commit messages, and recipe help use Canadian English and ASCII punctuation.
 13. Hardware and audio facts have sources. A register, a timing, or a limit comes from a cited source or from a measurement by this project, and the two are told apart. An agent that finds no source records an open question and does not guess.
@@ -55,9 +56,12 @@ What exists:
 - The checks, git hooks, and CI for Rust code on the host.
 - The crate `vave-dsp`, with a parameter ramp, a stereo gain with a fade-out, a crossfade between two stereo signals, a switch without clicks for a gain, a ring-down for replaced drum hits, a sine, `exp2`, `tan`, `log2`, the conversion from decibels, and the parameter types of the nine kernels in Section 3.2 of `docs/design/benchmark.md`. All nine kernels exist, with the helpers for their acceptance tests, and so do a decoder for samples of 3 bits, a noise for drum hits, four drum models with 27 presets fitted to the TR-808 and TR-909, an amplitude envelope, and a safety limiter, which no firmware uses yet. The image of the benchmark does not exist.
 - The crate `vave-mod`, with parameters, modulators, and automation curves. Only its tests, `vave-seq`, `vave-engine`, `vave-project`, and the emulator check use it.
-- The crate `vave-seq`, which plays clips with swing, chance, conditions, and lanes, and live notes, through scenes, launches, key, mode, tuning, and glide. It stores micro-timing and repeats and does not play them. It takes waiting launches back, splits a note, and gives a screen its status, with the settings, the scenes, and the key and mode of each track. It takes edits back and does them again with a history of 4 KiB in RAM, which knows clips, scenes, tunings, and the seed, and no values of a patch, of the mixer, or of chops. It has none of the other note effects, no legato, no continue, no jumps, no recording, and no external clock, and it draws no new seeds, so the seed is always frozen. The functions `clock_message` and `set_modulation` do not exist. Only its tests, `vave-engine`, `vave-project`, and the emulator check use it.
-- The first part of the crate `vave-engine`: the parameter tables of the instruments, inserts, channel, and mixer, checked recordings, the report of a track, the choice of a voice, the tail of a replaced chop, what the instruments share, the sampler with its chops, the columns of a waveform for the screen, the virtual analogue synthesizer, the insert slots with a filter and a distortion, the channel of a track, and the mixer with mute, solo, throws, delay, reverb, and safety limiter. It has no kit or track, so nothing joins the instruments to the inserts yet. Only its tests, `vave-project`, and the emulator check use it.
+- The crate `vave-seq`, which plays clips with swing, chance, conditions, and lanes, and live notes, through scenes, launches, key, mode, tuning, and glide. It stores micro-timing and repeats and does not play them. It takes waiting launches back, splits a note, and gives a screen its status, with the settings, the scenes, and the key and mode of each track. It takes edits back and does them again with a history of 4 KiB in RAM, which knows clips, scenes, tunings, and the seed, and no values of a patch, of the mixer, or of chops. It has none of the other note effects, no legato, no continue, no jumps, no recording, and no external clock, and it draws no new seeds, so the seed is always frozen. The functions `clock_message` and `set_modulation` do not exist. Only its tests, `vave-engine`, `vave-project`, `vave-ui`, and images for the emulator use it.
+- The first part of the crate `vave-engine`: the parameter tables of the instruments, inserts, channel, and mixer, checked recordings, the report of a track, the choice of a voice, the tail of a replaced chop, what the instruments share, the sampler with its chops, the columns of a waveform for the screen, the virtual analogue synthesizer, the insert slots with a filter and a distortion, the channel of a track, and the mixer with mute, solo, throws, delay, reverb, and safety limiter. It has no kit or track, so nothing joins the instruments to the inserts yet. Only its tests, `vave-project`, the emulator check, and `vave-demo` use it.
 - The crate `vave-project`, which turns a project into the bytes of a flash place and loads it after every check, and the project store, which saves and deletes 4 projects in 5 flash places. The store has run only with a simulated flash in the tests on the host, because no crate implements the interface to the real flash. Only the tests and the emulator check use the crate, and the emulator check does not use the store.
+- The crate `vave-ui`, with the overview, the mixer, the step editors for drums and melodies, and the views of the tracks. The screens for projects, effects, and macros, and the editors of the sampler and the drum kit do not exist. The recipe `interface-screens` draws the screens on the host.
+- The image `vave-prototype`, which runs `vave-ui` with the simple sounds of the crate `vave-demo`, and the recipe `emulator-page`, which shows it in the browser (`docs/design/interface-code.md`). It is for the emulator only, holds no recovery core, and nobody flashes it.
+- The crate `vave-web`, which compiles `vave-ui` and `vave-demo` to WebAssembly, and the recipe `interface-page`, which shows them on a page of this project without the emulator (Section 5.2 of `docs/design/interface-code.md`). `just interface-page-publish` publishes the page through the workflow `pages.yml`.
 - The portable parts of the benchmark in `vave-kernels`: the full load, the modulation cases, the list of cases, the statistics, and the records. No image times them, and no tool reads the records. `just device-cost` estimates that the slowest block of the full load needs 0.86 times the cycles that both cores together may use, and a busy block that music can produce 0.78 times, by the calibrated value and with the firmware profile (Section 5.5 of `docs/design/benchmark.md`). Both loads use hand-made parts. With the sampler, the synthesizer, and the mixer of `vave-engine`, a load of 2 drum and 2 synthesizer tracks needs an estimated 1.03 times these cycles, so it does not fit, and a busy one 0.87 to 0.94 times. The part of CPU0 is too large in the busy one too, if every parameter moves (Section 5.6 there).
 - The pinned device toolchain, the crates `vave-kernels` and `vave-firmware`, the emulator runner, the recipes that build the images and check them in the emulator, and a check of the largest depth of their stacks. The firmware plays a test tone and answers the keep-alive message and the status request over USB MIDI.
 - The recovery core in the crates `vave-recovery` and `vave-recovery-core`, its glue in `vave-firmware`, and the test build, whose analogue output is silent.
@@ -90,11 +94,13 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | `crates/vave-<name>/` | One crate each. Integration tests, where a crate has them, are in `tests/<name>/main.rs`. |
 | `tools/vave-emulator-runner/` | The host tool that checks device images in the emulator. It is a workspace of its own, with its own `Cargo.lock` and `deny.toml`. |
 | `tools/ram-reader/` | The RAM reader, a program in assembly that M-Flasher uploads to RAM with `run-ram` |
+| `assets/rubik/` | The font Rubik with its licence, for the icons and characters of the interface and for its page |
 | `docs/` | The guides, research documents, and design documents |
 | `justfile` | Every recipe, in the groups `checks`, `host`, `rust`, `git`, `device`, and `unit` |
 | `scripts/` | The custom checkers, the scripts that recipes run, the pins of the three toolchain archives in `device-pins.bash`, and the dependency list of the recovery core in `recovery-dependencies.txt` |
 | `clippy.toml`, `deny.toml`, `taplo.toml`, `typos.toml`, `.config/nextest.toml` | Tool configuration |
-| `.github/workflows/ci.yml` | CI, with the jobs `check`, `ci-only`, `coverage`, and `device` |
+| `.github/workflows/ci.yml` | CI, with the jobs `check`, `ci-only`, `coverage`, `device`, and `page` |
+| `.github/workflows/pages.yml` | The workflow that publishes the page of the interface, which starts only by hand |
 | `.pre-commit-config.yaml` | The git hooks |
 | `.claude/settings.json` | Claude Code settings |
 | `LICENSE` | The GNU General Public License, version 3 |
@@ -115,6 +121,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | `docs/design/device-toolchain.md` | Toolchain pins, emulator checks, and their acceptance limits |
 | `docs/design/engine.md` | The crate `vave-engine`: tracks, instruments, voices, inserts, mixer, and safety limiter |
 | `docs/design/flash-gate.md` | The package, the programs that check and flash it, the attestation file, and the host tool |
+| `docs/design/interface-code.md` | The crates `vave-ui`, `vave-demo`, and `vave-web`, the image `vave-prototype`, and the two pages |
 | `docs/design/modulation.md` | Parameters, modulators, connections, and automation curves |
 | `docs/design/ram-timing.md` | The timing program in download mode, its registers, its checks, and its run |
 | `docs/design/project-format.md` | The stored project, its versions, its validation, and the project store of the crate `vave-project` |
@@ -150,12 +157,14 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | Code of the sound engine, for an estimate of its cycles | `just device-cost` |
 | The RAM reader or its checks | `just check-device-ram-reader`, `just check-device-ram-reader-self-test` |
 | The timing program or its checks | `just check-device-ram-timing`, `just check-device-ram-timing-self-test`, `just test-emulator-runner`. `just ram-timing-unexecuted LEVEL` prints what a review has to read. |
+| The interface or its image | `just test-host`, `just check-device-prototype`. `just interface-screens DIRECTORY` draws the screens, `just emulator-page` shows the image in the browser, and `just interface-page` shows the page of the simulation. |
 | Code that the firmware runs, or the sizes of its stacks | `just check-device-stack-depth` |
 | The package, its scripts, or its parser | `just check-device-package`, `just test-emulator-runner`, `just check-device-self-test` |
 | Rust code, for everything that compiles on the host | `just check-host` |
 | One part of it | `just check-host-clippy`, `just check-host-doc`, `just check-host-doctest`, `just test-host` |
 | Rust code, for the checks that no target affects | `just check-rust` |
 | Format Rust and TOML files | `just fmt` |
+| The icons or characters of the interface | `just interface-shapes`, `just check-interface-shapes` |
 | A Markdown file | `just check-prose <path>`, `just check-typos`, `just check-doc-references` |
 | A manifest | `just check-deny`, `just check-unused-deps`, `just check-toml`, `just check-lint-tables` |
 | The project store of `vave-project` | `just test-host-long`, and `just test-host-store-search`, which takes hours |
@@ -164,6 +173,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | A shell script or a recipe | `just check-shell` |
 | A workflow | `just check-workflows`, `just check-workflow-pins` |
 | The scripts of the flash gate | `just flash-gate-self-test`, `just check-shell` |
+| `scripts/publish-page` | `just publish-page-self-test`, `just check-shell` |
 | A checker | Its recipe that ends in `-self-test` |
 
 `just check` and `just check-device` need network access for the advisory database. CI also runs `check-host-features`, `check-host-msrv`, `unit-build`, `test-host-long`, `coverage`, and `check-device`, which `just check` leaves out. Neither runs `test-host-store-search`.

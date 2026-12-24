@@ -1,0 +1,472 @@
+@font-face {
+  font-family: Rubik;
+  src: url("rubik.ttf") format("truetype");
+  font-weight: 300 900;
+}
+
+:root {
+  color-scheme: dark;
+  --page: #111113;
+  --case: #212225;
+  --raised: #363a3f;
+  --edge: #43484e;
+  --text: #edeef0;
+  --muted: #b0b4ba;
+  --lit: #ffc53d;
+  --gap: 6px;
+  --round: 10px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  font: 16px/1.5 Rubik, system-ui, sans-serif;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+main {
+  min-height: 100svh;
+  padding: max(var(--gap), env(safe-area-inset-top)) max(var(--gap), env(safe-area-inset-right)) max(var(--gap), env(safe-area-inset-bottom)) max(var(--gap), env(safe-area-inset-left));
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--gap);
+  touch-action: pan-y;
+}
+
+#device {
+  --knob: clamp(34px, 5.5svh, 52px);
+  --black: clamp(36px, 7svh, 62px);
+  --white: clamp(44px, 8.5svh, 78px);
+  --button: clamp(32px, 5svh, 44px);
+  width: 100%;
+  max-width: 620px;
+  margin: 0 auto;
+  display: grid;
+  gap: var(--gap);
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  grid-template-areas:
+    "display display display display display display display display display display display display display display"
+    "left left left left left left left left right right right right right right"
+    "octaves octaves buttons buttons buttons buttons buttons buttons buttons buttons buttons buttons buttons buttons"
+    "lower lower lower lower lower lower lower lower lower lower lower lower lower lower"
+    "upper upper upper upper upper upper upper upper upper upper upper upper upper upper"
+    "bar bar bar bar bar bar bar bar bar bar bar bar bar bar";
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+#display {
+  grid-area: display;
+  position: relative;
+  justify-self: center;
+  width: min(100%, max(180px, 100svh - 2 * (var(--black) + var(--white) + var(--button)) - var(--knob) - 118px));
+  aspect-ratio: 1;
+}
+
+#screen {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 14px;
+  background: #000;
+}
+
+#start {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 9em;
+  height: 3em;
+  border: 0;
+  border-radius: 1.5em;
+  background: var(--lit);
+  color: #111113;
+  font: inherit;
+  font-weight: 600;
+}
+
+#start:disabled {
+  background: var(--raised);
+  color: var(--text);
+}
+
+#start.loading,
+#start.fetching {
+  animation: loading 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes loading {
+  to {
+    opacity: 0.45;
+  }
+}
+
+#left-knobs {
+  grid-area: left;
+}
+
+#right-knobs {
+  grid-area: right;
+}
+
+#octaves {
+  grid-area: octaves;
+}
+
+#buttons {
+  grid-area: buttons;
+}
+
+#lower-keys {
+  grid-area: lower;
+}
+
+#upper-keys {
+  grid-area: upper;
+}
+
+.knobs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+/* The names of these knobs differ in length, and the other four have numbers. */
+#left-knobs {
+  grid-template-columns: repeat(4, auto);
+}
+
+.knob {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--round);
+  touch-action: none;
+  cursor: ns-resize;
+}
+
+.dial {
+  width: min(var(--knob), 9.2vw);
+  aspect-ratio: 1;
+  border: 2px solid var(--edge);
+  border-radius: 50%;
+  background: var(--raised);
+  transform: rotate(var(--angle, 0deg));
+}
+
+.dial::before {
+  content: "";
+  display: block;
+  width: 3px;
+  height: 34%;
+  margin: 8% auto 0;
+  border-radius: 2px;
+  background: var(--text);
+}
+
+.knob.down .dial {
+  border-color: var(--text);
+}
+
+.label {
+  font-size: clamp(9px, 2.8vw, 12px);
+  font-weight: 500;
+  line-height: 14px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.buttons {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: var(--gap);
+}
+
+#octaves {
+  grid-template-columns: 1fr;
+}
+
+.button,
+.key,
+#hold {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--edge);
+  border-radius: var(--round);
+  background: var(--raised);
+  color: var(--text);
+  font: 600 clamp(10px, 3vw, 11px)/1 Rubik, system-ui, sans-serif;
+  touch-action: none;
+}
+
+.button {
+  height: var(--button);
+}
+
+.keys {
+  display: grid;
+  grid-template-columns: repeat(16, 1fr);
+  grid-template-rows: var(--black) var(--white);
+  row-gap: 4px;
+}
+
+.key {
+  margin: 0 2px;
+  grid-column-end: span 2;
+}
+
+.black {
+  grid-row: 1;
+  background: #2e3135;
+}
+
+.white {
+  grid-row: 2;
+  background: #696e77;
+}
+
+.after-0 {
+  grid-column-start: 2;
+}
+
+.after-1 {
+  grid-column-start: 4;
+}
+
+.after-2 {
+  grid-column-start: 6;
+}
+
+.after-3 {
+  grid-column-start: 8;
+}
+
+.after-4 {
+  grid-column-start: 10;
+}
+
+.after-5 {
+  grid-column-start: 12;
+}
+
+.after-6 {
+  grid-column-start: 14;
+}
+
+.after-7 {
+  grid-column-start: 15;
+}
+
+.lit {
+  background: var(--lit);
+  color: #111113;
+}
+
+.key.down,
+.button.down {
+  box-shadow: inset 0 0 0 2px var(--text);
+  transform: translateY(2px);
+}
+
+.key.latched,
+.button.latched {
+  box-shadow: inset 0 0 0 4px var(--text);
+}
+
+.zoomed main {
+  touch-action: manipulation;
+}
+
+.zoomed :is(.key, .button, .knob, #hold) {
+  touch-action: pinch-zoom;
+}
+
+:focus-visible {
+  outline: 2px solid var(--text);
+}
+
+#bar {
+  grid-area: bar;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+#hold {
+  flex: none;
+  width: 76px;
+  height: 36px;
+}
+
+#hold[aria-pressed="true"] {
+  background: var(--text);
+  color: var(--page);
+}
+
+#status {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--muted);
+}
+
+#status.warning {
+  color: #ff9592;
+}
+
+#about {
+  max-width: 620px;
+  margin: 0 auto;
+  padding: 24px 16px 48px;
+}
+
+h1 {
+  font-size: 24px;
+}
+
+h2 {
+  font-size: 17px;
+  margin-top: 28px;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+th,
+td {
+  padding: 6px 12px 6px 0;
+  border-top: 1px solid var(--raised);
+  text-align: left;
+  vertical-align: top;
+}
+
+th {
+  width: 36%;
+  font-weight: 600;
+}
+
+footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin-top: 32px;
+}
+
+a {
+  color: #70b8ff;
+}
+
+/* A telephone on its side: the display takes the full height, and the controls stand beside it. */
+@media (min-aspect-ratio: 1/1) and (max-height: 559px) {
+  #device {
+    --gap: 5px;
+    --knob: clamp(22px, 8svh, 46px);
+    --black: clamp(28px, 11svh, 62px);
+    --white: clamp(34px, 13.5svh, 78px);
+    --button: clamp(24px, 8.5svh, 44px);
+    --display: min(100svh - 12px, 100vw - 340px);
+    max-width: none;
+    height: calc(100svh - 12px);
+    align-content: space-between;
+    column-gap: 4px;
+    grid-template-columns: var(--display) 6px repeat(14, minmax(0, 1fr));
+    grid-template-areas:
+      "display . left left left left left left left left right right right right right right"
+      "display . octaves octaves buttons buttons buttons buttons buttons buttons buttons buttons buttons buttons buttons buttons"
+      "display . lower lower lower lower lower lower lower lower lower lower lower lower lower lower"
+      "display . upper upper upper upper upper upper upper upper upper upper upper upper upper upper"
+      "display . bar bar bar bar bar bar bar bar bar bar bar bar bar bar";
+  }
+
+  #display {
+    width: var(--display);
+    align-self: center;
+  }
+
+  .label {
+    font-size: clamp(9px, 1.4vw, 12px);
+  }
+
+  #bar,
+  #hold {
+    min-height: 0;
+    height: var(--button);
+  }
+
+  /* The text of an error can have any length. */
+  #status {
+    max-height: 100%;
+    overflow-y: auto;
+    font-size: 11px;
+    line-height: 1.2;
+  }
+}
+
+@media (min-aspect-ratio: 1/1) and (min-height: 560px) {
+  #device {
+    --knob: clamp(30px, 10.5svh, 74px);
+    --black: clamp(30px, 12svh, 104px);
+    --white: clamp(40px, 15svh, 132px);
+    --button: clamp(32px, 11svh, 54px);
+    --display: min(50vw, 100svh - var(--black) - var(--white) - 24px);
+    max-width: 1180px;
+    grid-template-columns: minmax(0, 1fr) var(--display) minmax(0, 1fr);
+    grid-template-rows: 1fr auto auto auto;
+    grid-template-areas:
+      "left display right"
+      "bar display right"
+      "octaves display buttons"
+      "keys keys keys";
+    column-gap: 14px;
+  }
+
+  #display {
+    width: var(--display);
+  }
+
+  #left-knobs,
+  #right-knobs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #octaves {
+    grid-template-columns: repeat(2, 1fr);
+    align-self: end;
+  }
+
+  #buttons {
+    grid-template-columns: repeat(4, 1fr);
+  }
+
+  #lower-keys,
+  #upper-keys {
+    grid-area: keys;
+    width: 50%;
+  }
+
+  #upper-keys {
+    justify-self: end;
+  }
+}
+
+@media (min-width: 900px) and (min-height: 560px) {
+  .label,
+  .button {
+    font-size: 12px;
+  }
+}

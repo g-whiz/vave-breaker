@@ -1,0 +1,2 @@
+.github/workflows/pages.yml:13: job-level permission 'contents: write' grants more than read access
+.github/workflows/pages.yml:14: job-level permission 'id-token: admin' grants more than read access

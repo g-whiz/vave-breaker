@@ -7,13 +7,16 @@ usage: device-build IMAGE
 
 Builds one device image with the pinned toolchain and writes it to
 target/device/IMAGE.elf and, as the raw contents of the application flash, to
-target/device/IMAGE.bin. The last two are for the emulator only:
+target/device/IMAGE.bin. The last three are for the emulator only:
   vave-firmware           the firmware with its default features
   vave-firmware-test      the firmware as a test build, with silent audio and
                           commands that make it fail
   vave-firmware-emulator  the firmware that also writes to the emulator's log
   vave-dsp-check          the results of the signal processing kernels
-The recovery core is linked first, and its bytes go into every firmware image.
+  vave-prototype          the interface with simple sounds, without a recovery
+                          core
+The recovery core is linked first, and its bytes go into every image of
+vave-firmware.
 EOF
 }
 
@@ -26,6 +29,13 @@ case "${1:-}" in
     vave-firmware-test) selection=(--bin vave-firmware --features recovery-test) ;;
     vave-firmware-emulator) selection=(--bin vave-firmware --features emulator-log) ;;
     vave-dsp-check) selection=(--bin vave-dsp-check --features emulator-log) ;;
+    vave-prototype)
+        selection=(--bin vave-prototype --features emulator-prototype)
+        # One core renders the whole song in this image, so the code is built for speed.
+        for package in vave-demo vave-dsp vave-engine vave-ui vave-firmware; do
+            selection+=(--config "profile.firmware.package.${package}.opt-level=3")
+        done
+        ;;
     *)
         usage >&2
         exit 2

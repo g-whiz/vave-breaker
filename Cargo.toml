@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/vave-demo",
     "crates/vave-dsp",
     "crates/vave-engine",
     "crates/vave-firmware",
@@ -12,7 +13,9 @@ members = [
     "crates/vave-recovery-core",
     "crates/vave-samples",
     "crates/vave-seq",
+    "crates/vave-ui",
     "crates/vave-unit",
+    "crates/vave-web",
 ]
 
 [workspace.package]
@@ -30,6 +33,7 @@ fm1 = { git = "https://github.com/fm1-rust/fm1-rust", rev = "d498a7dd2944b346ac7
     "usb-midi-copy",
 ] }
 static_cell = "2.1.1"
+vave-demo = { path = "crates/vave-demo", version = "0.1.0" }
 vave-dsp = { path = "crates/vave-dsp", version = "0.1.0" }
 vave-engine = { path = "crates/vave-engine", version = "0.1.0" }
 vave-kernels = { path = "crates/vave-kernels", version = "0.1.0" }
@@ -37,6 +41,7 @@ vave-mod = { path = "crates/vave-mod", version = "0.1.0" }
 vave-project = { path = "crates/vave-project", version = "0.1.0" }
 vave-recovery = { path = "crates/vave-recovery", version = "0.1.0" }
 vave-seq = { path = "crates/vave-seq", version = "0.1.0" }
+vave-ui = { path = "crates/vave-ui", version = "0.1.0" }
 
 [profile.firmware]
 inherits = "release"

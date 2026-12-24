@@ -7,8 +7,10 @@
 //! the switch of the clock, and the status message. [`check_ram_reader`] judges
 //! the program that reads RAM in download mode, without booting an image.
 //! [`check_ram_timing`] does the same for the timing program, and
+//! [`check_prototype`] plays a script on the interface of the image for the emulator.
 //! [`report_ram_timing`] sets its results against the estimate.
 //! [`Package`] unpacks the application from a package for M-Flasher.
+//! [`emulator_package`] writes a package that only the emulator opens.
 //! [`measure_cost`] estimates the cycles of the kernels, by stage for those that render a
 //! part of the full load.
 //! The crate runs on the host only. It is a workspace of its own, so that the
@@ -33,11 +35,13 @@ mod clock;
 mod clock_and_status;
 mod cost;
 mod cpu1;
+mod emulator_package;
 mod hold;
 mod host_reads;
 mod load;
 mod machine;
 mod package;
+mod prototype;
 mod ram_reader;
 mod ram_timing;
 mod ram_timing_report;
@@ -48,9 +52,11 @@ mod unit;
 
 pub use block::{BlockError, check_block};
 pub use cost::{Cost, Meter};
+pub use emulator_package::emulator_package;
 pub use load::{BlockCost, CostError, ImageCost, largest_stages, measure_cost};
 pub use machine::{RecordError, Recording, StopAt, describe_log, holds_log_register, record};
 pub use package::{Package, PackageError};
+pub use prototype::{PrototypeError, check_prototype};
 pub use ram_reader::{RamReaderError, check_ram_reader};
 pub use ram_timing::{CommandCycles, RamTimingCheck, RamTimingError, check_ram_timing};
 pub use ram_timing_report::{TimingReport, report_ram_timing};

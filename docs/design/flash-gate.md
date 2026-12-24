@@ -75,7 +75,7 @@ No vendor code is in the package. The program `fm1` itself embeds the first 16 K
 
 The runner has the check `package PACKAGE OUTPUT`. Its parser shares no code with `fm1-cli`, because an error in the packager would otherwise pass its own check. The parser of fm1-emu does not fit, because it needs a boot area [EMU-FWSC].
 
-The check accepts only the shape of Section 4.2, and it accounts for every byte: a byte belongs to the application, or it has the one value that the format allows there. It refuses a second entry, a further record, a wrong CRC, a boot area with a byte other than `FF`, and an image that ends beyond `0xDC000` or inside a sector. It accepts only the two identities of Section 4.1.
+The check accepts only the shape of Section 4.2, and it accounts for every byte: a byte belongs to the application, or it has the one value that the format allows there. It refuses a second entry, a further record, a wrong CRC, a boot area with a byte other than `FF`, and an image that ends beyond `0xDC000` or inside a sector. It accepts only the two identities of Section 4.1. It also refuses an application that holds the address of the log register, because only an image for the emulator writes there.
 
 The check prints the identity and the written range, and it extracts the application. `flash-gate` refuses with `the package names another build` if the identity is not that of the requested image.
 

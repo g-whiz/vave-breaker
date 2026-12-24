@@ -293,6 +293,16 @@ expect_package_failure "gives another size" short.fwsc "${images}/vave-firmware.
 expect_package_failure "flash.bin has a wrong CRC" changed.fwsc "${images}/vave-firmware.elf"
 expect_package_failure "its application differs from" vave-firmware.fwsc "${images}/vave-firmware-test.elf"
 expect_package_failure "its application differs from" vave-firmware.fwsc "${work}/changed.elf"
+# The image for the emulator has no recovery core, so no script may make a package of it
+# that a unit accepts, and its own package may not pass for one of this project.
+if "${root}/scripts/device-package" vave-prototype "${work}" 2>/dev/null; then
+    printf 'self-test-device-checks: device-package accepts vave-prototype\n' >&2
+    exit 1
+fi
+"${root}/scripts/emulator-runner" run -- emulator-package "${images}/vave-prototype.bin" "${work}/prototype.fwsc"
+expect_package_failure "does not name the FM-1" prototype.fwsc "${images}/vave-prototype.elf"
+expect_rejection recovery-block "${images}/vave-prototype.bin" "${test}" "${core}" ""
+expect_rejection prototype "${images}/vave-firmware-emulator.bin" "expected only the line of the start"
 mkdir "${work}/bin"
 printf '#!/usr/bin/env bash\nexit 2\n' >"${work}/bin/cmp"
 chmod +x "${work}/bin/cmp"
