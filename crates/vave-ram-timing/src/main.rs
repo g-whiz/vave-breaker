@@ -224,7 +224,9 @@ fn measure(
         Work::Calibration => {
             if let Some(function) = calibration::FUNCTIONS.get(index) {
                 for _ in 0..TIMED_BLOCKS {
-                    sampler.time(|| function());
+                    sampler.time(|| {
+                        function();
+                    });
                 }
             }
         }
