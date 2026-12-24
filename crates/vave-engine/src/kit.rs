@@ -205,10 +205,7 @@ impl Kit {
         for voice in voices.oldest_first() {
             self.start(voice, context, &parameters);
         }
-        let mut squares = Squares {
-            narrow: None,
-            wide: None,
-        };
+        let mut squares = None;
         self.render_squares(context, &mut squares);
         for (voice, slot) in VoiceIndex::all().zip(&mut self.slots) {
             let State::Sounding(hit) = &mut slot.state else {
@@ -230,7 +227,7 @@ impl Kit {
                 hit.set(&parameters, context.recordings());
             }
             let start = start.map_or(0, usize::from).min(TICK);
-            has_failed |= hit.render(start, context.recordings(), &squares, samples);
+            has_failed |= hit.render(start, context.recordings(), squares.as_ref(), samples);
             if has_failed {
                 report.record(Fault::SilentRecording);
             }
@@ -273,9 +270,8 @@ impl Kit {
     }
 
     /// Computes the square waves of the tick, from the frame at which the first hit needs
-    /// them. Each width stays empty without a hit that plays from it, and both do without
-    /// the loops.
-    fn render_squares(&mut self, context: &TickContext<'_>, squares: &mut Squares) {
+    /// them. A width that no hit plays from stays silent, and without the loops there are none.
+    fn render_squares(&mut self, context: &TickContext<'_>, squares: &mut Option<Squares>) {
         let start_of = |is_cymbal: bool| {
             let sounding = VoiceIndex::all().zip(&self.slots);
             let metal = sounding.filter(|(_, slot)| {
@@ -293,15 +289,18 @@ impl Kit {
             return;
         };
         let start = start.min(TICK);
+        let squares = squares.insert(Squares {
+            pair: [0.0; TICK],
+            all: [0.0; TICK],
+            wide: [0.0; TICK],
+        });
+        let [pair, all, wide_squares] = [&mut squares.pair, &mut squares.all, &mut squares.wide]
+            .map(|squares| squares.split_at_mut(start).1);
         let mut others = oscillators.clone();
         if wide.is_some() {
-            let all = squares.wide.insert([0.0; TICK]);
-            let (_, all) = all.split_at_mut(start);
-            oscillators.render_wide(loops, all);
+            oscillators.render_wide(loops, wide_squares);
         }
         if narrow.is_some() {
-            let [pair, all] = squares.narrow.insert([[0.0; TICK]; 2]);
-            let ((_, pair), (_, all)) = (pair.split_at_mut(start), all.split_at_mut(start));
             others.render(loops, pair, all);
             *oscillators = others;
         }

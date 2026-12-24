@@ -54,11 +54,12 @@ pub(super) fn seed(seed: u32, count: u32) -> u32 {
 /// The square waves of a tick, from which the hits of [`Metal`] play.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Squares {
-    /// The narrow squares of the first two oscillators and of all, for the hi-hats and the
-    /// cowbell.
-    pub(super) narrow: Option<[TickBuffer; 2]>,
+    /// The narrow squares of the first two oscillators, for the cowbell.
+    pub(super) pair: TickBuffer,
+    /// The narrow squares of all oscillators, for the hi-hats.
+    pub(super) all: TickBuffer,
     /// The wide squares of all oscillators, for the cymbal.
-    pub(super) wide: Option<TickBuffer>,
+    pub(super) wide: TickBuffer,
 }
 
 /// A sounding hit.
@@ -191,7 +192,7 @@ impl Hit {
         &mut self,
         start: usize,
         recordings: &[Recording<'_>],
-        squares: &Squares,
+        squares: Option<&Squares>,
         output: &mut TickBuffer,
     ) -> bool {
         let (before, output) = output.split_at_mut(start);
@@ -205,11 +206,13 @@ impl Hit {
             Sound::Kick(kick) => kick.render(output),
             Sound::Snare(snare) => snare.render(output),
             Sound::Metal(metal) => {
-                render_metal(metal, squares.narrow.as_ref().map(|[_, all]| all), output);
+                render_metal(metal, squares.map(|squares| &squares.all), output);
             }
-            Sound::Cymbal(metal) => render_metal(metal, squares.wide.as_ref(), output),
+            Sound::Cymbal(metal) => {
+                render_metal(metal, squares.map(|squares| &squares.wide), output);
+            }
             Sound::Cowbell(metal) => {
-                render_metal(metal, squares.narrow.as_ref().map(|[pair, _]| pair), output);
+                render_metal(metal, squares.map(|squares| &squares.pair), output);
             }
             Sound::Clap(clap) => clap.render(output),
         }

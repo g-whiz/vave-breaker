@@ -45,7 +45,7 @@ All kernels are written from the cited descriptions, and no code is copied. The 
 | Decoder | 4-bit mono IMA ADPCM [IMA] in 256-byte blocks of 505 samples [RIFF], with linear interpolation | 32 bytes | `render(&mut self, data: &[u8], output: &mut [f32]) -> Result<(), DecodeError>` |
 | FM pair | Phase modulation of one sine by another, with feedback, on `sine` of `vave-dsp` [FM] | 48 bytes | `render(&mut self, output: &mut [f32])` |
 | Noise | Linear congruential generator into the band-pass output of the filter, with a gain that keeps the level (Section 4.3 of `docs/design/engine.md`) | 88 bytes | `render(&mut self, output: &mut [f32])` |
-| Drum models | `Kick`, `Snare`, `Metal`, and `Clap`, and the loops and oscillators of `Metal` (Section 4.3.1 of `docs/design/engine.md`) | 288 bytes, 24 for the oscillators, and 7,392 bytes lent for the loops | `render(&mut self, output: &mut [f32])`. `Metal` also takes the square waves. |
+| Drum models | `Kick`, `Snare`, `Metal`, and `Clap`, and the loops and oscillators of `Metal` (Section 4.3.1 of `docs/design/engine.md`) | 256 bytes, 12 for the oscillators, and 14,784 bytes lent for the loops | `render(&mut self, output: &mut [f32])`. `Metal` also takes the square waves. |
 | Ring-down | Two critically damped decays for each channel, which start from the last 64 samples of a voice (Section 5.6 of `docs/design/engine.md`) | 48 bytes | `stop(&mut self, last: [&[f32; 32]; 2], gain: &StereoGain)`, and `add(&mut self, left: &mut [f32], right: &mut [f32])` |
 | Envelope | A line to 1, then a constant factor per frame towards the sustain level or 0 (Section 6 of `docs/design/engine.md`) | 32 bytes | `process(&mut self, samples: &mut [f32])` |
 | Limiter | One gain for both channels, with an instant attack (Section 8.3 of `docs/design/engine.md`) | 8 bytes | Stereo |
@@ -466,26 +466,26 @@ The loads play drum hits with a recording and a tone, and none with a drum model
 
 | Kernel | At `"s"` | Settings that move in each tick, at `"s"` | At 3 | Settings that move, at 3 |
 | --- | --- | --- | --- | --- |
-| The oscillators of a kit | 8.3 | - | 8.7 | - |
-| `Kick`, 909 bass drum | 19.7 | 23.8 | 19.3 | 20.9 |
-| `Snare`, 909 snare | 28.7 | 35.8 | 29.1 | 33.5 |
-| `Metal`, 808 open hi-hat | 17.4 | 27.2 | 16.2 | 22.5 |
-| `Metal`, 808 cymbal | 24.9 | 36.1 | 24.1 | 31.7 |
-| `Clap`, 808 clap | 15.4 | 22.2 | 14.8 | 19.0 |
+| The oscillators of a kit, for one width of the squares | 8.6 | - | 8.7 | - |
+| `Kick`, 909 bass drum | 19.2 | 23.4 | 19.3 | 20.9 |
+| `Snare`, 909 snare | 28.4 | 35.2 | 28.6 | 32.9 |
+| `Metal`, 808 open hi-hat | 18.5 | 28.4 | 17.1 | 23.2 |
+| `Metal`, 808 cymbal | 38.8 | 52.8 | 38.1 | 47.3 |
+| `Clap`, 808 clap | 15.4 | 21.7 | 14.1 | 17.9 |
 
-For comparison, one hit with a recording and a tone takes 28.5 at `"s"` and 28.1 at 3 in the busy load, with its level, its pan, and its part of the ring-down. Level and pan take 5.0 for a stereo signal, which is the upper limit for a hit. A kit renders the oscillators once, and only while a hit of `Metal` sounds.
+For comparison, one hit with a recording and a tone takes 28.5 at `"s"` and 28.1 at 3 in the busy load, with its level, its pan, and its part of the ring-down. Level and pan take 5.0 for a stereo signal, which is the upper limit for a hit. A kit renders the oscillators only while a hit of `Metal` sounds, once for the hi-hats and the cowbell and once for the cymbal.
 
 The kernels `kit-*` time the kit of `vave-engine`. Four hits start in the same block and replace the four that sound, which is the slowest case. They give these calibrated values in thousands of cycles, for one kit and its slowest block, without the modulation of the track:
 
 | Kernel | Hits | Settings per hit that move in each tick | At `"s"` | At 3 |
 | --- | --- | --- | --- | --- |
-| `kit-models` | Cymbal and three snares | 8 | 209 | 176 |
-| `kit-plain` | The same | 2 | 198 | 169 |
+| `kit-models` | Cymbal and three snares | 8 | 226 | 189 |
+| `kit-plain` | The same | 2 | 216 | 183 |
 | `kit-recordings` | Four with a recording and a tone | 8 | 160 | 128 |
 | Hand-made hits of the loads | Four with a recording and a tone | - | 116 | 112 |
 
 - The modulation of the track takes 27 at `"s"` and 24 at 3 in `kit-models` and `kit-recordings`, and 14 and 13 in `kit-plain`. The loads count their own modulation.
-- The kernels alone, with moving settings and with level and pan, add up to 172 at `"s"` and 161 at 3 for the cymbal and the three snares (calculated). The kit adds the reading and conversion of its settings, the starts, the ring-down, and the buffers.
+- The kernels alone, with moving settings and with level and pan, add up to 187 at `"s"` and 175 at 3 for the cymbal and the three snares (calculated). The kit adds the reading and conversion of its settings, the starts, the ring-down, and the buffers.
 - Section 4.3.5 of `docs/design/engine.md` holds the cost of each kind of hit.
 
 Both kits run on CPU1. The slowest load has two kits and the busy load has one. This is what they leave there of the 742 thousand cycles that CPU1 may use, if the kits of the kernels take the place of the hand-made hits (calculated):
@@ -494,8 +494,8 @@ Both kits run on CPU1. The slowest load has two kits and the busy load has one. 
 | --- | --- | --- | --- | --- |
 | Hand-made, as in the loads | -11 | 91 | 47 | 148 |
 | `kit-recordings` | -103 | 59 | 1 | 132 |
-| `kit-plain` | -181 | -27 | -38 | 89 |
-| `kit-models` | -203 | -40 | -49 | 82 |
+| `kit-plain` | -217 | -55 | -56 | 75 |
+| `kit-models` | -237 | -66 | -66 | 69 |
 
 - At 3, only two kits that each play a cymbal and three snares exceed the slowest load, by the time of one or two hits. The busy load fits with every kit.
 - At `"s"`, the slowest load does not fit with any of these kits, and the busy load fits only with recordings, with nothing to spare. With `kit-models`, five hits would have to end in the slowest load.

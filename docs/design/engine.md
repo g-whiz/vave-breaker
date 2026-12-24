@@ -341,7 +341,7 @@ The module `drums` of `vave-dsp` has four kernels. Each follows the circuit of a
 | --- | --- | --- |
 | `Kick` | Bass drum and toms of the 808, bass drum of the 909 | One sine whose pitch falls in a fast and a slow part, a soft clip that keeps the peak, and a click from a decaying pulse and filtered noise |
 | `Snare` | Snare, rim shot, and claves of the 808, and snare, toms, and rim shot of the 909 | Two sines at a ratio, a soft clip, and noise through a band-pass and a high-pass filter |
-| `Metal` | Closed hi-hat, open hi-hat, cymbal, and cowbell of the 808 | Six square waves, or two for the cowbell, through one or two band-pass filters with decays of their own, an amplifier that favours one side of the wave, and a high-pass filter |
+| `Metal` | Closed hi-hat, open hi-hat, cymbal, and cowbell of the 808 | Six square waves, or two for the cowbell, through one or two band-pass filters with decays of their own, an amplifier that favours one side of the wave, and a high-pass filter. The cymbal adds a little noise and has a high-pass filter for each band. |
 | `Clap` | Clap of the 808 and of the 909 | Four bursts of noise and a tail through a band-pass and a high-pass filter |
 
 "808" and "909" stand for the Roland TR-808 and TR-909. The project wrote the models from published descriptions of the circuits [TR-808] [TR-909] [WERNER-BD] [WERNER-CY] and fitted the constants and settings to recordings of the machines. It copied no code, and no recording is in the repository or in the models.
@@ -356,6 +356,21 @@ The module `drums` of `vave-dsp` has four kernels. Each follows the circuit of a
 - The kernels do not oversample. At full `Drive`, the aliases of a bass drum with a sine of 2 kHz are at -23 dB (measured in the same review).
 - `drums::presets` holds 27 fitted sounds, 17 of the 808 and 10 of the 909, as constants with names of at most 12 characters. They become presets of the kit.
 - The hi-hats and cymbals of the 909 are recordings in the machine itself [TR-909], so the kit plays them as recordings, which the owner found good: "cymbal samples for the 909 sounds good".
+
+The 808 cymbal follows version a of four that the owner heard beside the recording on 2026-12-24: "A sounds pretty close. Just needs to be louder on the attack". They had said about the version before it: "The tail is what really sounds different". This is how the new one is built (measured by this project on recordings, except the last row):
+
+| Part | Value |
+| --- | --- |
+| Squares | High for 46% of each cycle, where the hi-hats and the cowbell have 18% |
+| Ahead of the bands | The square of the signal and noise, which fill the gaps between the harmonics as in the recording |
+| First band | 6.7 kHz. 83% of its level fall in a fifth of `Decay`, and the rest in the whole of it. |
+| Second band | 3.2 kHz. At first, `Swell` takes 80% of it away, and this part returns with a time constant of 45 ms. |
+| `Attack` | A third more level, or 2.5 dB, for the first 30 ms, which goes away in `Atk decay`. The owner has not heard this value yet. |
+
+- Before, the second band started at 0 and swelled in for 60 ms. The attack was as loud as in the recording, but 4 to 9 dB too soft between 700 Hz and 4.2 kHz in the first 20 ms.
+- `Swell`, `Swell time`, `Attack`, and `Atk decay` act on the levels, which already move in each segment, so they cost nothing per sample.
+- A hit starts in the middle of the squares. This gave a step at its first sample, which was high or low by chance. The bands of the cymbal now start as if the first value had lasted for long. The largest peak of the first 4 frames falls from 5.2 to 3.0 times the level of the hit, and the first 5 ms lose 0.2 dB (measured on 200 and on 40 starts). The peaks after that come from edges that meet by chance, and they are as frequent later in the sound.
+- A cheaper form has one high-pass for both bands. It lies 1.1 dB from the version that the owner chose in the tail and 2.9 dB in the first 150 ms, where two starts of the same version differ by 0.5 and 0.9 dB. The kit does not use it.
 
 The 808 clap, closed hi-hat, and cymbal are the models that lie furthest from the originals. The owner was asked whether these three should be recordings, and answered: "The new 808 and 909s sound very good". An agent, and not the owner, reads this as consent to synthesize all three.
 
@@ -380,14 +395,14 @@ The hit reads `Sample` in the first tick of its note, as before, so a lane can g
 
 In the 808, the hi-hats, the cymbal, and the cowbell share six oscillators that never stop [WERNER-CY]. The kit does the same (proposal). It renders `Oscillators` once per tick, and only while a voice plays `Metal`.
 
-Six kernels `Oscillator` would take about 30 thousand cycles per block (estimated from the synthesizer in Section 5.5 of `docs/design/benchmark.md`), and the loops take 8.3 thousand. `Loops` holds the six waves as three loops of two waves each, of 1,660, 637, and 1,399 frames of 16 bits. The loops have different lengths, so their sum repeats only after hours (calculated). `Loops::new` computes them once at the start of the firmware, into memory that the caller lends, with integer phases, so the host and the unit get the same bits.
+Six kernels `Oscillator` would take about 30 thousand cycles per block (estimated from the synthesizer in Section 5.5 of `docs/design/benchmark.md`), and the loops take 8.6 thousand for one width. `Loops` holds the six waves as three loops of two waves each, of 1,660, 637, and 1,399 frames of 16 bits. The squares exist in two widths, 18% and 46%, each with loops of its own. The kit renders only the widths that a sounding hit needs, and both stand at the same place. The loops have different lengths, so their sum repeats only after hours (calculated). `Loops::new` computes them once at the start of the firmware, into memory that the caller lends, with integer phases, so the host and the unit get the same bits.
 
-- The loops take 7,392 bytes of RAM, once for both kits. The firmware lends the memory, as for the lines of the delay and the reverb, and the engine passes the loops to each kit. They come from the reserve of Section 7.1 of `docs/design/architecture.md`.
+- The loops take 14,784 bytes of RAM, once for both kits. If the hi-hats used the width of 46% too, only the pair of the cowbell would need the narrow squares, which would save 4,072 bytes. Two bands of the hi-hats would then change by 0.9 and 1.0 dB (measured), and the owner has accepted the hi-hats as they are. The firmware lends the memory, as for the lines of the delay and the reverb, and the engine passes the loops to each kit. They come from the reserve of Section 7.1 of `docs/design/architecture.md`.
 - Flash would save the RAM, but a block reads 768 bytes of the loops, and the 12 to 15 cache lines would cost 6 to 11 thousand cycles if none is cached (calculated from Section 5.5 of `docs/design/benchmark.md`).
 - Metal hits that overlap share one place in the waves, as in the machine. When a hit starts while no other metal hit sounds, the kit creates `Oscillators` anew from the seed that noise would get (Section 4.3), so repeated hits differ and a clip still sounds the same after each start of playback. The exception is a cymbal that still rings when playback starts: the oscillators go on, and the first metal hits of the clip differ from those of the last start.
 - The rate of the loops is the full 44.1 kHz. At half the rate, the hi-hats and the cymbal would lose what lies above 11 kHz, which holds between a tenth and a half of the energy of the originals (measured by this project on recordings).
 
-With the shared loops, a hi-hat costs about as much as a snare, and a cymbal or a cowbell about 10 thousand cycles per block more. Section 4.3.5 holds the cost of each kind of hit.
+With the shared loops, a hit that starts at `"s"` costs 9 thousand cycles per block more than a snare for a hi-hat, 17 for a cowbell, and 29 for a cymbal. Section 4.3.5 holds the cost of each kind of hit.
 
 #### 4.3.4. Models and the Voice Rules
 
@@ -411,19 +426,22 @@ This is what one hit adds to a kit in a block of 128 frames, in thousands of cyc
 | 808 bass drum, 808 tom | 34 | 31 | 40 | 27 | 25 | 32 |
 | 909 bass drum | 34 | 31 | 37 | 27 | 25 | 30 |
 | 909 tom, both snares, rim shot, claves | 45 | 43 | 47 | 38 | 37 | 40 |
-| Hi-hats | 48 | 44 | 50 | 38 | 38 | 41 |
-| Cymbal, cowbell | 56 | 53 | 58 | 47 | 47 | 49 |
+| Hi-hats | 54 | 50 | 56 | 41 | 40 | 43 |
+| Cowbell | 62 | 58 | 64 | 50 | 49 | 52 |
+| Cymbal | 74 | 71 | 76 | 62 | 61 | 64 |
 | Claps | 31 | 29 | 33 | 24 | 23 | 26 |
 
 - A kit in which nothing sounds takes 11 at `"s"` and 6 at 3. The modulation of its track is not in the table.
-- The hits of `Metal` include the shared oscillators, which take 8 to 9 and which a second such hit does not pay again.
+- The hits of `Metal` include the shared oscillators, which take 9 and which a second such hit does not pay again. The exception is a cymbal beside a hi-hat or a cowbell, because the two need different widths of the squares.
+- The hi-hats and the cowbell became dearer with the new cymbal, by 6 at `"s"` and 3 at 3, because they also read and prepare `Swell`, `Swell time`, `Attack`, and `Atk decay`, one of which moves in the trial (inferred from a profile).
+- The cheaper form of the cymbal in Section 4.3.1 would save about 6 at `"s"` (estimated from the time in the second high-pass).
 - A hit that ends frees what it costs while it sounds. The ring-down takes back 2 to 5 of this in the block in which it starts.
 
 Three proposals for a lower cost were rejected:
 
-- A weight for each hit. A hit with `Snare` or `Metal` would weigh 3, any other hit 2, and the sounding hits of a kit at most 8 together. This ends hits also when the rest of the engine leaves enough time, and it narrows OD-50. It would also not have been enough at `"s"`: a cymbal, a snare, and a bass drum that start together would take about 30 more than the 4 hits of the loads (calculated).
+- A weight for each hit. A hit with `Snare` or `Metal` would weigh 3, any other hit 2, and the sounding hits of a kit at most 8 together. This ends hits also when the rest of the engine leaves enough time, and it narrows OD-50. It would also not have been enough at `"s"`: a cymbal, a snare, and a bass drum that start together would take about 48 more than the 4 hits of the loads (calculated).
 - The preparation of a hit in the blocks before it starts. A start costs at most 4 more than a block in which the hit sounds, so this would save little, and live notes are not known in advance.
-- Half the rate for the filters of the models. It halves only what moving settings add, which is 7 to 11 of the 36 thousand cycles of the kernels for a snare or a cymbal at `"s"` (calculated).
+- Half the rate for the filters of the models. It halves only what moving settings add, which is 7 of the 35 thousand cycles of the kernel for a snare and 14 of the 53 for a cymbal at `"s"` (calculated).
 
 ### 4.4. Virtual Analogue Synthesizer
 
@@ -866,13 +884,13 @@ The next table gives the name of each number, and the one after it the curves. A
 | 2 | `Clk tone` | `Nse tone` | `Tone` | `Tone` |
 | 3 | `Tone level` | `Tone level` | `Main level` | `Bst level` |
 | 4 | `Tone freq` | `Tone freq` | `Low cut` | `Low cut` |
-| 5 | `Sweep` | `Sweep` | - | `Spacing` |
-| 6 | `Sweep time` | `Sweep time` | - | - |
+| 5 | `Sweep` | `Sweep` | `Swell` | `Spacing` |
+| 6 | `Sweep time` | `Sweep time` | `Atk decay` | - |
 | 7 | `Hold` | `Ratio` | `Bite` | - |
-| 8 | `Clk noise` | `Balance` | - | - |
+| 8 | `Clk noise` | `Balance` | `Attack` | - |
 | 9 | `Decay` | `Decay` | `Decay` | `Bst decay` |
 | 12 | `Clk decay` | `Nse decay` | `Tail decay` | `Tail decay` |
-| 13 | `Drive` | `Drive` | - | - |
+| 13 | `Drive` | `Drive` | `Swell time` | - |
 
 | Names | Curve and range |
 | --- | --- |
@@ -884,11 +902,12 @@ The next table gives the name of each number, and the one after it the curves. A
 | `Decay` and `Tail decay` of `Metal` | `Square`, 0 to 8 s, because the cymbal of the 808 rings for more than 4 s |
 | `Hold` | `Square`, 0 to 0.25 s |
 | `Spacing` | `Exponential`, 2 ms, 4.643856 octaves, which ends at 50 ms |
-| `Clk noise`, `Balance`, `Bite`, `Drive` | `Linear`, 0 to 1 |
+| `Atk decay`, `Swell time` | `Square`, 0 to 1 s |
+| `Clk noise`, `Balance`, `Bite`, `Drive`, `Attack`, `Swell` | `Linear`, 0 to 1 |
 
-- `Clk` stands for click, `Nse` for noise, and `Bst` for burst, because the number of the hit leaves 10 characters for a name.
-- Times of a model are the times of a fall by 60 dB. `Clk noise` is the share of noise in the click, `Balance` the share of the second sine, and `Bite` the strength of the uneven amplifier.
-- The hi-hats have no tail, so `Tail level` and `Tail decay` have no effect on them.
+- `Clk` stands for click, `Nse` for noise, `Bst` for burst, and `Atk` for attack, because the number of the hit leaves 10 characters for a name.
+- Times of a model are the times of a fall by 60 dB. `Clk noise` is the share of noise in the click, `Balance` the share of the second sine, and `Bite` the strength of the uneven amplifier. `Attack` is how much louder a hit starts, up to twice its level, and `Swell` the share of the tail that is missing at first.
+- The hi-hats have no tail, so `Tail level`, `Tail decay`, `Swell`, and `Swell time` have no effect on them.
 - `Sample` and `Choke` are choices for each model, and no other number is one. This has to stay so, because a project stores a choice by its index and all other values as steps (Section 5.6 of `docs/design/project-format.md`). The descriptors that `vave-mod` and `vave-project` read therefore need no knowledge of the models. For the interface, `model_descriptor` returns the descriptor of a number for an entry of `Sample`. The kit converts the value that the curve of the hit gives back to the stored one, and applies the curve of the model.
 - Two machines share one table for each kernel, so a new kind of an existing kernel is only a new entry at the end of the list. The LinnDrum, which comes next for the owner (OD-93), needs none, because it plays recordings.
 
@@ -1128,7 +1147,7 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 | Reserve | 448 | |
 | Total | 32,768 | |
 
-The kit with the drum models takes 2,376 bytes on a target with addresses of 32 bits (measured with `size_of`). The largest parts are the last two ticks of its 4 voices, with 1,024 bytes, and the state of 4 hits, with 300 each. The largest model takes 288 bytes. A hit shares its memory between a model and the parts of a hybrid hit, because it never has both, and the noise shares the memory of the decoder. The kit needs no `ParameterTable`, because its parameters follow each other in the patch.
+The kit with the drum models takes 2,376 bytes on a target with addresses of 32 bits (measured with `size_of`). The largest parts are the last two ticks of its 4 voices, with 1,024 bytes, and the state of 4 hits, with 300 each. The largest model, `Metal`, takes 256 bytes. A hit shares its memory between a model and the parts of a hybrid hit, because it never has both, and the noise shares the memory of the decoder. The kit needs no `ParameterTable`, because its parameters follow each other in the patch.
 
 No instrument needs more than 4 voices in `vave-mod`, because tails have none there.
 
@@ -1237,7 +1256,7 @@ These tests belong to `vave-dsp`, beside those that Section 3.3 of `docs/design/
 - Parts of a kick: it sounds at its frequency, starts its sweep at the set interval, has the slow part of the sweep, rises in a few frames, and falls by 60 dB in its decay after the hold. It ends where the amplifier of its machine cuts it off, but not before its click.
 - Pitch: the presets of `Kick` end within 10% of the pitches of the machines.
 - Parts of a snare: the sweep, the second sine, and the noise fall in their own times, and the noise ends at its cut. The strength of the even overtones matches the uneven clip.
-- Parts of a metal hit: each band has its own decay and cut, and a share of the squares passes beside the bands of the cowbell.
+- Parts of a metal hit: each band has its own decay and cut, and a share of the squares passes beside the bands of the cowbell. The attack and the swell have the levels and times of their settings, and the start of a cymbal is no louder than what follows, wherever the oscillators stand.
 - Parts of a clap: it has four bursts at its spacing, the last one falls 5 to 6 times as slowly, and the tail falls in its decay.
 - Ends: a level of 0 for ten ticks ends no hit of a kick, a snare, a hat, a cymbal, or a cowbell. After its end, a kick without a click is exactly silent, and a snare stays below -80 dB.
 - `level` includes the click of a kick. It never rises, except in a clap, and the next 512 frames reach at most 3 times its value plus 0.02.
