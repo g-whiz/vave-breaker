@@ -694,19 +694,44 @@ fn a_stop_ends_the_repeats() {
 }
 
 #[test]
-fn repeats_play_after_any_number_of_starts_and_releases() {
+fn a_repeat_that_the_swing_moves_onto_the_end_is_left_out() {
+    let mut stage = four_steps([note(1, 3, 60).with_repeats(repeated(3))]);
+    let swing = Swing::new(SwingGrid::Sixteenth, 75).unwrap();
+    stage.sequencer.command(Command::Swing(swing));
+    stage.play(1);
+    let [played, ..] = stage.blocks(blocks_until(900));
+    assert_eq!(played.notes(), [(frame_of(360), 60)]);
+}
+
+#[test]
+fn repeats_play_after_any_number_of_starts() {
     let mut stage = four_steps([note(0, 960, 60).with_repeats(repeated(4))]);
-    for number in 0..40 {
+    for _ in 0..20 {
         stage.play(1);
         stage.block();
-        if number % 2 == 0 {
-            stage.sequencer.release_all(track(0));
-            stage.block();
-        }
     }
     stage.play(1);
     let [played, ..] = stage.blocks(blocks_until(900));
     assert_eq!(played.starts.len(), 4);
+}
+
+#[test]
+fn repeats_play_after_any_number_of_releases() {
+    let mut stage = four_steps([note(0, 960, 60).with_repeats(repeated(4))]);
+    stage.play(1);
+    let mut played_blocks = 0;
+    let mut starts_until = |stage: &mut Stage, pulse| {
+        let count = blocks_until(pulse) - played_blocks;
+        played_blocks += count;
+        let [played, ..] = stage.blocks(count);
+        played.starts.len()
+    };
+    for pass in 0..20 {
+        assert_eq!(starts_until(&mut stage, 960 * pass + 100), 1, "{pass}");
+        stage.sequencer.release_all(track(0));
+        assert_eq!(starts_until(&mut stage, 960 * pass + 900), 0, "{pass}");
+    }
+    assert_eq!(starts_until(&mut stage, 960 * 20 + 900), 4);
 }
 
 #[test]
