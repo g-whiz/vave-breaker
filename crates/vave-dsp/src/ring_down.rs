@@ -36,6 +36,7 @@ use crate::StereoGain;
 ///     ring_down.add(&mut left, &mut right);
 /// }
 /// assert_eq!((left, right), ([0.0; 128], [0.0; 128]));
+/// assert!(ring_down.is_silent());
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub struct RingDown {
@@ -83,6 +84,12 @@ impl RingDown {
         self.low.start(&LOW, value, slope, gains);
         let slope = -2.0 * brightness * REST.rate * rest;
         self.rest.start(&REST, rest, slope, gains);
+    }
+
+    /// Returns whether nothing is left of the voices that were stopped.
+    #[must_use]
+    pub const fn is_silent(&self) -> bool {
+        self.low.frames == 0 && self.rest.frames == 0
     }
 
     /// Adds the next frames to both channels.

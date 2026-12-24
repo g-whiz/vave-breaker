@@ -105,7 +105,7 @@ struct Sounding {
     /// The identifier until the end of the note, because another note can have it later.
     held: Option<NoteId>,
     /// The frames from the start of the note to that of the present tick.
-    age: u16,
+    age: u32,
     frames: NoteFrames,
     /// Whether the voice only fades out, because fewer voices may sound.
     is_leaving: bool,
@@ -168,6 +168,10 @@ impl Default for Voices {
     }
 }
 
+/// The number of frames after its start before which no other chop replaces a chop.
+#[expect(clippy::cast_possible_truncation, reason = "a fade has few frames")]
+const SHORTEST_CHOP: u32 = FadeOut::FRAMES as u32;
+
 const _: () = assert!(
     FadeOut::FRAMES >= TICK_FRAMES as usize,
     "a chop starts at most once in a tick"
@@ -210,9 +214,9 @@ impl Voices {
             let start = sounding.frames.start.unwrap_or(0);
             let age = sounding
                 .age
-                .saturating_add(offset(note.frame()))
-                .saturating_sub(start);
-            if usize::from(age) < FadeOut::FRAMES {
+                .saturating_add(offset(note.frame()).into())
+                .saturating_sub(start.into());
+            if age < SHORTEST_CHOP {
                 return Placement::Dropped;
             }
         }
@@ -369,7 +373,7 @@ impl Voices {
             .filter_map(|voice| voice.sounding.as_mut())
         {
             let start = sounding.frames.start.unwrap_or(0);
-            sounding.age = sounding.age.saturating_add(TICK_FRAMES - start);
+            sounding.age = sounding.age.saturating_add((TICK_FRAMES - start).into());
             sounding.frames = NoteFrames::NONE;
         }
     }
@@ -385,6 +389,15 @@ impl Voices {
     #[must_use]
     pub fn number(&self, voice: VoiceIndex) -> Option<NoteNumber> {
         self.get(voice).map(|sounding| sounding.number)
+    }
+
+    /// Returns the frames from the start of the note that a voice plays to that of the present
+    /// tick, or `None` for a free voice.
+    ///
+    /// The number stops at its largest value, which is after more than a day.
+    #[must_use]
+    pub fn age(&self, voice: VoiceIndex) -> Option<u32> {
+        self.get(voice).map(|sounding| sounding.age)
     }
 
     /// Returns whether a voice only fades out, because fewer voices may sound than before.
