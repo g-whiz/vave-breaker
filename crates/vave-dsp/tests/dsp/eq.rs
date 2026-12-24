@@ -271,6 +271,39 @@ fn random_bands(random: &mut Random) -> [Band; 4] {
 }
 
 #[test]
+fn the_channels_of_an_equalizer_are_treated_alike_while_its_bands_move() {
+    let mut random = Random::new(5);
+    let first = random_bands(&mut random);
+    let (mut straight, mut crossed) = (eq(first), eq(first));
+    for _ in 0..64 {
+        let bands = random_bands(&mut random);
+        set(&mut straight, bands);
+        set(&mut crossed, bands);
+        let [mut left, mut right] = [(); 2].map(|()| [(); 32].map(|()| random.between(-1.0, 1.0)));
+        let (mut other_left, mut other_right) = (right, left);
+        straight.process(&mut left, &mut right);
+        crossed.process(&mut other_left, &mut other_right);
+        assert_eq!([left, right], [other_right, other_left]);
+    }
+}
+
+#[test]
+fn an_equalizer_goes_back_to_its_first_settings() {
+    let (first, second) = ([[500.0, 12.0, 1.0]; 4], [[500.0, -12.0, 1.0]; 4]);
+    let (mut kernel, mut unmoved) = (eq(first), eq(first));
+    for bands in [second, first] {
+        set(&mut kernel, bands);
+        kernel.process(&mut [0.0; 512], &mut [0.0; 512]);
+    }
+    let mut outputs = [[0.0_f32; 512]; 2];
+    for (output, kernel) in outputs.iter_mut().zip([&mut kernel, &mut unmoved]) {
+        output[0] = 1.0;
+        kernel.process(output, &mut [0.0; 512]);
+    }
+    assert_eq!(outputs[0], outputs[1]);
+}
+
+#[test]
 fn an_equalizer_gives_the_same_result_for_any_split() {
     assert_splits_change_nothing(|| {
         let mut random = Random::new(3);
