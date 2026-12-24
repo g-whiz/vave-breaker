@@ -8,7 +8,7 @@ use crate::{
     output::TrackOutput,
     playing::Fill,
     status::{Status, TrackStatus},
-    track::{Context, LaneRefresh, Pulse, Track, Waiting},
+    track::{Context, LaneRefresh, Pulse, Shared, Track, Waiting},
 };
 
 /// The multiple of a time in the song for which a launch waits.
@@ -328,10 +328,8 @@ impl Sequencer {
         }
 
         let mut playback = Playback {
-            context: Context {
+            shared: Shared {
                 song,
-                patch: &patches[0],
-                track: TrackIndex::FIRST,
                 block,
                 start: self.time,
                 swing: self.swing,
@@ -569,16 +567,16 @@ impl Sequencer {
     fn play_pulse(&mut self, playback: &mut Playback<'_>, pulse: u32, frame: Frame) {
         playback.frame = frame;
         let pulse = Pulse {
-            time: playback.context.start.plus(pulse),
-            count: playback.context.block.first_pulse().wrapping_add(pulse),
+            time: playback.shared.start.plus(pulse),
+            count: playback.shared.block.first_pulse().wrapping_add(pulse),
             frame,
         };
         let new_mode = self.waiting_mode.take_if(|waiting| {
-            playback.context.is_running && pulse.time.pulses_since(waiting.time) >= 0
+            playback.shared.is_running && pulse.time.pulses_since(waiting.time) >= 0
         });
         if let Some(waiting) = new_mode {
             self.mode = waiting.mode;
-            playback.context.mode = self.mode;
+            playback.shared.mode = self.mode;
         }
         for (track, context, output) in playback.tracks(&mut self.tracks) {
             track.play_pulse(&context, pulse, output);
@@ -596,8 +594,7 @@ struct WaitingMode {
 
 /// The progress of [`Sequencer::next_block`].
 struct Playback<'a> {
-    /// What the tracks read, with the number and the patch of the first one.
-    context: Context<'a>,
+    shared: Shared<'a>,
     patches: &'a [Patch; TRACKS],
     output: &'a mut BlockOutput,
     /// The number of messages that this block has taken from the inbox.
@@ -606,13 +603,13 @@ struct Playback<'a> {
     frame: Frame,
 }
 
-impl<'a> Playback<'a> {
+impl Playback<'_> {
     /// Returns every track with what it reads and writes.
     fn tracks<'b>(
         &'b mut self,
         tracks: &'b mut [Track; TRACKS],
-    ) -> impl Iterator<Item = (&'b mut Track, Context<'a>, &'b mut TrackOutput)> {
-        let context = self.context;
+    ) -> impl Iterator<Item = (&'b mut Track, Context<'b>, &'b mut TrackOutput)> {
+        let shared = &self.shared;
         let places = TrackIndex::all().zip(self.patches);
         tracks
             .iter_mut()
@@ -620,9 +617,9 @@ impl<'a> Playback<'a> {
             .zip(self.output.tracks_mut())
             .map(move |((state, (track, patch)), output)| {
                 let context = Context {
+                    shared,
                     patch,
                     track,
-                    ..context
                 };
                 (state, context, output)
             })

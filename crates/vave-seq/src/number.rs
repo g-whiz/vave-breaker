@@ -119,10 +119,6 @@ position!(
     TickIndex
 );
 
-impl TrackIndex {
-    pub(crate) const FIRST: Self = Self(0);
-}
-
 impl ClipStep {
     pub(crate) const FIRST: Self = Self(0);
 }

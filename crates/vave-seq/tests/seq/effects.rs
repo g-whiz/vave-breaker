@@ -1,8 +1,10 @@
 use vave_mod::{Curve, Interpolation, LaneIndex, Norm, Patch, PatchChange, Place};
 use vave_seq::{
-    BuiltInTuning, ClipId, ClipStep, Command, Degree, Edit, FineOffset, Frames, Key, LaneSettings,
-    Level, LiveNote, MELODIC_EFFECTS, Mode, NoteNumber, NoteSource, NoteStart, PhantomStep, Pitch,
-    Tuning, TuningOffset, UserTuningIndex,
+    BLOCK_FRAMES, BuiltInTuning, ClipId, ClipSettings, ClipStep, ClipSwing, Command, Degree, Edit,
+    FineOffset, Frames, Key, LaneSettings, Launch, LaunchQuantization, Level, LiveNote,
+    MELODIC_EFFECTS, Mode, Note, NoteLength, NoteNumber, NoteSource, NoteStart, PhantomStep, Pitch,
+    SceneIndex, StepCount, StepLength, Swing, SwingGrid, Tempo, Tuning, TuningOffset,
+    UserTuningIndex,
 };
 
 use crate::stage::{Stage, clip, note, track};
@@ -174,7 +176,7 @@ fn the_values_of_a_stored_note_reach_its_start() {
     let mut bytes = note(0, 100, 60).to_bytes();
     bytes[4] = 25_i8.to_le_bytes()[0];
     bytes[6..9].copy_from_slice(&[77, 20, 30]);
-    let stored = vave_seq::Note::from_bytes(bytes).unwrap();
+    let stored = Note::from_bytes(bytes).unwrap();
     stage.add_notes(0, 0, [stored]);
     stage.play(1);
     let start = stage.block()[0].starts[0].1;
@@ -312,4 +314,145 @@ fn the_choices_keep_their_order() {
         assert_eq!((descriptor.number(), descriptor.name()), (number, name));
         assert_eq!(descriptor.curve(), Curve::Choices(names));
     }
+}
+
+/// Locks the key of steps of a clip on track 0, by the entry in the choice of keys.
+fn lock_keys(stage: &mut Stage, on: u8, keys: &[(u8, u8)]) {
+    let key = stage.patches[0].parameter(Place::NoteEffects, KEY).unwrap();
+    let lane = LaneIndex::new(0).unwrap();
+    let id = ClipId::new(track(0), clip(on));
+    let settings = LaneSettings::new(key, Interpolation::Hold, PhantomStep::Wrap);
+    stage.edit(Edit::Lane(id, lane, Some(settings)));
+    for (step, entry) in keys {
+        let value = Norm::for_choice(*entry, 13);
+        let step = ClipStep::new(*step).unwrap();
+        stage.edit(Edit::Value(id, lane, step, Some(value)));
+    }
+}
+
+/// Plays the third degree of the mode as a live note before and after the second
+/// sixteenth of the song, in the same block, and returns both numbers.
+fn around_the_second_step(stage: &mut Stage) -> Vec<i32> {
+    stage.blocks(43 - stage.frame / u32::from(BLOCK_FRAMES));
+    for (key, frame) in [(1, 0), (2, 120)] {
+        let live = LiveNote::new(NoteSource::Key(key), degree(2), Level::FULL);
+        let arrival = stage.arrival(frame);
+        stage.sequencer.note_on(track(0), live, arrival).unwrap();
+    }
+    let [played, ..] = stage.block();
+    played.numbers()
+}
+
+#[test]
+fn a_change_within_a_block_applies_to_the_notes_after_it() {
+    let start = || {
+        let mut stage = Stage::new();
+        stage.sequencer.command(Command::Mode(Key::C, Mode::Major));
+        let sixteenth = Command::Quantization(LaunchQuantization::Sixteenth);
+        stage.sequencer.command(sixteenth);
+        stage
+    };
+
+    let mut locked = start();
+    lock_keys(&mut locked, 0, &[(0, 1), (1, 6)]);
+    locked.play(1);
+    assert_eq!(around_the_second_step(&mut locked), [64, 69]);
+
+    let mut stopped = start();
+    lock_keys(&mut stopped, 0, &[(0, 6)]);
+    stopped.play(1);
+    stopped.block();
+    let stop = Command::Launch(track(0), Launch::Stop);
+    stopped.sequencer.command(stop);
+    assert_eq!(around_the_second_step(&mut stopped), [69, 64]);
+
+    let f = Key::new(5).unwrap();
+    for (mode, expected) in [
+        ((f, Mode::Major), [64, 69]),
+        ((Key::C, Mode::NaturalMinor), [64, 63]),
+    ] {
+        let mut stage = start();
+        let scene = SceneIndex::new(0).unwrap();
+        stage.edit(Edit::SceneMode(scene, Some(mode)));
+        stage.sequencer.command(Command::Start);
+        stage.block();
+        let scene = Command::Scene(scene, *stage.song.scene(scene));
+        stage.sequencer.command(scene);
+        assert_eq!(around_the_second_step(&mut stage), expected);
+    }
+}
+
+#[test]
+fn a_stop_ends_the_values_that_the_lanes_gave() {
+    let mut stage = Stage::new();
+    stage.sequencer.command(Command::Mode(Key::C, Mode::Major));
+    lock_keys(&mut stage, 0, &[(0, 6)]);
+    stage.play(1);
+    stage.block();
+    assert_eq!(play(&mut stage, degree(2)), Some(69_000));
+    stage.sequencer.command(Command::Stop);
+    assert_eq!(play(&mut stage, degree(2)), Some(64_000));
+}
+
+#[test]
+fn an_edit_of_a_lane_applies_to_the_next_note_of_the_same_step() {
+    let mut stage = Stage::new();
+    lock_keys(&mut stage, 0, &[(0, 1), (1, 1)]);
+    let early = |number: i8, timing| {
+        let step = ClipStep::new(1).unwrap();
+        let length = NoteLength::new(10).unwrap();
+        Note::new(step, length, degree(number)).with_micro_timing(timing)
+    };
+    stage.add_notes(0, 0, [early(0, -100), early(1, -20)]);
+    stage.play(1);
+    let [first, ..] = stage.blocks(35);
+    assert_eq!(first.numbers(), [60]);
+    lock_keys(&mut stage, 0, &[(1, 6)]);
+    let [second, ..] = stage.blocks(10);
+    assert_eq!(second.numbers(), [66]);
+}
+
+#[test]
+fn an_early_note_of_a_new_clip_takes_no_key_of_the_old_one() {
+    let settings = |steps| {
+        let steps = StepCount::new(steps).unwrap();
+        ClipSettings::new(steps, StepLength::ThirtySecondTriplet, ClipSwing::Follows)
+    };
+    let first = |timing| {
+        let (step, length) = (ClipStep::new(0).unwrap(), NoteLength::new(1).unwrap());
+        Note::new(step, length, degree(0)).with_micro_timing(timing)
+    };
+    let mut close = 0;
+    for offset in 1..60 {
+        let mut stage = Stage::new();
+        for (on, steps, key, timing) in [(0, 1, 1, 100), (1, 2, 6, -100)] {
+            let id = ClipId::new(track(0), clip(on));
+            stage.edit(Edit::Settings(id, settings(steps)));
+            lock_keys(&mut stage, on, &[(0, key)]);
+            stage.add_notes(0, on, [first(timing)]);
+        }
+        let swing = Swing::new(SwingGrid::Eighth, 53).unwrap();
+        for command in [
+            Command::Swing(swing),
+            Command::Tempo(Tempo::MAX),
+            Command::Quantization(LaunchQuantization::Off),
+            Command::Start,
+        ] {
+            stage.sequencer.command(command);
+        }
+        stage.blocks(offset);
+        stage.launch(0, 0);
+        stage.blocks(20);
+        let sixteenth = Command::Quantization(LaunchQuantization::Sixteenth);
+        stage.sequencer.command(sixteenth);
+        stage.launch(0, 1);
+        let mut before = Vec::new();
+        while stage.sequencer.waiting(track(0)) != Launch::Keep {
+            let [played, ..] = stage.block();
+            before = played.numbers();
+        }
+        assert_eq!(before.pop(), Some(65), "offset {offset}");
+        close += before.len();
+    }
+    assert!(close > 0);
 }

@@ -152,14 +152,15 @@ The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (
 | `Patch` of each track | 4 x 944 | 3,776 |
 | Content of a project, in RAM | | 13,984 |
 | Held, sounding, and waiting notes, effect state, pitches for glide, returned modulation | 4 x (16 x 12 + 16 x 12 + 48 x 24 + 128 + 2 x 4 x 4 + 36 x 4) | 7,360 |
-| The notes of the step that each track reads, and the repeats of sounding notes (Section 4.1) | 4 x (144 + 16 x 36 + 4) | 2,896 |
+| The notes of the step that each track reads, and the repeats of sounding notes (Section 4.1) | 4 x (144 + 16 x 40 + 4) | 3,152 |
+| The note effects at two steps, which the notes of a block share | 4 x 2 x 24 | 192 |
 | The movement that each lane makes, a count of the edits of each clip, and one of the replaced and removed modules of each track | 4 x 8 x 24 + 16 x 2 + 4 x 4 | 816 |
 | Arriving notes, external clock | 32 x 12 + 128 | 512 |
 | Output of a block | Section 3.5 | 3,728 |
 | History for the undo (Section 6.3) | 256 x 16 + 60 | 4,156 |
-| Total in RAM, 32.7 KiB | | 33,452 |
+| Total in RAM, 33.1 KiB | | 33,900 |
 
-The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. Of the 48 KiB for the open project (Section 7.1 of `docs/design/architecture.md`), 15.3 KiB stay free. Names, the chops of a sampler, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
+The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. Of the 48 KiB for the open project (Section 7.1 of `docs/design/architecture.md`), 14.9 KiB stay free. Names, the chops of a sampler, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
 
 These are sizes in RAM and not in flash, where a project is stored in another form. `docs/design/project-format.md` specifies that form, its size, and how a save survives a power cut.
 
@@ -279,7 +280,7 @@ Three ways to go back were compared. The RAM is calculated. The cycles come from
 | Changes in several clips | One step | A copy of each clip | One step |
 | Scenes, tunings, and the seed | The same ring | Need a second way | Included |
 
-The crate uses the ring of old values. It gives by far the most steps, and most steps change one or two things. The copy of the song is the simplest, but two steps would take 20 of the 22.2 KiB that would be free without the undo.
+The crate uses the ring of old values. It gives by far the most steps, and most steps change one or two things. The copy of the song is the simplest, but two steps would take 20 KiB, and only 19.0 KiB would be free without the undo.
 
 `History` takes 4,156 bytes and holds 256 entries. The firmware keeps it beside the `Project`, whose methods `edit_song_in`, `undo`, and `redo` take it, and calls `end_step` when a gesture ends. The rules for keys and the pause of 1 s therefore belong to the interface, and the crate knows nothing of them.
 
@@ -307,9 +308,9 @@ A larger ring was compared. The largest gesture that is realistic clears a track
 | More than now | 7.6 KiB | 4.5 KiB, if both forms share one buffer |
 | Effect on the rest | A position no longer fits into a byte | A second kind of entry of variable length, for which undo and redo have to swap a clip with its stored form |
 
-The ring keeps 256 entries. They cover four clips of 63 notes with settings of their own and no lanes, or four of 40 notes with two lanes of 16 steps each. A denser form would take about 30% of the 15.3 KiB that are free, for a gesture that is rare and is now refused instead of half undone.
+The ring keeps 256 entries. They cover four clips of 63 notes with settings of their own and no lanes, or four of 40 notes with two lanes of 16 steps each. A denser form would take about 30% of the 14.9 KiB that are free, for a gesture that is rare and is now refused instead of half undone.
 
-These are the slowest calls, measured as in Section 12. The stack is that of the deepest path from the call, and `next_block` needs 1,664 bytes on its own:
+These are the slowest calls, measured as in Section 12. The stack is that of the deepest path from the call, and `next_block` needs 1,404 bytes on its own:
 
 | Call | Instructions | Cycles | Share of a block | Stack in bytes |
 | --- | --- | --- | --- | --- |
@@ -330,7 +331,7 @@ These are the slowest calls, measured as in Section 12. The stack is that of the
 
 An undo or a redo is one call, and the song changes as a whole between two blocks. It is not spread over several blocks, because the player would then play half a step.
 
-`next_block` takes 78,000 cycles in the median block while 4 clips play and 763,000 in its slowest block, where the tempo, the swing, and a lane of every track change and 32 live notes arrive. The slowest calls do not fit beside that block. The interface therefore holds expensive calls back. These rules are a proposal, and the numbers in them are choices that M5 has to check:
+`next_block` takes 50,000 cycles in the median block while 4 clips play and 684,000 in the slowest one known (Section 12), where the tempo, the swing, and a lane of every track change and 32 live notes arrive. The slowest calls do not fit beside that block. The interface therefore holds expensive calls back. These rules are a proposal, and the numbers in them are choices that M5 has to check:
 
 - Expensive calls are an undo, a redo, `end_step`, and the edits that clear a clip, remove a lane, or split a note. All others are cheap.
 - All calls for the song wait in one queue and run in the order of the gestures. Later edits, undos, and redos wait behind an expensive call, and none overtakes it.
@@ -496,15 +497,20 @@ impl Sequencer {
 
 | Block | Median instructions | Largest | Cycles of the largest | Share of a block |
 | --- | --- | --- | --- | --- |
-| 4 clips play, with 8 lanes each and 8 notes on every eighth step. The largest is a block in which a step starts. | 28,600 | 61,900 | 163,000 | 18% |
-| The first block, which starts these clips, 32 notes, and 32 lanes | | 121,100 | 324,000 | 35% |
-| In each block, every track changes its clip, the tempo changes, and 32 live notes arrive | 245,500 | 245,800 | 659,000 | 71% |
-| In each block, the tempo, the swing, and a lane of each track change, and 32 live notes arrive. 8 lanes have values on the first and the last of 64 steps, and 8 notes lie on each step. | 194,000 | 262,000 | 701,000 | 76% |
-| The same with values on every step of a clip of 16 thirty-second triplets | 189,300 | 285,300 | 763,000 | 82% |
-| At 300 BPM, 8 notes of 8 repeats each lie on every thirty-second triplet of 4 clips, and 32 live notes arrive in every second block. The largest is the first block. | 127,400 | 251,900 | 722,000 | 78% |
-| The same blocks without the live notes | 63,800 | 198,500 | 587,000 | 63% |
+| 4 clips play, with 8 lanes each and 8 notes on every eighth step. The largest is a block in which a step starts. | 21,600 | 50,700 | 122,000 | 13% |
+| The first block, which starts these clips, 32 notes, and 32 lanes | | 100,900 | 251,000 | 27% |
+| In each block, every track changes its clip, the tempo changes, and 32 live notes arrive | 190,900 | 191,500 | 482,000 | 52% |
+| In each block, the tempo, the swing, and a lane of each track change, and 32 live notes arrive. 8 lanes have values on the first and the last of 64 steps, and 8 notes lie on each step. | 149,800 | 205,800 | 516,000 | 56% |
+| The same with values on every step of a clip of 16 thirty-second triplets | 144,300 | 227,200 | 572,000 | 62% |
+| At 300 BPM, 8 notes of 8 repeats each lie on every thirty-second triplet of 4 clips, and 32 live notes arrive in every second block. The largest is the first block. | 89,800 | 148,500 | 391,000 | 42% |
+| The same blocks without the live notes | 42,600 | 110,400 | 290,000 | 31% |
+| At 300 BPM, two steps meet: the 8 notes of each even thirty-second triplet are late, those of each odd one are early, and all have pulses of their own and 8 repeats. The clips have 8 lanes with a value on every step, and 32 live notes arrive in each block. | 103,500 | 207,900 | 533,000 | 57% |
+| The same, while the tempo, the swing, and a lane of each track change in each block | 142,100 | 266,400 | 675,000 | 73% |
+| The same without the repeats | 142,100 | 241,200 | 614,000 | 66% |
 
-Micro-timing and repeats raise the slowest block by 0.4%, from 760,000 cycles, and the median of the first row by 5%, from 73,900 to 77,900. Both versions were measured with the same songs.
+The most expensive block of these songs needs 675,000 cycles. A search over 112 more songs of the last kind found 684,000, or 74%. It varied the length of the notes, their timing, launches in each block, and lanes on the key, the mode, and the tuning. A song that needs more can exist, because the search was not complete.
+
+The note effects take a large part of this work, because the notes of several steps can start in one block, and each of them has to know the key and the tuning at its step. A track therefore computes them once for each step and block. Before it did, the most expensive block took 1,198,000 cycles, which is more than a block has. A limit on the notes in a block, with the rest in the next one, is not needed.
 
 `status` and the edits run outside `next_block`. They were counted in the same way on 2026-12-24, and the cycles use the calibrated costs of `just device-cost`, so they are estimates too:
 
@@ -513,7 +519,7 @@ Micro-timing and repeats raise the slowest block by 0.4%, from 760,000 cycles, a
 | `status`, with 4 clips | 2,566 | 6,825 | 0.7% |
 | `Edit::Split`, in a clip that has 126 notes afterwards | 33,200 | 93,700 | 10% |
 
-The stack frame of `status` has 248 bytes. The deepest path of a split takes 690 bytes, and the frame of `next_block` has 812 (read from the code of the same image).
+The stack frame of `status` has 248 bytes. The deepest path of a split takes 690 bytes, and the frame of `next_block` has 748 (read from the code of the same image).
 
 The owner answers the other questions, which concern the undo of Section 6.3. The crate leaves the rules for a gesture and the controls to the interface. If the first undo has to include the knobs of the sound, `record` takes their values, but the code that finds and sends them is still missing:
 

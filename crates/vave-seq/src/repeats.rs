@@ -2,7 +2,7 @@ use core::num::NonZeroU8;
 
 use crate::{Balance, Level, NoteId, NoteStart, Repeats, SongTime, Swing, TunedPitch};
 
-const _: () = assert!(size_of::<Repeating>() == 36);
+const _: () = assert!(size_of::<Repeating>() == 40);
 
 /// When a sequenced note starts, and when it and its parts end.
 ///
@@ -15,6 +15,8 @@ pub(crate) struct NoteTime {
     /// The pulse of the start with swing, from the same quarter note on.
     swung: u16,
     length: u16,
+    /// The pulses for which the note sounds, with swing.
+    duration: u16,
     swing: Swing,
 }
 
@@ -23,6 +25,7 @@ impl NoteTime {
         pulse: 0,
         swung: 0,
         length: 0,
+        duration: 1,
         swing: Swing::STRAIGHT,
     };
 
@@ -31,17 +34,21 @@ impl NoteTime {
     pub(crate) fn new((start, delayed): (SongTime, SongTime), length: u16, swing: Swing) -> Self {
         let pulse = start.pulse();
         let delay = u16::try_from(delayed.pulses_since(start)).unwrap_or_default();
-        Self {
+        let mut time = Self {
             pulse,
             swung: pulse + delay,
             length,
+            duration: 1,
             swing,
-        }
+        };
+        let duration = u16::try_from(time.passed(length.into()));
+        time.duration = duration.unwrap_or(u16::MAX).max(1);
+        time
     }
 
     /// Returns the pulses for which the note sounds.
     pub(crate) fn duration(self) -> u32 {
-        self.passed(self.length.into()).max(1)
+        self.duration.into()
     }
 
     /// Returns the pulses from the start of the note to the start of the repeat

@@ -156,9 +156,7 @@ impl SoundingNotes {
     /// The chord of the frame starts after them, so its starts stay together at the
     /// end of the output.
     pub(crate) fn end_due(&mut self, count: u32, frame: Frame, output: &mut TrackOutput) {
-        for place in 0..self.repeating.as_slice().len() {
-            self.repeat_due(place, count, frame, output);
-        }
+        self.repeat_due(count, frame, output);
         self.end(frame, output, |note| note.until.is_reached(count));
     }
 
@@ -218,7 +216,7 @@ impl SoundingNotes {
             self.stolen = self.stolen.wrapping_add(1);
             self.end_at(0, frame, output);
         }
-        let id = self.unused_id();
+        let id = unused_id(&mut self.next_id, self.notes.as_slice());
         self.notes.push(Note { until, id, number });
         output.push_start(start.with_id(id));
         self.new_starts += 1;
@@ -238,47 +236,44 @@ impl SoundingNotes {
         }
     }
 
-    /// Goes on to the next repeat of an entry of `repeating` if it is due.
+    /// Goes on to the next repeat of every note whose repeat is due.
     ///
     /// The repeat takes the place of the one before in the table, as the latest
     /// note. In a block that has no room for another start, the one before sounds
     /// on until the next repeat.
-    fn repeat_due(&mut self, place: usize, count: u32, frame: Frame, output: &mut TrackOutput) {
-        let is_due = |entry: &&Repeating| Until::Pulse(entry.end()).is_reached(count);
-        let entry = self.repeating.as_slice().get(place).filter(is_due);
-        let Some(repeating) = entry.copied() else {
-            return;
-        };
-        let mut next = repeating;
-        if !next.advance() {
-            return;
-        }
-        let is_note = |note: &Note| note.id == repeating.id;
-        let Some(index) = self.notes.as_slice().iter().position(is_note) else {
-            return;
-        };
-        let until = Until::Pulse(next.end());
-        if output.has_all_starts() {
-            self.refused = self.refused.wrapping_add(1);
-            if let Some(note) = self.notes.as_mut_slice().get_mut(index) {
-                note.until = until;
+    fn repeat_due(&mut self, count: u32, frame: Frame, output: &mut TrackOutput) {
+        for repeating in self.repeating.as_mut_slice() {
+            let old = repeating.id;
+            if !Until::Pulse(repeating.end()).is_reached(count) || !repeating.advance() {
+                continue;
             }
-        } else if let Some(Note { number, .. }) = self.notes.remove(index) {
-            output.push_end(NoteEnd::new(frame, repeating.id));
-            let id = self.unused_id();
-            next = next.with_id(id);
+            let until = Until::Pulse(repeating.end());
+            let mut notes = self.notes.as_slice().iter();
+            let Some(index) = notes.position(|note| note.id == old) else {
+                continue;
+            };
+            if output.has_all_starts() {
+                self.refused = self.refused.wrapping_add(1);
+                if let Some(note) = self.notes.as_mut_slice().get_mut(index) {
+                    note.until = until;
+                }
+                continue;
+            }
+            let Some(Note { number, .. }) = self.notes.remove(index) else {
+                continue;
+            };
+            output.push_end(NoteEnd::new(frame, old));
+            let id = unused_id(&mut self.next_id, self.notes.as_slice());
+            repeating.id = id;
             self.notes.push(Note { until, id, number });
-            let start = NoteStart::new(frame, id, number, next.pitch, next.note_count());
-            output.push_start(next.values(start));
+            let start = NoteStart::new(frame, id, number, repeating.pitch, repeating.note_count());
+            output.push_start(repeating.values(start));
             for remembered in self.chord.as_mut_slice() {
-                if remembered.id == repeating.id {
-                    remembered.before = repeating.id;
+                if remembered.id == old {
+                    remembered.before = old;
                     remembered.id = id;
                 }
             }
-        }
-        if let Some(entry) = self.repeating.as_mut_slice().get_mut(place) {
-            *entry = next;
         }
     }
 
@@ -309,13 +304,14 @@ impl SoundingNotes {
     }
 
     fn end(&mut self, frame: Frame, output: &mut TrackOutput, ends: impl Fn(&Note) -> bool) {
-        let mut index = 0;
-        while let Some(note) = self.notes.as_slice().get(index) {
-            if ends(note) {
-                self.end_at(index, frame, output);
-            } else {
-                index += 1;
-            }
+        let mut place = 0;
+        loop {
+            let rest = self.notes.as_slice().get(place..).unwrap_or_default();
+            let Some(passed) = rest.iter().position(&ends) else {
+                return;
+            };
+            place += passed;
+            self.end_at(place, frame, output);
         }
     }
 
@@ -335,18 +331,8 @@ impl SoundingNotes {
         }
     }
 
-    fn unused_id(&mut self) -> NoteId {
-        loop {
-            let id = NoteId::new(self.next_id);
-            self.next_id = self.next_id.wrapping_add(1);
-            if !self.is_sounding(id) {
-                return id;
-            }
-        }
-    }
-
     fn is_sounding(&self, id: NoteId) -> bool {
-        self.notes.as_slice().iter().any(|note| note.id == id)
+        is_sounding(self.notes.as_slice(), id)
     }
 
     /// Gives the notes that have started in the same frame their glides, and
@@ -409,6 +395,21 @@ impl SoundingNotes {
             self.chord.push(note);
         }
     }
+}
+
+/// Returns the next identifier that no sounding note has.
+fn unused_id(next: &mut u16, notes: &[Note]) -> NoteId {
+    loop {
+        let id = NoteId::new(*next);
+        *next = next.wrapping_add(1);
+        if !is_sounding(notes, id) {
+            return id;
+        }
+    }
+}
+
+fn is_sounding(notes: &[Note], id: NoteId) -> bool {
+    notes.iter().any(|note| note.id == id)
 }
 
 const _: () = assert!(

@@ -1,10 +1,10 @@
 use vave_mod::{Access, Curve, LANES, Lane, LaneIndex, Patch};
 
 use crate::{
-    BlockTime, ClipId, ClipIndex, ClipStart, ClipStep, ClipView, FineOffset, Frame, Key,
-    LaneSegment, LaneSpan, Launch, LiveNote, Mode, NoteId, NoteStart, SceneIndex, Song, SongTime,
-    Swing, TickIndex, TickTime, TrackIndex,
-    effects::{Automation, Effects, Scale},
+    BlockTime, ClipId, ClipIndex, ClipStart, ClipView, FineOffset, Frame, Key, LaneSegment,
+    LaneSpan, Launch, LiveNote, Mode, NoteId, NoteStart, SceneIndex, Song, SongTime, Swing,
+    TickIndex, TickTime, TrackIndex,
+    effects::{Scale, StepEffects},
     output::TrackOutput,
     playing::{Fill, Playing},
     reading::Reader,
@@ -24,7 +24,10 @@ pub(crate) struct Track {
     /// The scene whose launch took effect last, unless the track got a later one
     /// by itself.
     pub(crate) scene: Option<SceneIndex>,
-    automation: Automation,
+    /// The note effects at the last step that began.
+    now: StepEffects,
+    /// The note effects for notes of another step, which play early or late.
+    apart: StepEffects,
     /// The movements of the lanes that the engine makes now.
     spans: [Option<LaneSpan>; LANES],
     /// The revision of the clip from which the lanes come.
@@ -47,7 +50,12 @@ impl Waiting {
     fn playing(self, context: &Context<'_>) -> Option<Playing> {
         let clip = self.clip?;
         let settings = context.clip(clip).settings();
-        Some(Playing::new(clip, self.time, settings, context.swing))
+        Some(Playing::new(
+            clip,
+            self.time,
+            settings,
+            context.shared.swing,
+        ))
     }
 }
 
@@ -70,9 +78,15 @@ impl LaneRefresh {
 /// What a track reads while it computes a block.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Context<'a> {
-    pub(crate) song: &'a Song,
+    pub(crate) shared: &'a Shared<'a>,
     pub(crate) patch: &'a Patch,
     pub(crate) track: TrackIndex,
+}
+
+/// What all tracks read while they compute a block.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Shared<'a> {
+    pub(crate) song: &'a Song,
     pub(crate) block: BlockTime,
     /// The time of the pulse 0 of the block.
     pub(crate) start: SongTime,
@@ -100,7 +114,8 @@ impl Track {
             reader: Reader::IDLE,
             waiting: None,
             scene: None,
-            automation: Automation::NONE,
+            now: StepEffects::NONE,
+            apart: StepEffects::NONE,
             spans: [None; LANES],
             revision: 0,
             has_lost_lanes: false,
@@ -121,7 +136,7 @@ impl Track {
 
     /// Returns the key and the mode for the notes that start now.
     pub(crate) fn scale(&self, patch: &Patch, project: (Key, Mode)) -> Scale {
-        Scale::new(patch, &self.automation, project)
+        Scale::new(patch, self.now.automation(), project)
     }
 
     /// Returns what the waiting launch will do.
@@ -151,25 +166,29 @@ impl Track {
         output: &mut TrackOutput,
     ) {
         let is_first = tick == TickIndex::FIRST;
+        if is_first {
+            self.now.begin_block();
+            self.apart.begin_block();
+        }
         let is_lost = core::mem::take(&mut self.has_lost_lanes);
         let is_at = |launch: &Waiting, pulse: SongTime| pulse.pulses_since(launch.time) >= 0;
-        let end_of_block = context.start.plus(context.block.last_pulse());
+        let end_of_block = context.shared.start.plus(context.shared.block.last_pulse());
         let launch = self
             .waiting
-            .filter(|launch| context.is_running && is_at(launch, end_of_block));
+            .filter(|launch| context.shared.is_running && is_at(launch, end_of_block));
         let launch_now = launch.filter(|launch| is_at(launch, time.last_pulse()));
 
-        if is_first && context.refresh.is_cleared && launch_now.is_none() {
-            self.automation = Automation::NONE;
+        if is_first && context.shared.refresh.is_cleared && launch_now.is_none() {
+            self.now = StepEffects::NONE;
             self.clear_lanes(context, tick, output);
         }
-        if !context.is_running {
+        if !context.shared.is_running {
             return;
         }
         let is_moved = is_first
             && self.playing.as_mut().is_some_and(|playing| {
                 let clip = context.clip(playing.clip);
-                let is_moved = playing.update(clip.settings(), context.swing, first_pulse);
+                let is_moved = playing.update(clip.settings(), context.shared.swing, first_pulse);
                 self.reader.update(playing, clip, first_pulse);
                 is_moved
             });
@@ -201,7 +220,7 @@ impl Track {
         };
         self.revision = clip.revision();
         if search != Search::Ended {
-            self.automation = Automation::new(context.patch, clip, playing.current_step());
+            self.now.read(context.patch, clip, playing.current_step());
         }
         self.send_segments(context, &playing, (tick, time), search, output);
     }
@@ -215,29 +234,31 @@ impl Track {
         output: &mut TrackOutput,
     ) {
         self.notes.advance_to(pulse.frame, output);
-        let launch = self
-            .waiting
-            .take_if(|launch| context.is_running && pulse.time.pulses_since(launch.time) >= 0);
+        let launch = self.waiting.take_if(|launch| {
+            context.shared.is_running && pulse.time.pulses_since(launch.time) >= 0
+        });
         if let Some(launch) = launch {
             self.notes.end_sequenced(pulse.frame, output);
             self.playing = launch.playing(context);
             self.scene = launch.scene;
-            self.automation = self.playing.map_or(Automation::NONE, |playing| {
+            self.now = StepEffects::NONE;
+            self.apart = StepEffects::NONE;
+            if let Some(playing) = &self.playing {
                 let clip = context.clip(playing.clip);
-                self.reader.start(&playing, clip);
-                Automation::new(context.patch, clip, playing.current_step())
-            });
+                self.reader.start(playing, clip);
+                self.now.read(context.patch, clip, playing.current_step());
+            }
         }
         self.notes.end_due(pulse.count, pulse.frame, output);
-        let Some(playing) = self.playing.as_mut().filter(|_| context.is_running) else {
+        let Some(playing) = self.playing.as_mut().filter(|_| context.shared.is_running) else {
             return;
         };
         let clip = ClipId::new(context.track, playing.clip);
-        let step = playing.take_step(pulse.time).map(|step| step.number);
-        if let Some(step) = step {
-            self.automation = Automation::new(context.patch, context.song.clip(clip), step);
+        if let Some(step) = playing.take_step(pulse.time) {
+            let clip = context.shared.song.clip(clip);
+            self.now.read(context.patch, clip, step.number);
         }
-        self.play_notes(context, (clip, step), pulse, output);
+        self.play_notes(context, clip, pulse, output);
     }
 
     /// Starts a note that the user plays.
@@ -248,11 +269,11 @@ impl Track {
         (frame, count): (Frame, u32),
         output: &mut TrackOutput,
     ) {
-        let effects = self.effects(context);
+        let effects = self.now.effects(context.patch, context.shared.mode);
         let Some(number) = effects.note(note.pitch()) else {
             return;
         };
-        let pitch = effects.pitch(number, FineOffset::ZERO);
+        let pitch = effects.pitch(context.shared.song, number, FineOffset::ZERO);
         let start =
             NoteStart::new(frame, NoteId::new(0), number, pitch, count).with_level(note.level());
         let until = Until::Release(note.source());
@@ -263,12 +284,11 @@ impl Track {
     ///
     /// The last notes of a step and the first ones of the next step can share a
     /// pulse, because swing moves times closer together. Steps that a change has
-    /// made late play one per pulse. `clip` comes with the step that begins at the
-    /// pulse, whose automation the track already has.
+    /// made late play one per pulse.
     fn play_notes(
         &mut self,
         context: &Context<'_>,
-        clip: (ClipId, Option<ClipStep>),
+        clip: ClipId,
         pulse: Pulse,
         output: &mut TrackOutput,
     ) {
@@ -285,30 +305,33 @@ impl Track {
     fn play_step(
         &mut self,
         context: &Context<'_>,
-        (id, new_step): (ClipId, Option<ClipStep>),
+        id: ClipId,
         pulse: Pulse,
         output: &mut TrackOutput,
     ) {
-        let clip = context.song.clip(id);
+        let clip = context.shared.song.clip(id);
         let launch = self.waiting.map(|launch| launch.time);
         let Some(step) = self.reader.due_step(clip, pulse.time, launch) else {
             return;
         };
-        let automation = if new_step == Some(step.number) {
-            self.automation
+        let effects = if self.now.is_of(step.number) {
+            &mut self.now
         } else {
-            Automation::new(context.patch, clip, step.number)
+            if !self.apart.is_of(step.number) {
+                self.apart.read(context.patch, clip, step.number);
+            }
+            &mut self.apart
         };
-        let effects = Effects::new(context.song, context.patch, &automation, context.mode);
-        let seed = context.song.seed();
+        let effects = effects.effects(context.patch, context.shared.mode);
+        let seed = context.shared.song.seed();
         while let Some((note, time)) = self.reader.take(pulse.time) {
-            if !step.plays(note, id, seed, context.fill) {
+            if !step.plays(note, id, seed, context.shared.fill) {
                 continue;
             }
             let Some(number) = effects.note(note.pitch()) else {
                 continue;
             };
-            let pitch = effects.pitch(number, note.fine_offset());
+            let pitch = effects.pitch(context.shared.song, number, note.fine_offset());
             let count = step.note_count(note, id);
             let start = NoteStart::new(pulse.frame, NoteId::new(0), number, pitch, count)
                 .with_level(note.level())
@@ -322,10 +345,6 @@ impl Track {
                 let _id = self.notes.start(until, start, output);
             }
         }
-    }
-
-    fn effects<'a>(&self, context: &Context<'a>) -> Effects<'a> {
-        Effects::new(context.song, context.patch, &self.automation, context.mode)
     }
 
     /// Sends the movements that go on until a launch later in the block.
@@ -360,10 +379,10 @@ impl Track {
         let clip = context.clip(playing.clip);
         context.update_lanes(clip, tick, output);
         self.revision = clip.revision();
-        let pulse = launch.time.pulses_since(context.start);
+        let pulse = launch.time.pulses_since(context.shared.start);
         let frame = u32::try_from(pulse)
             .ok()
-            .and_then(|pulse| context.block.frame(pulse))
+            .and_then(|pulse| context.shared.block.frame(pulse))
             .unwrap_or(Frame::FIRST);
         output.set_clip_start(ClipStart::new(frame, launch.time.exact_position()));
         self.send_segments(context, &playing, (tick, time), Search::New, output);
@@ -379,7 +398,7 @@ impl Track {
         search: Search,
         output: &mut TrackOutput,
     ) {
-        let has_new_tempo = tick == TickIndex::FIRST && context.refresh.has_new_tempo;
+        let has_new_tempo = tick == TickIndex::FIRST && context.shared.refresh.has_new_tempo;
         let has_ended = |span: &Option<LaneSpan>| span.is_some_and(|span| span.has_ended(time));
         if search == Search::Ended && !has_new_tempo && !self.spans.iter().any(has_ended) {
             return;
@@ -425,7 +444,7 @@ enum Search {
 
 impl<'a> Context<'a> {
     fn clip(&self, clip: ClipIndex) -> ClipView<'a> {
-        self.song.clip(ClipId::new(self.track, clip))
+        self.shared.song.clip(ClipId::new(self.track, clip))
     }
 
     /// Finds the movement of a lane, if automation can move its parameter.

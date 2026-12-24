@@ -107,12 +107,12 @@ impl Reader {
 
     /// Takes the next note if it is due at `now`.
     pub(crate) fn take(&mut self, now: SongTime) -> Option<(Note, NoteTime)> {
-        let note = self.next().filter(|_| self.is_due(now))?;
+        let note = *self.next().filter(|_| self.is_due(now))?;
         let length = note.length().number().min(self.settings.pulses());
-        let time = NoteTime::new((self.time(note), self.due), length, self.swing);
+        let time = NoteTime::new((self.time(&note), self.due), length, self.swing);
         self.played += 1;
         let step_length = self.settings.step_length();
-        let shares_pulse = |next: Note| shift(next, step_length) == shift(note, step_length);
+        let shares_pulse = |next: &Note| shift(next, step_length) == shift(&note, step_length);
         if !self.next().is_some_and(shares_pulse) {
             self.set_due();
         }
@@ -126,12 +126,13 @@ impl Reader {
     }
 
     /// Returns whether the next note, or else the next step to read, is due at `now`.
+    #[inline]
     pub(crate) const fn is_due(&self, now: SongTime) -> bool {
         now.pulses_since(self.due) >= 0
     }
 
-    fn next(&self) -> Option<Note> {
-        self.notes.as_slice().get(usize::from(self.played)).copied()
+    fn next(&self) -> Option<&Note> {
+        self.notes.as_slice().get(usize::from(self.played))
     }
 
     fn half_step(&self) -> u32 {
@@ -139,7 +140,7 @@ impl Reader {
     }
 
     /// Returns the time of a note without swing.
-    fn time(&self, note: Note) -> SongTime {
+    fn time(&self, note: &Note) -> SongTime {
         let shift = shift(note, self.settings.step_length());
         match shift {
             ..0 => self.step.start.minus(shift.unsigned_abs()),
@@ -173,7 +174,7 @@ impl Reader {
     /// the step.
     fn insert(&mut self, note: Note, earliest: i32) {
         let step_length = self.settings.step_length();
-        if shift(note, step_length) < earliest {
+        if shift(&note, step_length) < earliest {
             return;
         }
         self.notes.push(note);
@@ -181,7 +182,7 @@ impl Reader {
         while let Some([before, last]) = place
             .checked_sub(2)
             .and_then(|first| self.notes.as_mut_slice().get_mut(first..place))
-            && order(*last, step_length) < order(*before, step_length)
+            && order(last, step_length) < order(before, step_length)
         {
             core::mem::swap(before, last);
             place -= 1;
@@ -190,12 +191,12 @@ impl Reader {
 }
 
 /// Returns the pulses from the step of a note to the note.
-fn shift(note: Note, step_length: StepLength) -> i32 {
+fn shift(note: &Note, step_length: StepLength) -> i32 {
     (i32::from(note.micro_timing()) * i32::from(step_length.pulses())) >> 8
 }
 
 /// Returns the key by which the notes of a step are sorted, which decides their
 /// order in a frame.
-fn order(note: Note, step_length: StepLength) -> (i32, u8) {
+fn order(note: &Note, step_length: StepLength) -> (i32, u8) {
     (shift(note, step_length), note.pitch().to_byte())
 }

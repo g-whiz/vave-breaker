@@ -23,10 +23,12 @@ impl<T: Copy, const N: usize> List<T, N> {
         self.count = 0;
     }
 
+    #[inline]
     pub(crate) fn as_slice(&self) -> &[T] {
         self.items.get(..usize::from(self.count)).unwrap_or(&[])
     }
 
+    #[inline]
     pub(crate) fn as_mut_slice(&mut self) -> &mut [T] {
         self.items
             .get_mut(..usize::from(self.count))

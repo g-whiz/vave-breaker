@@ -104,6 +104,7 @@ impl SongTime {
 
     /// Returns the time `pulses` later.
     #[must_use]
+    #[inline]
     pub const fn plus(self, pulses: u32) -> Self {
         let pulse = self.pulse as u32 + pulses % PULSES;
         Self {
@@ -115,6 +116,7 @@ impl SongTime {
     /// Returns the time `pulses` earlier, which may lie before the start of the
     /// song.
     #[must_use]
+    #[inline]
     pub const fn minus(self, pulses: u32) -> Self {
         let before = Self {
             quarter: self.quarter.wrapping_sub(pulses / PULSES + 1),
@@ -128,6 +130,7 @@ impl SongTime {
     /// The result is negative when `earlier` is the later one. It is the nearest
     /// `i32` when the times are more than 2,236,962 quarter notes apart.
     #[must_use]
+    #[inline]
     pub const fn pulses_since(self, earlier: Self) -> i32 {
         let quarters = self.quarters_since(earlier);
         if quarters > MAX_QUARTERS {
@@ -382,6 +385,7 @@ impl TickTime {
         clippy::cast_precision_loss,
         reason = "the part of a segment that has passed needs 24 bits"
     )]
+    #[inline]
     pub(crate) const fn pulses_since(self, start: SongTime) -> f32 {
         self.end.pulses_since(start) as f32 + self.remainder as f32 / UNITS_PER_PULSE as f32
     }

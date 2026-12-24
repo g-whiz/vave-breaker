@@ -74,13 +74,19 @@ impl Automation {
         if !has_effects(patch) {
             return Self::NONE;
         }
+        let mut parameters = [None; PARAMETERS];
+        for (number, parameter) in (0..).zip(&mut parameters) {
+            *parameter = patch.parameter(Place::NoteEffects, number);
+        }
         let mut values = Self::NONE;
-        for (number, value) in (0..).zip(&mut values.0) {
-            let parameter = patch.parameter(Place::NoteEffects, number);
-            *value = LaneIndex::all()
-                .filter_map(|lane| clip.lane(lane))
-                .find(|lane| Some(lane.settings().parameter()) == parameter)
-                .and_then(|lane| lane.value_from(step));
+        for lane in LaneIndex::all().filter_map(|lane| clip.lane(lane)) {
+            let moved = Some(lane.settings().parameter());
+            let place = parameters.iter().position(|parameter| *parameter == moved);
+            if let Some(place) = place
+                && let Some(value) = values.0.get_mut(place)
+            {
+                *value = lane.value_from(step);
+            }
         }
         values
     }
@@ -110,9 +116,68 @@ pub(crate) struct Scale {
 
 /// The note effects of a track, as they apply to the notes that start now.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Effects<'a> {
+pub(crate) struct Effects {
     scale: Scale,
-    tuning: &'a Tuning,
+    /// The choice of the tuning, where 0 is equal temperament.
+    tuning: u8,
+}
+
+const _: () = assert!(size_of::<StepEffects>() == 24);
+
+/// The note effects of a track at a step.
+///
+/// Within a block, no patch and no clip changes. The effects of a step are therefore
+/// computed once for all of its notes in the block.
+#[derive(Clone, Debug)]
+pub(crate) struct StepEffects {
+    automation: Automation,
+    /// The step that gave the automation in this block.
+    step: Option<ClipStep>,
+    /// The effects with the key and the mode that completed them.
+    effects: Option<((Key, Mode), Effects)>,
+}
+
+impl StepEffects {
+    pub(crate) const NONE: Self = Self {
+        automation: Automation::NONE,
+        step: None,
+        effects: None,
+    };
+
+    /// Returns the values that the lanes gave at the step.
+    pub(crate) const fn automation(&self) -> &Automation {
+        &self.automation
+    }
+
+    /// Returns whether [`read`](Self::read) has read this step in this block.
+    pub(crate) fn is_of(&self, step: ClipStep) -> bool {
+        self.step == Some(step)
+    }
+
+    /// Keeps the automation and forgets what depends on the patch and on the clip.
+    pub(crate) const fn begin_block(&mut self) {
+        self.step = None;
+        self.effects = None;
+    }
+
+    /// Reads the values that apply from a step of a clip on.
+    pub(crate) fn read(&mut self, patch: &Patch, clip: ClipView<'_>, step: ClipStep) {
+        self.automation = Automation::new(patch, clip, step);
+        self.step = Some(step);
+        self.effects = None;
+    }
+
+    /// Returns the effects, which `project` completes.
+    pub(crate) fn effects(&mut self, patch: &Patch, project: (Key, Mode)) -> Effects {
+        match self.effects {
+            Some((completed_by, effects)) if completed_by == project => effects,
+            _ => {
+                let effects = Effects::new(patch, &self.automation, project);
+                self.effects = Some((project, effects));
+                effects
+            }
+        }
+    }
 }
 
 /// Returns the entry of a choice, which a lane or else the patch selects.
@@ -178,20 +243,33 @@ impl Scale {
     }
 }
 
-impl<'a> Effects<'a> {
+impl Effects {
     /// Reads the parameters of a track, which `project` completes.
-    pub(crate) fn new(
-        song: &'a Song,
-        patch: &Patch,
-        automation: &Automation,
-        project: (Key, Mode),
-    ) -> Self {
-        let choice = if has_effects(patch) {
+    fn new(patch: &Patch, automation: &Automation, project: (Key, Mode)) -> Self {
+        let tuning = if has_effects(patch) {
             entry(patch, automation, TUNING, TUNINGS)
         } else {
             0
         };
-        let tuning = choice.checked_sub(1).map(|tuning| {
+        Self {
+            scale: Scale::new(patch, automation, project),
+            tuning,
+        }
+    }
+
+    /// Returns the note that a pitch plays, or `None` when it does not play.
+    pub(crate) fn note(self, pitch: Pitch) -> Option<NoteNumber> {
+        self.scale.note(pitch)
+    }
+
+    /// Returns the pitch of a note after tuning.
+    pub(crate) fn pitch(
+        self,
+        song: &Song,
+        note: NoteNumber,
+        fine_offset: FineOffset,
+    ) -> TunedPitch {
+        let tuning = self.tuning.checked_sub(1).map(|tuning| {
             let built_in = BuiltInTuning::ALL.get(usize::from(tuning));
             let user = || tuning.checked_sub(BuiltInTuning::COUNT);
             let user = || UserTuningIndex::new(user()?).ok();
@@ -200,19 +278,7 @@ impl<'a> Effects<'a> {
                 .or_else(|| user().map(|index| song.tuning(index)))
                 .unwrap_or(&Tuning::EQUAL)
         });
-        Self {
-            scale: Scale::new(patch, automation, project),
-            tuning: tuning.unwrap_or(&Tuning::EQUAL),
-        }
-    }
-
-    /// Returns the note that a pitch plays, or `None` when it does not play.
-    pub(crate) fn note(&self, pitch: Pitch) -> Option<NoteNumber> {
-        self.scale.note(pitch)
-    }
-
-    /// Returns the pitch of a note after tuning.
-    pub(crate) fn pitch(&self, note: NoteNumber, fine_offset: FineOffset) -> TunedPitch {
-        self.tuning.pitch(note, fine_offset, self.scale.key)
+        let tuning = tuning.unwrap_or(&Tuning::EQUAL);
+        tuning.pitch(note, fine_offset, self.scale.key)
     }
 }
