@@ -7,9 +7,9 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list --unsorted
 
-# Run every check: prose, shell, the self-tests of the checkers, spelling, TOML formatting, workflows, references to project documents, the Rust checks that no target affects, and the Rust checks on the host
+# Run every check: prose, shell, the self-tests of the checkers, spelling, TOML formatting, workflows, references to project documents, the tables of the interface, the Rust checks that no target affects, and the Rust checks on the host
 [group('checks')]
-check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test flash-gate-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-rust check-host
+check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test publish-page-self-test flash-gate-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-interface-shapes check-rust check-host
 
 # Check the prose of Markdown files and of Rust documentation comments in the given files, or in every Markdown and Rust file when none are given
 [group('checks')]
@@ -304,7 +304,7 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-flash-code check-device-package check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test check-device-self-test device-size
+check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-flash-code check-device-package check-device-prototype check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test check-device-self-test device-size
 
 # Check that the firmware plays a sine of 1,000 Hz at -40 dBFS on both channels, that its emulator build also logs, and that its default build holds no address of the log register
 [group('device')]
@@ -397,6 +397,21 @@ device-package IMAGE: (device-build IMAGE)
 check-device-package: (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/check-device-package
 
+# Check that the image that shows the interface in the emulator starts, answers its keys on the screens, plays its song without a late block of audio, and leaves room on both stacks
+[group('device')]
+check-device-prototype: (device-build "vave-prototype")
+    @scripts/emulator-runner run -- prototype target/device/vave-prototype.bin
+
+# Build the interface for the emulator, and the page of the emulator from its pinned commit, into target/prototype/page. The image and its package are for the emulator only and are never flashed. The first run downloads the emulator and the WebAssembly target of the Rust toolchain
+[group('device')]
+emulator-page-build: (device-build "vave-prototype")
+    @scripts/emulator-page build
+
+# Show the interface in the browser: build the page, and serve it on 127.0.0.1 only, at the given port, until Ctrl+C
+[group('device')]
+emulator-page PORT="8642": emulator-page-build
+    @scripts/emulator-page serve "$1"
+
 # Print what the dependency hash of the recovery core covers, so that two versions can be compared
 [group('device')]
 recovery-inputs:
@@ -404,7 +419,7 @@ recovery-inputs:
 
 # Check that the device checks reject images that they must not accept, and that the dependency hash changes with everything that can alter the recovery functions
 [group('device')]
-check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check")
+check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype")
     @scripts/self-test-device-checks
     @scripts/self-test-recovery-hashes
 
@@ -413,8 +428,8 @@ check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmw
 device-cost: (device-build "vave-dsp-check")
     @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin
 
-# The Rust release that builds vave-unit for the Raspberry Pi 2. Rustup checks each download against the published SHA-256.
-unit_toolchain := "1.100.1"
+# The Rust release that builds vave-unit for the Raspberry Pi 2 and the page that simulates the interface. Rustup checks each download against the published SHA-256.
+pinned_toolchain := "1.100.1"
 
 # Build vave-unit, the program that talks to the unit, as a static binary for the Raspberry Pi 2 into target/armv7-unknown-linux-musleabihf/release/vave-unit. Installs the pinned Rust release for it when that is missing
 [group('device')]
@@ -425,15 +440,55 @@ unit-build:
     # Variables such as CARGO_TARGET_DIR would put the program elsewhere, and the old one would stay here.
     mapfile -t variables < <(compgen -e | grep -E '^(CARGO|RUST)' | grep -vxE 'CARGO_HOME|RUSTUP_HOME|CARGO_BUILD_JOBS' || true)
     unset "${variables[@]}"
-    if ! rustup target list --installed --toolchain "{{ unit_toolchain }}" 2>/dev/null | grep -qx "${target}"; then
-        rustup toolchain install "{{ unit_toolchain }}" --profile minimal --no-self-update --target "${target}"
+    if ! rustup target list --installed --toolchain "{{ pinned_toolchain }}" 2>/dev/null | grep -qx "${target}"; then
+        rustup toolchain install "{{ pinned_toolchain }}" --profile minimal --no-self-update --target "${target}"
     fi
     export CARGO_BUILD_WARNINGS=deny CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=rust-lld
-    cargo "+{{ unit_toolchain }}" build --locked --release --package vave-unit --target "${target}" --target-dir target
+    cargo "+{{ pinned_toolchain }}" build --locked --release --package vave-unit --target "${target}" --target-dir target
+
+# Draw each screen of the interface on the host into DIRECTORY, one PNG file each
+[group('host')]
+interface-screens DIRECTORY:
+    @cargo run --quiet --locked --package vave-ui --example screens -- "$1"
+
+# Draw the icons and characters of the interface into crates/vave-ui/src/shapes.rs. The first run downloads Pillow, which it draws with, into target/interface-shapes
+[group('host')]
+interface-shapes:
+    @scripts/interface-shapes write
+
+# Check that crates/vave-ui/src/shapes.rs holds what interface-shapes draws
+[group('checks')]
+check-interface-shapes:
+    @scripts/interface-shapes check
+
+# Build the page that simulates the interface into target/interface-page, and check its files. It holds the interface as WebAssembly and no firmware. Installs the pinned Rust release with its WebAssembly target when that is missing
+[group('host')]
+interface-page-build:
+    @scripts/interface-page build "{{ pinned_toolchain }}"
+
+# Build the page as interface-page-build does, for publishing. It fails when files are changed or untracked, or when the commit is not on origin/main as of the last fetch, because the page links the source of its commit
+[group('host')]
+interface-page-publishable:
+    @scripts/interface-page publishable "{{ pinned_toolchain }}"
+
+# Publish the page that simulates the interface from main on GitHub Pages, where everyone can see it: check the settings of Pages, start its workflow, cancel it if it is for another commit, and wait for the end. A new kind of content on the page needs the owner's approval first
+[group('host')]
+interface-page-publish:
+    @scripts/publish-page
+
+# Check with a stand-in for gh that the page is published only with the right settings and from the right commit
+[group('host')]
+publish-page-self-test:
+    @scripts/self-test-publish-page
+
+# Show the page that simulates the interface: build it, and serve it on 127.0.0.1 only, at the given port, until Ctrl+C
+[group('host')]
+interface-page PORT="8643": interface-page-build
+    @scripts/serve-page target/interface-page "$1"
 
 # Report the size of each device image
 [group('device')]
-device-size: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check")
+device-size: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype")
     @scripts/device-size
 
 # Run Clippy, rustdoc, the feature documentation check, and cargo-deny on the emulator runner, which is a workspace of its own

@@ -1,0 +1,4 @@
+.github/workflows/deploy.yml:15: job-level permission 'pages: write' grants more than read access
+.github/workflows/deploy.yml:16: job-level permission 'id-token: write' grants more than read access
+.github/workflows/pages.yaml:15: job-level permission 'pages: write' grants more than read access
+.github/workflows/pages.yaml:16: job-level permission 'id-token: write' grants more than read access

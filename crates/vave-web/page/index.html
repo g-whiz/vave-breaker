@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en-CA">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
+    <meta name="referrer" content="no-referrer">
+    <meta name="theme-color" content="#111113">
+    <title>Tetrapod: a simulation of its interface</title>
+    <link rel="icon" href="data:,">
+    <link rel="preload" href="rubik.ttf" as="font" type="font/ttf" crossorigin>
+    <link rel="stylesheet" href="style.css?v=@REVISION@">
+    <script src="load.js?v=@REVISION@"></script>
+    <script type="module" src="main.js?v=@REVISION@"></script>
+  </head>
+  <body>
+    <main>
+      <div id="device">
+        <div id="display">
+          <canvas id="screen" width="240" height="240" role="img" aria-label="The display of the simulated device"></canvas>
+          <button id="start" class="loading" type="button" disabled>Loading</button>
+        </div>
+        <div id="left-knobs" class="knobs"></div>
+        <div id="right-knobs" class="knobs"></div>
+        <div id="octaves" class="buttons"></div>
+        <div id="buttons" class="buttons"></div>
+        <div id="lower-keys" class="keys"></div>
+        <div id="upper-keys" class="keys"></div>
+        <div id="bar">
+          <button id="hold" type="button" aria-pressed="false">Hold</button>
+          <p id="status" role="status">A simulation, not firmware. If it does not load, reload the page.</p>
+        </div>
+      </div>
+    </main>
+    <section id="about">
+      <h1>Tetrapod</h1>
+      <p>This is a simulation of the interface of Tetrapod, a groovebox with four tracks: drums, a break, a bass, and pads. A break is a drum loop cut into slices.</p>
+      <p>To begin, press Start, then PLAY. The first scene plays, which is one clip on each track.</p>
+      <p>Black keys and white keys are counted separately, from the left. If the keyboard is split into two rows, the count goes on from the upper row to the lower one. Tap black keys 8 to 10 for the other scenes, and 7 for the first one again.</p>
+      <p>To turn a knob, drag up or down on it.</p>
+      <p>If an iPhone makes no sound, check its silent switch.</p>
+      <h2>Holding a Control</h2>
+      <p>Many functions need one control held while you use another.</p>
+      <table>
+        <tbody>
+          <tr><th scope="row">Several fingers</th><td>Hold the control</td></tr>
+          <tr><th scope="row">One finger</th><td>Tap Hold, then the control. It stays down until you tap it again</td></tr>
+          <tr><th scope="row">Mouse</th><td>Click the control with Shift</td></tr>
+        </tbody>
+      </table>
+      <h2>On Every Screen</h2>
+      <table>
+        <tbody>
+          <tr><th scope="row">MASTER</th><td>Sets the volume</td></tr>
+          <tr><th scope="row">PLAY</th><td>Starts and stops. It starts the clips you chose last, or the first scene if you chose none. In a step editor, it also launches the clip that is open there</td></tr>
+          <tr><th scope="row">HOME</th><td>Goes to the overview</td></tr>
+          <tr><th scope="row">SEQ</th><td>Opens the step editor of the selected track. In the step editor, opens the instrument</td></tr>
+          <tr><th scope="row">EDIT</th><td>On the overview, opens the instrument of the selected track, or the clip whose key you hold. On other screens, goes back to the overview</td></tr>
+        </tbody>
+      </table>
+      <h2>Overview and Mixer</h2>
+      <table>
+        <tbody>
+          <tr><th scope="row">White keys on the overview</th><td>Launch clips. Each group of four keys belongs to one track</td></tr>
+          <tr><th scope="row">White keys in the mixer</th><td>Each group of four keys belongs to one track: mute, solo, full delay, and full reverb. Delay and reverb last while you hold the key</td></tr>
+          <tr><th scope="row">SELECT</th><td>Selects a track on the overview, and level, pan, delay, or reverb in the mixer</td></tr>
+          <tr><th scope="row">Knobs 1 to 4</th><td>Set the levels of the four tracks on the overview, and the selected value of each track in the mixer</td></tr>
+          <tr><th scope="row">Black keys 1 and 2</th><td>Tap 1 for the overview or 2 for the mixer. If you hold the key, the screen from before returns when you release it</td></tr>
+          <tr><th scope="row">Black keys 3 to 6</th><td>Reserved for later screens</td></tr>
+          <tr><th scope="row">Black keys 7 to 10</th><td>Launch scenes 1 to 4</td></tr>
+          <tr><th scope="row">Black key 11</th><td>Plays a fill while you hold it</td></tr>
+        </tbody>
+      </table>
+      <h2>Instruments</h2>
+      <table>
+        <tbody>
+          <tr><th scope="row">Drums</th><td>White keys 1 to 8 play the drums</td></tr>
+          <tr><th scope="row">Break</th><td>White keys 1 to 16 play the slices</td></tr>
+          <tr><th scope="row">Bass and pads</th><td>All keys play notes. OCT- and OCT+ move them by an octave</td></tr>
+        </tbody>
+      </table>
+      <h2>Step Editor: Drums and Break</h2>
+      <table>
+        <tbody>
+          <tr><th scope="row">White keys</th><td>Set steps. Tap a set step to remove it</td></tr>
+          <tr><th scope="row">SELECT</th><td>Selects the drum or the slice</td></tr>
+          <tr><th scope="row">OCT- and OCT+</th><td>Move by 16 steps</td></tr>
+        </tbody>
+      </table>
+      <h2>Step Editor: Bass and Pads</h2>
+      <table>
+        <tbody>
+          <tr><th scope="row">All keys</th><td>Enter notes at the selected step. Tap a note to remove it. Double-tap a note that began earlier to split it</td></tr>
+          <tr><th scope="row">SELECT</th><td>Moves to another step. While you hold notes, stretches them</td></tr>
+          <tr><th scope="row">ALGORITHM</th><td>Scrolls the piano roll up and down</td></tr>
+        </tbody>
+      </table>
+      <h2>Changing a Note or Step</h2>
+      <p>Hold the key of a note or a step in a step editor, then turn a knob.</p>
+      <table>
+        <tbody>
+          <tr><th scope="row">Knobs 1 to 4</th><td>Change level, pan, a value of the instrument, and chance, which is how likely the note is to play</td></tr>
+          <tr><th scope="row">PRESETS</th><td>Turn right for timing, repeats, condition (for example, only during a fill), and fine offset on knobs 1 to 4, and left to go back. Timing and repeats are not played yet</td></tr>
+        </tbody>
+      </table>
+      <h2>Computer Keyboard</h2>
+      <table>
+        <tbody>
+          <tr><th scope="row">Keys for the lower notes</th><td>Z X C V B N M and comma, with S D F H J L as black keys</td></tr>
+          <tr><th scope="row">Keys for the higher notes</th><td>Q W E R T Y U I, with 2 3 5 6 8 as black keys</td></tr>
+          <tr><th scope="row">PLAY</th><td>Space</td></tr>
+          <tr><th scope="row">EDIT</th><td>Enter</td></tr>
+          <tr><th scope="row">HOME</th><td>Escape</td></tr>
+          <tr><th scope="row">SEQ</th><td>P</td></tr>
+          <tr><th scope="row">SELECT</th><td>Left and right arrow</td></tr>
+          <tr><th scope="row">OCT- and OCT+</th><td>Page down and page up</td></tr>
+          <tr><th scope="row">A knob</th><td>The wheel of the mouse, or the up and down arrows after a click on it</td></tr>
+        </tbody>
+      </table>
+      <p>When a button or a link has the focus, Space and Enter press it instead.</p>
+      <h2>Limits of the Simulation</h2>
+      <p>This is not firmware, and nothing here can be installed on a device. The display may differ from the finished firmware.</p>
+      <p>FX, SEL, ENV, LFO, GLO, SAVE, ARP, REC, and the editors for sounds have no function yet.</p>
+      <p>Your browser computes every sound, without recordings. The page sends nothing anywhere, and it forgets your changes when you close it.</p>
+      <footer>
+        <a href="https://github.com/g-whiz/tetrapod/tree/@REVISION@">Source code of this version</a>
+        <a href="licences.txt">Licences</a>
+        <a href="gpl-3.0.txt">GPL-3.0-or-later</a>
+      </footer>
+    </section>
+  </body>
+</html>

@@ -11,6 +11,7 @@ repository.workspace = true
 
 [features]
 emulator-log = ["dep:static_cell", "dep:vave-kernels"]
+emulator-prototype = ["emulator-log", "dep:vave-demo", "dep:vave-ui"]
 recovery-test = []
 
 [[bin]]
@@ -22,12 +23,19 @@ name = "vave-dsp-check"
 path = "src/dsp_check.rs"
 required-features = ["emulator-log"]
 
+[[bin]]
+name = "vave-prototype"
+path = "src/prototype/main.rs"
+required-features = ["emulator-prototype"]
+
 [dependencies]
 fm1.workspace = true
 static_cell = { workspace = true, optional = true }
+vave-demo = { workspace = true, optional = true }
 vave-dsp.workspace = true
 vave-kernels = { workspace = true, optional = true }
 vave-recovery.workspace = true
+vave-ui = { workspace = true, optional = true }
 
 [lints]
 workspace = true

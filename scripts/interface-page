@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'USAGE'
+usage: interface-page build | publishable TOOLCHAIN
+
+Builds the page that simulates the interface into target/interface-page with
+this release of Rust, which it installs with its WebAssembly target when that is
+missing. It checks the finished files: that they are exactly the expected ones,
+and that none names a directory of this computer, its host, or its user.
+  build        warn when the page would link a source that it was not built from
+  publishable  fail instead: when a file is changed or untracked, and when the
+               commit is not on origin/main as of the last fetch
+USAGE
+}
+
+case "$#:${1:-}" in
+    2:build | 2:publishable) ;;
+    1:-h | 1:--help)
+        usage
+        exit 0
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+mode="$1"
+toolchain="$2"
+page="${root}/target/interface-page"
+target=wasm32-unknown-unknown
+fail() {
+    printf 'interface-page: %s\n' "$1" >&2
+    exit 1
+}
+
+# The page links the source of its commit, so nothing else may pass for it.
+revision="$(git -C "${root}" rev-parse HEAD)"
+check_source() {
+    local complaint=""
+    if [[ -n "$(git -C "${root}" status --porcelain --untracked-files=all)" ]]; then
+        complaint="there are files that ${revision} does not hold"
+    elif [[ "${mode}" == publishable ]] && ! git -C "${root}" merge-base --is-ancestor "${revision}" refs/remotes/origin/main; then
+        complaint="${revision} is not on origin/main"
+    fi
+    [[ -n "${complaint}" ]] || return 0
+    [[ "${mode}" == build ]] || fail "${complaint}"
+    printf 'interface-page: %s, so do not publish this build\n' "${complaint}" >&2
+}
+check_source
+
+# Variables such as RUSTC_WRAPPER would change the build without a trace in the repository.
+mapfile -t variables < <(compgen -e | grep -E '^(CARGO|RUST)' | grep -vxE 'CARGO_HOME|RUSTUP_HOME|CARGO_BUILD_JOBS' || true)
+unset "${variables[@]}"
+if ! rustup target list --installed --toolchain "${toolchain}" 2>/dev/null | grep -qx "${target}"; then
+    rustup toolchain install "${toolchain}" --profile minimal --no-self-update --target "${target}"
+fi
+sysroot="$(rustc "+${toolchain}" --print sysroot)"
+
+# The messages of a panic name source files. Without these prefixes, they would
+# name directories of this computer.
+flags=(
+    -Dwarnings
+    -Cpanic=abort
+    -Cstrip=symbols
+    "--remap-path-prefix=${sysroot}/lib/rustlib/src/rust=rust"
+    "--remap-path-prefix=${CARGO_HOME:-${HOME}/.cargo}=cargo"
+    "--remap-path-prefix=${root}=."
+)
+encoded="$(printf '%s\x1f' "${flags[@]}")"
+CARGO_ENCODED_RUSTFLAGS="${encoded%$'\x1f'}" CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+    cargo "+${toolchain}" build --quiet --locked --release --manifest-path "${root}/Cargo.toml" --package vave-web --lib \
+    --target "${target}" --target-dir "${root}/target/web"
+
+# A file could have changed during the build.
+[[ "$(git -C "${root}" rev-parse HEAD)" == "${revision}" ]] || fail "another commit was checked out during the build"
+check_source
+
+rm -rf -- "${page:?}"
+mkdir -p -- "${page}"
+cp -- "${root}"/crates/vave-web/page/* "${page}/"
+cp -- "${root}/LICENSE" "${page}/gpl-3.0.txt"
+cp -- "${root}/assets/rubik/Rubik.ttf" "${page}/rubik.ttf"
+cp -- "${root}/target/web/${target}/release/vave_web.wasm" "${page}/"
+chmod 0644 -- "${page}"/*
+sed -i "s/@REVISION@/${revision}/g" "${page}/index.html"
+
+expected=(gpl-3.0.txt index.html licences.txt load.js main.js rubik.ttf style.css vave_web.wasm worklet.js)
+files="$(cd "${page}" && LC_ALL=C find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort)"
+[[ "${files}" == "$(printf '%s\n' "${expected[@]}")" ]] || fail "the page holds other files than expected: ${files//$'\n'/ }"
+! grep --quiet '@REVISION@' "${page}/index.html" || fail "index.html does not name its version"
+for private in "${root}" "${HOME}" "${sysroot}" "${CARGO_HOME:-${HOME}/.cargo}" "$(uname -n)" "/$(id -un)/"; do
+    if found="$(grep --recursive --files-with-matches --text --fixed-strings -- "${private}" "${page}")"; then
+        fail "a file names something of this computer: ${found//$'\n'/ }"
+    fi
+done
+printf 'interface-page: wrote %s for %s\n' "${page}" "${revision}"

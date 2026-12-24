@@ -1,0 +1,11 @@
+name: Pages
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    environment: github-pages
+    runs-on: ubuntu-latest
+    permissions: {pages: write, id-token: write}

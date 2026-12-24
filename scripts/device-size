@@ -18,7 +18,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
 use_toolchain
 
 printf '%-24s %10s %12s\n' image flash "static RAM"
-for image in vave-firmware vave-firmware-test vave-firmware-emulator vave-dsp-check; do
+for image in vave-firmware vave-firmware-test vave-firmware-emulator vave-dsp-check vave-prototype; do
     base="${root}/target/device/${image}"
     flash="$(stat --format=%s "${base}.bin")"
     read -r _ data bss _ < <("${toolchain}/llvm/bin/llvm-size" "${base}.elf" | tail -n 1)

@@ -16,8 +16,8 @@
 //! a status request with the measured clock, the battery count, and the supply
 //! flags.
 //!
-//! The package holds a second binary, `vave-dsp-check`, which emits the results
-//! of `vave-kernels`.
+//! The package holds two more binaries. `vave-dsp-check` emits the results of
+//! `vave-kernels`, and `vave-prototype` runs the interface for the emulator only.
 //!
 //! # Features
 //!
@@ -25,6 +25,9 @@
 //!   does not start or the image panics, to the log of the emulator. Off by
 //!   default, because the register that the emulator reads its log from records
 //!   faults on the chip. The binary `vave-dsp-check` needs this feature.
+//! - `emulator-prototype`: Builds the binary `vave-prototype`, which has no
+//!   recovery core and must never be flashed. Turns on `emulator-log`. Off by
+//!   default.
 //! - `recovery-test`: Makes a test build. It takes messages that make the image
 //!   fail on purpose, gives the recovery core the limits of a test build, and
 //!   replaces every sample of the audio output with silence. Off by default.

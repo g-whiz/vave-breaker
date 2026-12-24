@@ -219,6 +219,16 @@ case_flash_writes_a_test_build_unattended() {
     lacks fake/commands "--firmware-hub"
 }
 
+case_image_for_the_emulator_is_never_packed_or_flashed() {
+    local action
+    for action in check flash; do
+        unattended 2 flash-gate "${action}" vave-prototype
+        contains output "usage: flash-gate"
+    done
+    same "$(count '')" 0
+    nothing_written
+}
+
 case_flash_leaves_a_result_for_a_dropped_connection() {
     fake write slow
     fake ssh-drops 20

@@ -1,0 +1,20 @@
+[package]
+name = "vave-web"
+description = "The interface of vave-breaker as a WebAssembly module for a web page."
+publish = false
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+vave-demo.workspace = true
+vave-ui.workspace = true
+
+[lints]
+workspace = true

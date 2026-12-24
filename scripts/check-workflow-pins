@@ -22,7 +22,12 @@ action, which starts with ./, and a docker:// reference pinned by an
 @sha256: digest. In every workflow, also reports the pull_request_target
 event or an alias under the top-level on: key, a workflow without a
 top-level permissions: key, and a permission of the workflow or of a job
-other than read or none, such as write-all or contents: write. A file
+other than read or none, such as write-all or contents: write. One job may
+have more: the job deploy of .github/workflows/pages.yml may have
+pages: write and id-token: write, which a deploy to GitHub Pages needs. In
+return, that workflow starts only with on: workflow_dispatch, and its job deploy
+names the environment github-pages and has only steps that use
+actions/deploy-pages. A file
 named action.yml or action.yaml outside .github/workflows/ is read as a
 composite action, and any other file as a workflow.
 The files are read line by line, not with a YAML parser. Anything that
@@ -50,6 +55,14 @@ COMMIT_SHA = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 DOCKER_DIGEST = re.compile(r"^docker://[^@\s]+@sha256:[0-9a-f]{64}$")
 PULL_REQUEST_TARGET = re.compile(r"(^|[^A-Za-z0-9_-])pull_request_target([^A-Za-z0-9_-]|$)")
 READ_ONLY = ("read", "none")
+DEPLOY_WORKFLOW = ".github/workflows/pages.yml"
+DEPLOY_JOB = "deploy"
+DEPLOY_PERMISSIONS = ("pages", "id-token")
+DEPLOY_TRIGGER = "workflow_dispatch"
+DEPLOY_ENVIRONMENT = "github-pages"
+DEPLOY_ACTION = "actions/deploy-pages@"
+DEPLOY_JOB_KEYS = ("name", "needs", "if", "runs-on", "timeout-minutes", "permissions", "environment", "steps")
+DEPLOY_STEP_KEYS = ("name", "id", "uses", "with")
 WORKFLOW_PATTERNS = (".github/workflows/*.yml", ".github/workflows/*.yaml")
 ACTION_PATTERNS = (":(glob)**/action.yml", ":(glob)**/action.yaml")
 FOREIGN_BREAK = re.compile("\r(?!\n)|[\x85\u2028\u2029]")
@@ -191,16 +204,16 @@ def flow_permissions(value):
     return pairs
 
 
-def check_permission(scope, name, level):
-    if level in READ_ONLY:
+def check_permission(scope, name, level, writable):
+    if level in READ_ONLY or (level == "write" and name in writable):
         return None
     return f"{scope} permission '{name}: {level}' grants more than read access"
 
 
-def check_permissions_value(scope, value):
+def check_permissions_value(scope, value, writable):
     level = unquote(value)
     if level.startswith("{"):
-        messages = [check_permission(scope, name, entry) for name, entry in flow_permissions(level)]
+        messages = [check_permission(scope, name, entry, writable) for name, entry in flow_permissions(level)]
         return [message for message in messages if message]
     if level != "read-all":
         return [f"{scope} permissions '{level}' grant more than read access"]
@@ -215,6 +228,32 @@ def check_job_value(value):
     return None
 
 
+def names_environment(path):
+    return path[2:] in (["environment"], ["environment", "name"])
+
+
+def check_deploy(path, key, value):
+    """Returns why a line of the workflow that deploys lets something else start or run."""
+    if path == ["on"] and unquote(value) != DEPLOY_TRIGGER:
+        return f"the workflow that deploys may start only with on: {DEPLOY_TRIGGER}"
+    if path[:2] != ["jobs", DEPLOY_JOB]:
+        return None
+    if len(path) == 2 and key is not None:
+        return "cannot read the line: the job that deploys has to be in block style" if value else None
+    if path[2:3] == ["steps"]:
+        if len(path) == 3:
+            return "cannot read the line: a step of the job that deploys has to be in block style" if value else None
+        if len(path) == 4 and key == "uses" and not unquote(value).startswith(DEPLOY_ACTION):
+            return f"a step of the job that deploys uses something other than {DEPLOY_ACTION[:-1]}"
+        if len(path) == 4 and key not in DEPLOY_STEP_KEYS:
+            return f"a step of the job that deploys may not have the key {key}"
+    elif names_environment(path) and value and unquote(value) != DEPLOY_ENVIRONMENT:
+        return f"the job that deploys may name only the environment {DEPLOY_ENVIRONMENT}"
+    elif len(path) == 3 and key not in DEPLOY_JOB_KEYS:
+        return f"the job that deploys may not have the key {key}"
+    return None
+
+
 def permissions_scope(path):
     if path == ["permissions"]:
         return "top-level"
@@ -223,10 +262,13 @@ def permissions_scope(path):
     return None
 
 
-def check_text(text, workflow):
+def check_text(text, workflow, deploys):
     findings = []
     parents = []
     has_top_level = False
+    has_trigger = False
+    deploy_line = None
+    has_environment = False
     block = None
     for number, column, key, value in logical_lines(text, findings):
         if key == "uses":
@@ -244,17 +286,27 @@ def check_text(text, workflow):
             parents.append((column, key))
         path = [name for _, name in parents]
         plain = PROPERTIES.sub("", value)
+        if deploys:
+            has_trigger = has_trigger or path == ["on"]
+            if path == ["jobs", DEPLOY_JOB]:
+                deploy_line = number
+            elif path[:2] == ["jobs", DEPLOY_JOB] and names_environment(path) and plain:
+                has_environment = True
+            message = check_deploy(path, key, plain)
+            if message:
+                findings.append((number, message))
         scope = permissions_scope(path) if key is not None else None
         if block is not None:
             block[3] += 1
-            message = check_permission(block[2], key if key is not None else value, unquote(value) if key is not None else "")
+            message = check_permission(block[2], key if key is not None else value, unquote(value) if key is not None else "", block[4])
             if message:
                 findings.append((number, message))
         elif scope is not None:
             has_top_level = has_top_level or scope == "top-level"
-            block = [column, number, scope, 1 if value else 0]
+            writable = DEPLOY_PERMISSIONS if deploys and scope == "job-level" and path[1] == DEPLOY_JOB else ()
+            block = [column, number, scope, 1 if value else 0, writable]
             if value:
-                findings.extend((number, message) for message in check_permissions_value(scope, value))
+                findings.extend((number, message) for message in check_permissions_value(scope, value, writable))
         elif path[:1] == ["jobs"] and len(path) <= 2:
             message = check_job_value(plain)
             if message:
@@ -268,11 +320,15 @@ def check_text(text, workflow):
         findings.extend(empty_permissions(block))
     if workflow and not has_top_level:
         findings.append((1, "workflow has no top-level permissions key"))
+    if deploys and not has_trigger:
+        findings.append((1, "the workflow that deploys has no key on:"))
+    if deploy_line is not None and not has_environment:
+        findings.append((deploy_line, f"the job that deploys has to name the environment {DEPLOY_ENVIRONMENT}"))
     return findings
 
 
 def empty_permissions(block):
-    _, number, scope, entries = block
+    _, number, scope, entries, _ = block
     return [] if entries else [(number, f"{scope} permissions key has no value")]
 
 
@@ -280,6 +336,16 @@ def is_action(path):
     path = Path(os.path.abspath(path))
     in_workflows = (".github", "workflows") in zip(path.parts, path.parts[1:])
     return path.name in ("action.yml", "action.yaml") and not in_workflows
+
+
+def is_deploy_workflow(path):
+    if Path(path).name != Path(DEPLOY_WORKFLOW).name:
+        return False
+    try:
+        root = rust_lexer.git("rev-parse", "--show-toplevel").rstrip("\n")
+    except rust_lexer.SetupError:
+        return False
+    return os.path.realpath(path) == os.path.join(os.path.realpath(root), DEPLOY_WORKFLOW)
 
 
 def main(argv):
@@ -296,7 +362,7 @@ def main(argv):
     for path in paths:
         shown = rust_lexer.display(path)
         try:
-            found = check_text(rust_lexer.read_source(path), not is_action(path))
+            found = check_text(rust_lexer.read_source(path), not is_action(path), is_deploy_workflow(path))
         except OSError as error:
             rust_lexer.emit(f"check-workflow-pins: cannot read {shown}: {rust_lexer.os_error(error)}", sys.stderr)
             unreadable = True
