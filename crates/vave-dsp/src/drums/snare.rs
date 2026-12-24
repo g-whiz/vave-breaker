@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     Frequency, SteadySine, TICK_FRAMES,
-    filter::{Filter, Output, Resonance},
+    filter::{BandPass, Resonance},
     fm::Ratio,
     noise::Random,
     unrolled::each,
@@ -267,7 +267,7 @@ pub struct Snare {
     offset: f32,
     noise_fall: Fall,
     noise_level: Line,
-    noise_filter: Filter,
+    noise_filter: BandPass,
     noise_low: f32,
     random: Random,
 }
@@ -298,8 +298,7 @@ impl Snare {
             offset: 0.0,
             noise_fall: Fall(1.0),
             noise_level: Line::new(constants.noise * settings.noise.value()),
-            noise_filter: Filter::new(
-                Output::Band,
+            noise_filter: BandPass::new(
                 shifted(
                     constants.noise_hertz,
                     ratio(settings.noise_tone.semitones()),
@@ -390,11 +389,8 @@ impl Snare {
         if changes.contains(NOISE_TONE) {
             let ratio = ratio(settings.noise_tone.semitones());
             rates.smoothing[1] = noise_smoothing(constants, ratio);
-            self.noise_filter.set(
-                Output::Band,
-                shifted(constants.noise_hertz, ratio),
-                resonance(constants),
-            );
+            self.noise_filter
+                .set(shifted(constants.noise_hertz, ratio), resonance(constants));
         }
         self.sweep *= rates.sweep_fall;
         let end = settings.frequency.hertz();
@@ -457,14 +453,13 @@ impl Snare {
         let [_, smoothing] = self.rates.smoothing;
         let (mut level, mut low) = (self.noise_level, self.noise_low);
         let mut random = self.random;
-        self.noise_filter
-            .for_band_groups(output.len(), |frames, band| {
-                each(&mut output[frames], |output| {
-                    let sample = band.advance(random.advance() * WORD);
-                    low += smoothing * (sample - low);
-                    *output += level.advance() * (sample - low);
-                });
+        self.noise_filter.for_groups(output.len(), |frames, band| {
+            each(&mut output[frames], |output| {
+                let sample = band.advance(random.advance() * WORD);
+                low += smoothing * (sample - low);
+                *output += level.advance() * (sample - low);
             });
+        });
         (self.noise_level, self.noise_low, self.random) = (level, low, random);
     }
 }

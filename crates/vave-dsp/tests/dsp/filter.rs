@@ -2,7 +2,7 @@ use core::f64::consts::{PI, TAU};
 
 use vave_dsp::{
     Crossfade,
-    filter::{Cutoff, Filter, Output, Resonance},
+    filter::{BandPass, Cutoff, Filter, FixedFilter, HighPass, Output, Resonance},
 };
 
 use crate::support::{
@@ -301,4 +301,73 @@ fn a_filter_recovers_after_an_extreme_input() {
         assert!(left.iter().chain(&right).all(|sample| sample.is_finite()));
         assert_falls_to(1e-6, 20, |left, right| filter.process(left, right));
     }
+}
+
+/// Returns the energy of the difference between a [`FixedFilter`] and a [`Filter`], relative
+/// to the sound, in decibels. Both get noise, and the cutoff moves from the first value to
+/// the second one and back in every other tick if they differ.
+fn difference<const HIGH: bool>(cutoffs: [f32; 2], resonance: f32) -> f64 {
+    let output = if HIGH { Output::High } else { Output::Band };
+    let cutoffs = cutoffs.map(|cutoff| Cutoff::new(cutoff).unwrap());
+    let resonance = Resonance::new(resonance).unwrap();
+    let mut exact = Filter::new(output, cutoffs[0], resonance);
+    let mut fixed = FixedFilter::<HIGH>::new(cutoffs[0], resonance);
+    let mut random = Random::new(17);
+    let (mut error, mut energy) = (0.0, 0.0);
+    for tick in 0..2000 {
+        let cutoff = cutoffs[tick / 2 % 2];
+        exact.set(output, cutoff, resonance);
+        fixed.set(cutoff, resonance);
+        let mut expected = [0.0; TICK];
+        random.fill(&mut expected);
+        let mut found = expected;
+        exact.process_mono(&mut expected);
+        fixed.process(&mut found);
+        for (found, expected) in found.into_iter().zip(expected) {
+            error += f64::from(found - expected).powi(2);
+            energy += f64::from(expected).powi(2);
+        }
+    }
+    decibels((error / energy).sqrt())
+}
+
+#[test]
+fn a_fixed_filter_differs_from_the_filter_only_by_rounding() {
+    for (cutoffs, resonance, limit) in [
+        ([55.0; 2], 15.4, -38.0),
+        ([874.0; 2], 15.4, -76.0),
+        ([20.0; 2], 0.707, -60.0),
+        ([200.0; 2], 0.707, -95.0),
+        ([1000.0; 2], 4.0, -92.0),
+        ([5000.0; 2], 0.707, -130.0),
+        ([12_000.0; 2], 4.0, -125.0),
+        ([200.0, 220.0], 0.707, -88.0),
+        ([1000.0, 5000.0], 4.0, -104.0),
+        ([5000.0, 12_000.0], 0.707, -130.0),
+    ] {
+        let band = difference::<false>(cutoffs, resonance);
+        let high = difference::<true>(cutoffs, resonance);
+        assert!(
+            band < limit && high < limit,
+            "{cutoffs:?} Hz, {resonance}: {band} and {high} dB"
+        );
+    }
+}
+
+#[test]
+fn splitting_a_block_changes_nothing_in_a_fixed_filter() {
+    let (cutoffs, resonance) = (
+        [300.0, 6000.0].map(|hertz| Cutoff::new(hertz).unwrap()),
+        Resonance::MIN,
+    );
+    assert_splits_change_nothing(|| {
+        let mut band = BandPass::new(cutoffs[0], resonance);
+        let mut high = HighPass::new(cutoffs[1], resonance);
+        band.set(cutoffs[1], resonance);
+        high.set(cutoffs[0], resonance);
+        move |left: &mut [f32], right: &mut [f32]| {
+            band.process(left);
+            high.process(right);
+        }
+    });
 }

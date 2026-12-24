@@ -1,7 +1,9 @@
 //! A state-variable filter, which computes a low-pass, a band-pass, and a
 //! high-pass output of the second order at once.
 
-use core::{f32::consts::PI, mem, ops::Range};
+use core::{f32::consts::PI, mem};
+
+mod fixed;
 
 use crate::{
     SAMPLE_RATE, TICK_FRAMES,
@@ -10,6 +12,8 @@ use crate::{
     ramp::Ramps,
     tan,
 };
+
+pub use fixed::{BandPass, FixedFilter, HighPass};
 
 parameter! {
     /// The frequency at which a filter starts to act, from 20 to 20,000 Hz.
@@ -122,28 +126,6 @@ impl Filter {
         self.run(samples.len(), [samples]);
     }
 
-    /// Filters `frames` frames of one channel like a band-pass, whatever the output of the
-    /// filter is. `run` gets each range of frames with the band-pass that filters them, which
-    /// saves a loop of its own.
-    #[inline]
-    pub(crate) fn for_band_groups(
-        &mut self,
-        frames: usize,
-        mut run: impl FnMut(Range<usize>, &mut Band),
-    ) {
-        let mut done = 0;
-        while done < frames {
-            let (count, shape) = self.shape.advance_group(frames - done);
-            let mut band = Band {
-                coefficients: Coefficients::new(shape),
-                states: self.states[0],
-            };
-            run(done..done + count, &mut band);
-            self.states[0] = band.states;
-            done += count;
-        }
-    }
-
     /// Filters `frames` frames of the first channels.
     fn run<const CHANNELS: usize>(&mut self, frames: usize, mut channels: [&mut [f32]; CHANNELS]) {
         let mut resting = frames;
@@ -245,20 +227,6 @@ impl OutputFade {
             self.points += 1;
         }
         self.old_share.moving_frames(limit)
-    }
-}
-
-/// A band-pass whose cutoff and resonance rest.
-pub(crate) struct Band {
-    coefficients: Coefficients,
-    states: [f32; 2],
-}
-
-impl Band {
-    #[inline]
-    pub(crate) fn advance(&mut self, sample: f32) -> f32 {
-        let [_, band] = self.coefficients.step(sample, &mut self.states);
-        band
     }
 }
 

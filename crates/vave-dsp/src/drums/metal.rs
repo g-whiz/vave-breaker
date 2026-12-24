@@ -10,7 +10,7 @@ use super::{
     Amount, Changes, Fall, FallTime, Line, Segment, Shift, cut_off, ratio, segment_factor, shifted,
 };
 use crate::{
-    filter::{Filter, Output, Resonance},
+    filter::{BandPass, HighPass, Resonance},
     noise::Random,
     sine,
     unrolled::each_with,
@@ -368,7 +368,7 @@ pub struct Metal {
     segment: Segment,
     bands: [Band; 2],
     bite: Line,
-    high_pass: Filter,
+    high_pass: HighPass,
 }
 
 #[derive(Clone, Debug)]
@@ -377,7 +377,7 @@ struct Band {
     /// The factor of `fall` for each segment.
     factor: f32,
     level: Line,
-    filter: Filter,
+    filter: BandPass,
 }
 
 impl Metal {
@@ -400,15 +400,13 @@ impl Metal {
                 fall: Fall(1.0),
                 factor: segment_factor(decays[band].seconds()),
                 level: Line::new(constants.levels[band] * levels[band].value()),
-                filter: Filter::new(
-                    Output::Band,
+                filter: BandPass::new(
                     shifted(constants.hertz[band], band_ratio),
                     resonance(constants.resonance),
                 ),
             }),
             bite: Line::new(FULL_BITE * settings.bite.value()),
-            high_pass: Filter::new(
-                Output::High,
+            high_pass: HighPass::new(
                 shifted(constants.low_cut, ratio(settings.low_cut.semitones())),
                 resonance(FLAT),
             ),
@@ -493,7 +491,6 @@ impl Metal {
             }
             if let Some(ratio) = tone {
                 band.filter.set(
-                    Output::Band,
                     shifted(constants.hertz[number], ratio),
                     resonance(constants.resonance),
                 );
@@ -501,7 +498,6 @@ impl Metal {
         }
         if changes.contains(LOW_CUT) {
             self.high_pass.set(
-                Output::High,
                 shifted(constants.low_cut, ratio(settings.low_cut.semitones())),
                 resonance(FLAT),
             );
@@ -535,7 +531,7 @@ impl Metal {
                 *output += sample;
             });
         }
-        self.high_pass.process_mono(output);
+        self.high_pass.process(output);
     }
 }
 
@@ -558,7 +554,7 @@ impl Band {
                 level.advance() * (sample + bite.advance() * sample.abs()),
             );
         };
-        self.filter.for_band_groups(output.len(), |frames, band| {
+        self.filter.for_groups(output.len(), |frames, band| {
             let (squares, output) = (&squares[frames.clone()], &mut output[frames]);
             if open == 0.0 {
                 each_with(output, squares, |output, square| {
