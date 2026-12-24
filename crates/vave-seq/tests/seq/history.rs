@@ -819,6 +819,60 @@ fn a_value_recorded_after_a_change_without_the_history_stays() {
 }
 
 #[test]
+fn a_direct_edit_counts_only_if_it_changes_something() {
+    let clip = id(0, 0);
+    let long = note(0, 1_000, 1);
+    let split = Edit::Split(clip, step(1), long.pitch());
+    let mut offsets = [TuningOffset::ZERO; 12];
+    offsets[4] = TuningOffset::new(9).unwrap();
+    let scene = SceneIndex::new(1).unwrap();
+    let steps = StepCount::new(5).unwrap();
+    let edits = [
+        Edit::Note(clip, note(3, 1, 1)),
+        Edit::Note(clip, long.with_level(Level::new(3).unwrap())),
+        Edit::RemoveNote(clip, step(0), long.pitch()),
+        Edit::Lane(clip, lane(0), Some(lane_settings(5))),
+        Edit::Lane(clip, lane(1), Some(lane_settings(6))),
+        Edit::Lane(clip, lane(0), None),
+        Edit::Value(clip, lane(0), step(2), Some(value(8))),
+        Edit::Value(clip, lane(0), step(9), Some(value(8))),
+        Edit::Value(clip, lane(0), step(2), None),
+        Edit::Settings(
+            clip,
+            ClipSettings::new(steps, StepLength::Sixteenth, ClipSwing::Follows),
+        ),
+        Edit::Launch(scene, track(2), Launch::Stop),
+        Edit::SceneMode(scene, Some((Key::C, Mode::Dorian))),
+        Edit::Tuning(UserTuningIndex::new(2).unwrap(), Tuning::new(offsets)),
+        Edit::Seed(6),
+        split,
+    ];
+    for edit in edits {
+        for is_repeated in [false, true] {
+            if is_repeated && edit == split {
+                continue;
+            }
+            let (mut song, mut history) = (Song::new(), History::new());
+            for prepared in [
+                Edit::Note(clip, long),
+                Edit::Lane(clip, lane(0), Some(lane_settings(3))),
+                Edit::Value(clip, lane(0), step(2), Some(value(7))),
+            ] {
+                song.apply(&prepared).unwrap();
+            }
+            if is_repeated {
+                song.apply(&edit).unwrap();
+            }
+            let other = Edit::Launch(scene, track(0), Launch::Stop);
+            history.apply(&mut song, &other).unwrap();
+            song.apply(&edit).unwrap();
+            let undone = history.undo(&mut song, Other::value);
+            assert_eq!(undone.is_some(), is_repeated, "{edit:?}");
+        }
+    }
+}
+
+#[test]
 fn a_direct_clear_counts_only_if_the_clip_has_content() {
     let clip = id(0, 0);
     let steps = StepCount::new(5).unwrap();
@@ -881,6 +935,7 @@ fn a_new_module_empties_the_history_only_if_a_lane_depends_on_it() {
     history.apply(&mut song, &later).unwrap();
     history.end_step(&song);
     assert!(history.undo(&mut song, Other::value).is_some());
+    assert!(history.redo(&mut song, Other::value).is_some());
 
     for (is_removed, is_undone) in [(false, false), (true, false), (false, true)] {
         assert!(!run(1, is_removed, is_undone, 1));
