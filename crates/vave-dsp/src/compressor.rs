@@ -1,7 +1,10 @@
 //! A compressor, which turns loud passages down, and its parameters.
 
 use crate::{
-    Ramp, SAMPLE_RATE, TICK_FRAMES, decibels::gain_to_decibels, decibels_to_gain,
+    Ramp,
+    decibels::gain_to_decibels,
+    decibels_to_gain,
+    dynamics::{Follower, TICK_GROUPS, rate},
     parameter::parameter,
 };
 
@@ -44,17 +47,6 @@ parameter! {
     Makeup as decibels from 0.0 to 24.0
 }
 
-/// The number of frames that share one computation of the gain.
-const GROUP_FRAMES: u16 = 8;
-
-/// The number of groups over which a new makeup gain sets in.
-const MAKEUP_GROUPS: u16 = TICK_FRAMES / GROUP_FRAMES;
-
-const _: () = assert!(
-    TICK_FRAMES.is_multiple_of(GROUP_FRAMES),
-    "a control tick holds a whole number of groups"
-);
-
 /// A stereo compressor.
 ///
 /// It measures the level of the louder channel and turns both down by the same
@@ -86,9 +78,8 @@ const _: () = assert!(
 pub struct Compressor {
     settings: Settings,
     makeup: Ramp,
-    peak: f32,
     reduction: f32,
-    gain: Ramp,
+    follower: Follower,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -114,15 +105,14 @@ impl Compressor {
         Self {
             settings: Settings::new(threshold, ratio, knee, attack, release),
             makeup: Ramp::new(makeup.decibels()),
-            peak: 0.0,
             reduction: 0.0,
-            gain: Ramp::new(decibels_to_gain(makeup.decibels())),
+            follower: Follower::new(decibels_to_gain(makeup.decibels())),
         }
     }
 
     /// Changes the parameters and goes on from the current gain.
     ///
-    /// The makeup gain moves to its new value over [`TICK_FRAMES`] frames. All other changes
+    /// The makeup gain moves to its new value over [`TICK_FRAMES`](crate::TICK_FRAMES) frames. All other changes
     /// act through the attack and the release, so none of them makes the gain
     /// jump. The function is safe to call in the audio path. It costs four
     /// divisions and no other function.
@@ -136,75 +126,30 @@ impl Compressor {
         makeup: Makeup,
     ) {
         self.settings = Settings::new(threshold, ratio, knee, attack, release);
-        self.makeup.set_target(makeup.decibels(), MAKEUP_GROUPS);
+        self.makeup.set_target(makeup.decibels(), TICK_GROUPS);
     }
 
     /// Compresses one slice of each channel in place. Both have the same length.
     ///
     /// The function is safe to call in the audio path.
-    pub fn process(&mut self, mut left: &mut [f32], mut right: &mut [f32]) {
-        while self.gain.is_ramping()
-            && let (Some(left), Some(right)) =
-                (left.split_off_first_mut(), right.split_off_first_mut())
-        {
-            self.peak = louder(key(*left, *right), self.peak);
-            amplify(&mut self.gain, left, right);
-        }
-        let (left_groups, left_rest) = left.as_chunks_mut::<{ GROUP_FRAMES as usize }>();
-        let (right_groups, right_rest) = right.as_chunks_mut::<{ GROUP_FRAMES as usize }>();
-        for ([first_left, left @ ..], [first_right, right @ ..]) in
-            left_groups.iter_mut().zip(right_groups)
-        {
-            self.advance(first_left, first_right);
-            let (mut gain, mut peak) = (self.gain, self.peak);
-            for (left, right) in left.iter_mut().zip(right) {
-                peak = louder(key(*left, *right), peak);
-                amplify(&mut gain, left, right);
-            }
-            (self.gain, self.peak) = (gain, peak);
-        }
-        for (left, right) in left_rest.iter_mut().zip(right_rest) {
-            self.advance(left, right);
-        }
+    pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let Self {
+            settings,
+            makeup,
+            reduction,
+            follower,
+        } = self;
+        follower.process(left, right, |peak| {
+            let goal = settings.reduction(gain_to_decibels(peak));
+            let rate = if goal > *reduction {
+                settings.attack
+            } else {
+                settings.release
+            };
+            *reduction += rate * (goal - *reduction);
+            decibels_to_gain(makeup.advance() - *reduction)
+        });
     }
-
-    /// Compresses one frame, which may be the first of a group.
-    #[inline]
-    fn advance(&mut self, left: &mut f32, right: &mut f32) {
-        self.peak = louder(key(*left, *right), self.peak);
-        if !self.gain.is_ramping() {
-            self.start_group();
-        }
-        amplify(&mut self.gain, left, right);
-    }
-
-    /// Sets the gain for the next group and forgets the peak.
-    fn start_group(&mut self) {
-        let level = gain_to_decibels(self.peak);
-        self.peak = 0.0;
-        let goal = self.settings.reduction(level);
-        let rate = if goal > self.reduction {
-            self.settings.attack
-        } else {
-            self.settings.release
-        };
-        self.reduction += rate * (goal - self.reduction);
-        let gain = decibels_to_gain(self.makeup.advance() - self.reduction);
-        self.gain.set_target(gain, GROUP_FRAMES);
-    }
-}
-
-/// Returns the level of a frame.
-#[inline]
-fn key(left: f32, right: f32) -> f32 {
-    louder(left.abs(), right.abs())
-}
-
-#[inline]
-fn amplify(gain: &mut Ramp, left: &mut f32, right: &mut f32) {
-    let gain = gain.advance();
-    *left *= gain;
-    *right *= gain;
 }
 
 impl Settings {
@@ -236,20 +181,4 @@ impl Settings {
             self.slope * over
         }
     }
-}
-
-/// Returns the share of the remaining way that the gain moves in one group.
-///
-/// With n groups in the time constant, the exact share is 1 - exp(-1/n). The
-/// fraction 1/(n + 1/2) keeps the time constant within 0.3% from 1 ms up and
-/// loses no digits when n is large.
-fn rate(milliseconds: f32) -> f32 {
-    const GROUPS_PER_MILLISECOND: f32 = SAMPLE_RATE / 8000.0;
-    1.0 / (milliseconds * GROUPS_PER_MILLISECOND + 0.5)
-}
-
-/// Returns the larger number, or `b` when `a` is a NaN.
-#[inline]
-fn louder(a: f32, b: f32) -> f32 {
-    if a > b { a } else { b }
 }

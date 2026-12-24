@@ -238,6 +238,75 @@ fn random_values(random: &mut Random) -> [f32; 6] {
     ]
 }
 
+/// Computes the output of a compressor with 64 bits, frame by frame from its description.
+/// `values` returns the parameters of each tick.
+fn model(input: &[[f32; 2]], values: impl Fn(usize) -> [f32; 6]) -> Vec<[f64; 2]> {
+    const GROUPS_PER_MILLISECOND: f64 = SAMPLE_RATE / 8000.0;
+    let (mut peak, mut reduction) = (0.0_f64, 0.0_f64);
+    let mut makeup = f64::from(values(0)[5]);
+    let mut from = 10.0_f64.powf(makeup / 20.0);
+    let mut to = from;
+    let frames = input.iter().enumerate();
+    frames
+        .map(|(frame, input)| {
+            let input = input.map(f64::from);
+            peak = peak.max(input[0].abs()).max(input[1].abs());
+            if frame.is_multiple_of(8) {
+                let [threshold, ratio, knee, attack, release, goal] =
+                    values(frame / 32).map(f64::from);
+                let left = u32::try_from(4 - frame / 8 % 4).unwrap();
+                makeup += (goal - makeup) / f64::from(left);
+                let level = 20.0 * peak.max(1e-30).log10();
+                let goal = level - static_curve(level, threshold, ratio, knee);
+                let time = if goal > reduction { attack } else { release };
+                reduction += (goal - reduction) / (time * GROUPS_PER_MILLISECOND + 0.5);
+                (from, to) = (to, 10.0_f64.powf((makeup - reduction) / 20.0));
+                peak = 0.0;
+            }
+            let step = f64::from(u32::try_from(frame % 8 + 1).unwrap()) / 8.0;
+            input.map(|sample| sample * (from + (to - from) * step))
+        })
+        .collect()
+}
+
+#[test]
+fn a_compressor_follows_its_model_while_its_parameters_move() {
+    const TICKS: usize = 40_000;
+    let mut random = Random::new(0xc0de);
+    let settings: Vec<_> = (0..=TICKS / 50)
+        .map(|_| random_values(&mut random))
+        .collect();
+    let values = |tick: usize| settings[tick / 50];
+    let mut kernel = compressor(values(0));
+    let (mut left, mut right) = (vec![0.0; 32 * TICKS], vec![0.0; 32 * TICKS]);
+    random.fill(&mut left);
+    random.fill(&mut right);
+    for (left, right) in left.chunks_mut(640).zip(right.chunks_mut(640)) {
+        let loudness = amplitude(random.between(-60.0, 0.0));
+        left.iter_mut()
+            .chain(right)
+            .for_each(|sample| *sample *= loudness);
+    }
+    let input: Vec<_> = left
+        .iter()
+        .zip(&right)
+        .map(|(left, right)| [*left, *right])
+        .collect();
+    let ticks = left.chunks_mut(32).zip(right.chunks_mut(32));
+    for (tick, (left, right)) in ticks.enumerate() {
+        set(&mut kernel, values(tick));
+        kernel.process(left, right);
+    }
+    let mut largest = 0.0_f64;
+    for ((left, right), expected) in left.iter().zip(&right).zip(model(&input, values)) {
+        for (output, expected) in [left, right].into_iter().zip(expected) {
+            largest = largest.max((f64::from(*output) - expected).abs());
+        }
+    }
+    println!("the largest error is {largest:e}");
+    assert!(largest < 2e-5, "{largest:e}");
+}
+
 #[test]
 fn a_compressor_gives_the_same_result_for_any_split() {
     assert_splits_change_nothing(|| {
