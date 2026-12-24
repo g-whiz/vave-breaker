@@ -7,6 +7,10 @@ use vave_seq::{
 
 use crate::{Key, Mixer, mixer::FULL};
 
+/// Stands for the sound where it makes no difference, such as for the position in a
+/// clip.
+const NO_SOUND: &[Patch; TRACKS] = &[const { Patch::new() }; TRACKS];
+
 /// What makes the sound of a track.
 #[expect(
     clippy::exhaustive_enums,
@@ -114,16 +118,17 @@ impl Session {
         self.sequencer.is_running()
     }
 
-    /// Returns what plays and what waits.
+    /// Returns what plays and what waits. `patches` holds the sound of each track, as
+    /// for [`next_block`](Self::next_block).
     #[must_use]
-    pub fn status(&self) -> Status {
-        self.sequencer.status()
+    pub fn status(&self, patches: &[Patch; TRACKS]) -> Status {
+        self.sequencer.status(patches)
     }
 
     /// Returns the place in a clip that plays, or `None` while another clip of its
     /// track plays, or none.
     pub(crate) fn position(&self, clip: ClipId) -> Option<ClipPosition> {
-        let status = self.status().track(clip.track());
+        let status = self.status(NO_SOUND).track(clip.track());
         status
             .position()
             .filter(|_| status.clip() == Some(clip.clip()))

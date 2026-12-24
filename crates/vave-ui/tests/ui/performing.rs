@@ -5,7 +5,7 @@ use crate::stage::{Stage, black, button, track, white};
 
 fn clips(stage: &Stage) -> [Option<u8>; 4] {
     [0, 1, 2, 3].map(|on| {
-        let status = stage.session.status().track(track(on));
+        let status = stage.session.status(&stage.patches).track(track(on));
         status.position().and(status.clip()).map(ClipIndex::number)
     })
 }
