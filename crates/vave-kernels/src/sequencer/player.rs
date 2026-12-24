@@ -20,6 +20,7 @@ const ORDINARY_BLOCKS: u32 = 48;
 const FULL_BLOCKS: u32 = 48;
 const EDITED_BLOCKS: u32 = 48;
 const REPEATED_BLOCKS: u32 = 48;
+const DENSE_BLOCKS: u32 = 48;
 
 /// The steps of the shortest clip whose lanes hold as many values as a page.
 const EVERY_STEP: [u8; STEPS_PER_PAGE] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
@@ -425,28 +426,32 @@ fn play_edited(
     }
     state.sequencer.command(Command::Start);
     for block in 0..EDITED_BLOCKS {
-        let is_even = block % 2 == 0;
-        if let Ok(tempo) = Tempo::new(if is_even { 30_000 } else { 29_999 }) {
-            state.sequencer.command(Command::Tempo(tempo));
-        }
-        if let Ok(swing) = Swing::new(SwingGrid::Sixteenth, if is_even { 74 } else { 75 }) {
-            state.sequencer.command(Command::Swing(swing));
-        }
-        for (place, track) in TrackIndex::all().enumerate() {
-            let slot = SlotIndex::all().last().map(Place::Slot);
-            let parameter = slot
-                .and_then(|slot| state.patches[place].parameter(slot, if is_even { 3 } else { 4 }));
-            if let (Ok(clip), Some(parameter), Some(lane)) =
-                (ClipIndex::new(0), parameter, LaneIndex::all().last())
-            {
-                let settings =
-                    LaneSettings::new(parameter, Interpolation::Smooth, PhantomStep::Wrap);
-                let change = Edit::Lane(ClipId::new(track, clip), lane, Some(settings));
-                let _is_accepted = state.song.apply(&change).is_ok();
-            }
-        }
+        change_everything(state, block % 2 == 0, 74);
         play_chords(state);
         emit(play_block(state));
+    }
+}
+
+/// Changes the tempo, the swing, and a lane of the first clip of every track, in an
+/// even block to other values than in an odd one.
+fn change_everything(state: &mut State, is_even: bool, even_share: u8) {
+    if let Ok(tempo) = Tempo::new(if is_even { 30_000 } else { 29_999 }) {
+        state.sequencer.command(Command::Tempo(tempo));
+    }
+    if let Ok(swing) = Swing::new(SwingGrid::Sixteenth, if is_even { even_share } else { 75 }) {
+        state.sequencer.command(Command::Swing(swing));
+    }
+    for (place, track) in TrackIndex::all().enumerate() {
+        let slot = SlotIndex::all().last().map(Place::Slot);
+        let parameter =
+            slot.and_then(|slot| state.patches[place].parameter(slot, if is_even { 3 } else { 4 }));
+        if let (Ok(clip), Some(parameter), Some(lane)) =
+            (ClipIndex::new(0), parameter, LaneIndex::all().last())
+        {
+            let settings = LaneSettings::new(parameter, Interpolation::Smooth, PhantomStep::Wrap);
+            let change = Edit::Lane(ClipId::new(track, clip), lane, Some(settings));
+            let _is_accepted = state.song.apply(&change).is_ok();
+        }
     }
 }
 
@@ -540,7 +545,78 @@ fn fill_repeated_clip(state: &mut State, clip: ClipId) {
     }
 }
 
-/// Plays five songs, of which `state` holds none yet.
+/// What happens in a song of [`play_dense`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Dense {
+    /// The notes repeat 8 times.
+    Repeats,
+    /// The notes repeat, and in each block the tempo, the swing, and a lane of every
+    /// clip change.
+    EditedRepeats,
+    /// The notes do not repeat, and the same things change.
+    Edited,
+}
+
+/// Plays a clip on every track in which the late notes of a step come just before
+/// the early ones of the next step, each at its own pulse, with 32 live notes in
+/// each block.
+fn play_dense(state: &mut State, dense: Dense, emit: &mut dyn FnMut(u32)) {
+    state.reset();
+    set_up_patches(state);
+    let Ok(clip) = ClipIndex::new(0) else {
+        return;
+    };
+    for track in TrackIndex::all() {
+        fill_dense_clip(state, ClipId::new(track, clip), dense);
+        let launch = Command::Launch(track, Launch::Start(clip));
+        state.sequencer.command(launch);
+    }
+    state.sequencer.command(Command::Tempo(Tempo::MAX));
+    if let Ok(swing) = Swing::new(SwingGrid::Sixteenth, 75) {
+        state.sequencer.command(Command::Swing(swing));
+    }
+    state.sequencer.command(Command::Start);
+    for block in 0..DENSE_BLOCKS {
+        if dense != Dense::Repeats {
+            change_everything(state, block % 2 == 0, 50);
+        }
+        play_chords(state);
+        emit(play_block(state));
+    }
+}
+
+fn fill_dense_clip(state: &mut State, clip: ClipId, dense: Dense) {
+    let Ok(steps) = StepCount::new(16) else {
+        return;
+    };
+    let step_length = StepLength::ThirtySecondTriplet;
+    fill_edited_clip(state, clip, step_length, steps, &EVERY_STEP);
+    let mut edit = |edit| {
+        let _is_accepted = state.song.apply(&edit).is_ok();
+    };
+    let count = if dense == Dense::Edited { 1 } else { 8 };
+    let (Ok(chance), Ok(length), Ok(repeats)) = (
+        Chance::new(99),
+        NoteLength::new(14),
+        Repeats::new(count, RepeatLevel::Falls),
+    ) else {
+        return;
+    };
+    for step in ClipStep::all().take(16) {
+        for note in 0..8_u8 {
+            if let Ok(number) = NoteNumber::new(30 + 6 * note + step.number() % 2) {
+                let first = if step.number() % 2 == 0 { 100 } else { -127 };
+                let note = Note::new(step, length, Pitch::Note(number))
+                    .with_chance(chance)
+                    .with_micro_timing(first + 3 * note.cast_signed())
+                    .with_repeats(repeats);
+                edit(Edit::Note(clip, note));
+            }
+        }
+    }
+}
+
+/// Plays all songs, of which `state` holds none yet.
 #[inline(never)]
 pub(crate) fn run(state: &mut State, emit: &mut dyn FnMut(u32)) {
     let mut random = Random::new();
@@ -551,4 +627,7 @@ pub(crate) fn run(state: &mut State, emit: &mut dyn FnMut(u32)) {
     play_edited(state, StepLength::Sixteenth, &[0, 63], emit);
     play_edited(state, StepLength::ThirtySecondTriplet, &EVERY_STEP, emit);
     play_repeats(state, emit);
+    for dense in [Dense::Repeats, Dense::EditedRepeats, Dense::Edited] {
+        play_dense(state, dense, emit);
+    }
 }
