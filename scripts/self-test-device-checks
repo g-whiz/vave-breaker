@@ -114,6 +114,54 @@ assemble "${work}/section.elf" <<'EOF'
 other:
     rts
 EOF
+# The first and the last register of both ranges, in an instruction and in a word.
+registers=(0x11c00 0x11cfc 0x40200 0x403fc)
+for register in "${registers[@]}"; do
+    assemble "${work}/instruction-${register}.elf" <<EOF
+    .globl other
+other:
+    r0 = ${register}
+    rts
+EOF
+    assemble "${work}/word-${register}.elf" <<EOF
+    .globl other
+other:
+    rts
+    .data
+    .long ${register}
+EOF
+done
+# The registers beside the ranges, and data that is no address of a register.
+assemble "${work}/other-constants.elf" <<'EOF'
+    .globl other
+other:
+    r0 = 0x11bfc
+    r0 = 0x11d00
+    r0 = 0x401fc
+    r0 = 0x40400
+    rts
+    .data
+    .long 0x11bfc, 0x11d00, 0x401fc, 0x40400
+    .byte 0xff, 0x03, 0x04, 0x00
+EOF
+assemble "${work}/data-only.elf" <<'EOF'
+    .data
+    .globl other
+other:
+    .long 1
+EOF
+assemble "${work}/far-jump.elf" <<'EOF'
+    .globl other
+other:
+    goto 0x100000
+    rts
+EOF
+assemble "${work}/far-call.elf" <<'EOF'
+    .globl other
+other:
+    call 0x1f00000
+    rts
+EOF
 assemble "${work}/none.elf" <<'EOF'
     .text
     rts
@@ -311,6 +359,18 @@ PATH="${work}/bin:${PATH}" expect_package_failure "cannot be compared" vave-firm
 expect_failure "holds the symbol" "${root}/scripts/check-flash-code" "${work}/symbol.elf"
 expect_failure "its section .fm1_storage_ram has" "${root}/scripts/check-flash-code" "${work}/section.elf"
 expect_failure "no symbols" "${root}/scripts/check-flash-code" "${work}/none.elf"
+for register in "${registers[@]}"; do
+    name="the flash controller"
+    [[ "${register}" == 0x4* ]] || name=SPI0
+    expect_failure "other at 0x0 holds ${register}, a register of ${name}" \
+        "${root}/scripts/check-flash-code" "${work}/instruction-${register}.elf"
+    expect_failure "a word of the image holds ${register}, a register of ${name}" \
+        "${root}/scripts/check-flash-code" "${work}/word-${register}.elf"
+done
+"${root}/scripts/check-flash-code" "${work}/other-constants.elf" >/dev/null
+expect_failure "it holds no instruction" "${root}/scripts/check-flash-code" "${work}/data-only.elf"
+expect_failure "other at 0x0 jumps to 0x1f00006, which is outside the image" "${root}/scripts/check-flash-code" "${work}/far-call.elf"
+expect_failure "other at 0x0 jumps to 0x100004, which is outside the image" "${root}/scripts/check-flash-code" "${work}/far-jump.elf"
 
 expect_depth_failure() {
     expect_failure "$1" "${root}/scripts/check-stack-depth" "${work}/$2"

@@ -14,8 +14,8 @@ Computes the SHA-256 of both backups on the recovery computer, and takes the
 flash chip and the bootloader from what M-Flasher prints about the unit. This
 needs the unit in download mode, now or during an earlier call. Asks for the date
 of the REC test, unless the current attestation has one for the same chip and
-bootloader. Takes the two hashes of the recovery core and the dates of the second
-part from the results of unit-prove, and refuses if one is missing, if a function
+bootloader. Takes the two hashes of the recovery core, the features of the build,
+and the dates of the second part from the results of unit-prove, and refuses if one is missing, if a function
 has failed, or if the current commit has another core.
 
 Shows the whole file, and writes it only after a yes. Asks separately before it
@@ -75,6 +75,7 @@ draft[rec_at_power_on]="${rec_date}"
 names=("${first_part[@]}")
 proven_form='^commit = ([0-9a-f]{40})'
 for name in core_hash dependency_hash; do proven_form+=$'\n'"${name} = ([0-9a-f]{64})"; done
+proven_form+=$'\n'"features = (${features_form})"
 for name in watchdog failed_boot_counter usb_recovery_command keep_alive_timer rec_button; do
     proven_form+=$'\n'"${name} = (20[0-9]{2}-[0-9]{2}-[0-9]{2})"
 done
@@ -89,11 +90,16 @@ case "${answer}" in
         proven_commit="${BASH_REMATCH[1]}"
         draft[core_hash]="${BASH_REMATCH[2]}"
         draft[dependency_hash]="${BASH_REMATCH[3]}"
-        draft[watchdog]="${BASH_REMATCH[4]}"
-        draft[failed_boot_counter]="${BASH_REMATCH[5]}"
-        draft[usb_recovery_command]="${BASH_REMATCH[6]}"
-        draft[keep_alive_timer]="${BASH_REMATCH[7]}"
-        draft[rec_button]="${BASH_REMATCH[8]}"
+        draft[features]="${BASH_REMATCH[4]}"
+        # The form of the features has a group of its own.
+        draft[watchdog]="${BASH_REMATCH[6]}"
+        draft[failed_boot_counter]="${BASH_REMATCH[7]}"
+        draft[usb_recovery_command]="${BASH_REMATCH[8]}"
+        draft[keep_alive_timer]="${BASH_REMATCH[9]}"
+        draft[rec_button]="${BASH_REMATCH[10]}"
+        work="$(mktemp -d)"
+        trap 'rm -rf -- "${work:?}"' EXIT
+        export_commit "${work}/source"
         "${scripts}/device-build" vave-firmware >&2 || refuse "the build of vave-firmware failed"
         read_recovery_hashes
         [[ "${core_hash} ${dependency_hash}" == "${draft[core_hash]} ${draft[dependency_hash]}" ]] \
@@ -107,7 +113,7 @@ esac
 
 mkdir -p -- "$(dirname "${path}")"
 part="$(mktemp "${path}.XXXXXX")"
-trap 'rm -f -- "${part:?}"' EXIT
+trap 'rm -rf -- "${part:?}" "${work:-${part}}"' EXIT
 for name in "${names[@]}"; do
     printf '%s = %s\n' "${name}" "${draft[${name}]}"
 done >"${part}"
@@ -117,7 +123,7 @@ printf '\n%s\n\n' "The attestation will be:" >&3
 cat -- "${part}" >&3
 printf '\n' >&3
 if [[ -n "${proven_commit:-}" ]]; then
-    printf '%s\n\n' "The hashes and the last five dates come from the bootstrap session with commit ${proven_commit}." >&3
+    printf '%s\n\n' "The hashes, the features, and the last five dates come from the bootstrap session with commit ${proven_commit}." >&3
 fi
 ask_yes "Every line is true, and I give the permission that it names, if any."
 if [[ -e "${path}" ]]; then

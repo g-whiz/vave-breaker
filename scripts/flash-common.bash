@@ -13,10 +13,11 @@ refuse() {
 }
 
 permission_text="unattended flashing of test builds with these hashes"
+features_form='[a-z0-9_-]+(,[a-z0-9_-]+)*'
 settings_names=(host host_directory host_backup_1 host_backup_2 host_backup_directory
     host_m_flasher m_flasher_sha256 uhubctl_location uhubctl_port attestation)
 first_part=(backup_1_sha256 backup_2_sha256 flash_chip m_bootloader_version rec_at_power_on)
-second_part=(core_hash dependency_hash watchdog failed_boot_counter usb_recovery_command
+second_part=(core_hash dependency_hash features watchdog failed_boot_counter usb_recovery_command
     keep_alive_timer rec_button permission)
 
 # Reads the lines "name = value" of the file $1 into the associative array $4.
@@ -93,6 +94,7 @@ read_attestation() {
             *_sha256 | *_hash) form='^[0-9a-f]{64}$' ;;
             flash_chip) form='^0x[0-9A-F]{6}( \((old|new)\))?$' ;;
             m_bootloader_version) form='^m-bootloader [0-9A-Za-z.+_-]+ \(fm1\)$' ;;
+            features) form="^${features_form}\$" ;;
             permission) form="^${permission_text}\$" ;;
             *) form='^20[0-9]{2}-[0-9]{2}-[0-9]{2}$' ;;
         esac
@@ -120,6 +122,20 @@ check_worktree() {
     changes="$(git -C "${root}" -c status.showUntrackedFiles=normal status --porcelain)" \
         || refuse "git cannot read the worktree"
     [[ -z "${changes}" ]] || refuse "the worktree has changes"
+}
+
+# Puts the files of the current commit into the new directory $1. A build there does not
+# depend on a change that git status does not show, or on what an earlier build has left
+# in target, which Cargo judges by the times of the files. Sets commit, and lets scripts
+# point to the scripts of the commit.
+export_commit() {
+    check_worktree
+    commit="$(git -C "${root}" rev-parse HEAD)"
+    mkdir -- "$1"
+    git -C "${root}" archive "${commit}" | tar -x -C "$1" || refuse "the commit cannot be exported"
+    # The scripts ask git for the main checkout, which holds the toolchain.
+    printf 'gitdir: %s\n' "$(git -C "${root}" rev-parse --absolute-git-dir)" >"$1/.git"
+    scripts="$1/scripts"
 }
 
 # Sets core_hash and dependency_hash to those of the recovery core that the last

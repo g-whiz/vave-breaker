@@ -88,7 +88,7 @@ The other device recipes run Cargo offline. The one exception to working offline
 | Profile | `opt-level = "s"`, fat LTO, one codegen unit, `panic = "abort"` | Flash is limited, and these are the settings that the trial measured |
 | Profile of `vave-dsp`, `vave-engine`, and `vave-mod` | `opt-level = 3` | The sound engine does not fit into the time of a block at `"s"` (Section 5.5 of `docs/design/benchmark.md`) |
 | Warnings | Denied, including those of the linker | A linker message can hide a broken image |
-| Settings from outside | Environment variables that start with `CARGO` or `RUST`, and Cargo configuration files outside `.toolchain/cargo/`, have no effect | They would change an image, and the repository would not show it |
+| Settings from outside | Environment variables that start with `CARGO` or `RUST`, and Cargo configuration files outside `.toolchain/cargo/`, have no effect. A configuration file in that directory stops the build. | They would change an image, and the repository would not show it |
 | `core` | Built from source for the target `pi32v2-none` of fm1-rust | The verifier then also checks `core` |
 
 The compiler also has a built-in target, `pi32v2-unknown-none`, with a prebuilt `core`. It built faster and passed the same tests in the trial. It was rejected for now because the project's verifier flag does not check that `core`, and fm1-rust does not use this route.
@@ -106,6 +106,8 @@ The verifier itself crashes now and then while it builds `core` (Section 2.2 of 
 | `vave-firmware-emulator` | The firmware with `emulator-log` |
 | `vave-dsp-check` | The binary `vave-dsp-check` with `emulator-log` |
 | `vave-prototype` | The binary `vave-prototype` with `emulator-prototype`, for the emulator only (`docs/design/interface-code.md`) |
+
+The recipe also writes `target/device/IMAGE.record`, which lists the crates, the features, and the files with unsafe code of the image. For that, the compiler checks the code a second time after the build (Section 5.1 of `docs/design/flash-gate.md`).
 
 The recipe links the program `vave-recovery-core` first and writes it to `target/device/vave-recovery-core.bin`. The build of the firmware embeds these bytes.
 
@@ -291,7 +293,7 @@ The device toolchain runs third-party code on development computers and in CI. T
 
 - The compiler, the LLVM fork, fm1-rust, and the emulator are young projects with few maintainers. Nobody here has audited them.
 - A committed hash proves only that a download is unchanged since it was pinned. It does not prove that the release was honest or correct at that time.
-- The hashes are checked when an archive is unpacked. Nothing checks the unpacked toolchain in `.toolchain/` again after that.
+- The hashes are checked when an archive is unpacked. Nothing checks the unpacked compiler, standard library, LLVM tools, Cargo, and packager in `.toolchain/` again after that. The flash gate compares the files of the crates with the pinned ones (Section 5.1 of `docs/design/flash-gate.md`).
 - Build scripts and procedural macros run with the rights of the user. This project has read the build scripts of `fm1`, `fm1-audio`, `fm1-assets`, `wl82-hal`, `wl82-pac`, `rticx-pi32v2`, `fm1-core`, and `fm1-emu`, and the shell scripts of fm1-rust. Apart from one CI script of fm1-rust that downloads felucca-bsp, which this project does not run, they run only the pinned compiler tools, Cargo, and git. The build scripts of third-party crates and of `compiler_builtins`, and the dependencies of the packager, were not read.
 - The build has no sandbox. A malicious build script can read what the user can read.
 - The checkout of `fm1-sid` contains a third-party `.fwsc` package (Section 1). No tool stops M-Flasher from installing it. Section 6.1 of `docs/design/device-access.md` requires the owner's approval for any third-party package.

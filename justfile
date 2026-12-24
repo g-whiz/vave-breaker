@@ -304,7 +304,7 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-flash-code check-device-package check-device-prototype check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test check-device-self-test device-size
+check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-flash-code check-device-build-record check-device-package check-device-prototype check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test check-device-self-test device-size
 
 # Check that the firmware plays a sine of 1,000 Hz at -40 dBFS on both channels, that its emulator build also logs, and that its default build holds no address of the log register
 [group('device')]
@@ -344,10 +344,17 @@ check-device-clock-code: (device-build "vave-firmware") (device-build "vave-firm
 check-device-stack-depth: (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/check-stack-depth target/device/vave-firmware.elf target/device/vave-firmware-test.elf
 
-# Check that no firmware image holds code that erases or programs flash
+# Check that no firmware image, and not the larger image of the interface, holds the storage routine of the board support crate or a direct constant that reaches the registers of the flash
 [group('device')]
-check-device-flash-code: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator")
-    @scripts/check-flash-code target/device/vave-firmware.elf target/device/vave-firmware-test.elf target/device/vave-firmware-emulator.elf
+check-device-flash-code: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-prototype")
+    @scripts/check-flash-code target/device/vave-firmware.elf target/device/vave-firmware-test.elf target/device/vave-firmware-emulator.elf target/device/vave-prototype.elf
+
+# Check that the recovery hashes cover the unsafe code and the outside crates of the release build and the test build, and that the files of these crates are the pinned ones, and print the features of both
+[group('device')]
+check-device-build-record: (device-build "vave-firmware") (device-build "vave-firmware-test")
+    @scripts/check-build-record target/device/vave-firmware.record target/device/vave-firmware.bin
+    @scripts/check-build-record target/device/vave-firmware-test.record target/device/vave-firmware-test.bin
+    @scripts/check-crates target/device/vave-firmware.record target/device/vave-firmware-test.record
 
 # Assemble the program that reads RAM in download mode into target/device/ram-reader.bin
 [group('device')]
@@ -417,11 +424,12 @@ emulator-page PORT="8642": emulator-page-build
 recovery-inputs:
     @scripts/recovery-hashes --inputs
 
-# Check that the device checks reject images that they must not accept, and that the dependency hash changes with everything that can alter the recovery functions
+# Check that the device checks reject images that they must not accept, and that the dependency hash changes with everything that can alter the recovery functions, and that the check of the build rejects unsafe code that the hashes do not show
 [group('device')]
 check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype")
     @scripts/self-test-device-checks
     @scripts/self-test-recovery-hashes
+    @scripts/self-test-build-record
 
 # Estimate the cycles of the slowest block and of a busy one, with each of their parts and its largest cost in any block, and of a frame of both decoders for samples, from the instructions that the emulator runs
 [group('device')]

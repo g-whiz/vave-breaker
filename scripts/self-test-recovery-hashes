@@ -73,6 +73,9 @@ expect() {
 expect changed scripts/device-build 's/-verify-machineinstrs/-verify-machineinstrs=0/'
 expect changed scripts/device-pins.bash '2i\# another pin'
 expect changed scripts/recovery-build-inputs '2i\# another selection'
+for script in build-record check-build-record expand-crate check-crates; do
+    expect changed "scripts/${script}" '2i\# another check'
+done
 expect changed crates/vave-firmware/build.rs '2i\// another script'
 expect changed crates/vave-firmware/src/clock.rs '2i\// another clock'
 expect changed crates/vave-firmware/src/service.rs '2i\// another service'
@@ -112,6 +115,11 @@ if [[ "${selected}" == "$(selection "${work}/inherits" <<<"${tree}")" ]]; then
     printf 'self-test-recovery-hashes: a change of a profile that the firmware inherits from left the inputs the same\n' >&2
     status=1
 fi
+selected="$(selection "${work}/lock" <<<"${tree}"$'\nstatic_cell v2|')"
+if [[ "${selected}" == "${reference}" ]]; then
+    printf 'self-test-recovery-hashes: another crate from outside the workspace left the inputs the same\n' >&2
+    status=1
+fi
 sed --in-place '/^name = "crc"/,/^$/s/^checksum = "./checksum = "x/' "${work}/lock/Cargo.lock"
 selected="$(selection "${work}/lock" <<<"${tree}")"
 if [[ "${selected}" == "${reference}" ]]; then
@@ -131,6 +139,14 @@ rejected() {
 }
 rejected "pins no source for crc" selection "${work}/lock" <<<"${tree}"
 
+copy "${work}/access"
+sed --in-place '/^name = "vave-dsp"/,/^$/s/^dependencies = \[/&\n "wl82-pac",/' "${work}/access/Cargo.lock"
+rejected "vave-dsp may not depend on wl82-pac" selection "${work}/access" <<<"${tree}"$'\nvave-dsp v0|'
+
+copy "${work}/program"
+sed --in-place '/^name = "vave-firmware"/,/^$/s/^dependencies = \[/&\n "wl82-pac",/' "${work}/program/Cargo.lock"
+rejected "vave-firmware may not depend on wl82-pac" selection "${work}/program" <<<"${tree}"$'\nvave-firmware v0|'
+
 copy "${work}/unlisted"
 : >"${work}/unlisted/crates/vave-recovery/src/another.rs"
 : >"${work}/unlisted/crates/vave-recovery-core/another.ld"
@@ -149,7 +165,7 @@ printf 'use crate::another::Thing;\n' >>"${work}/nested/crates/vave-firmware/src
 rejected "does not name crates/vave-firmware/src/another/mod.rs, which crates/vave-firmware/src/status.rs uses" \
     "${work}/nested/scripts/recovery-hashes" --inputs
 
-count="$((${#cases[@]} + 7))"
+count="$((${#cases[@]} + 10))"
 for case in "${cases[@]}"; do
     wait "${case}" || status=1
 done

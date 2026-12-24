@@ -1,0 +1,374 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOT'
+usage: self-test-build-record
+
+Builds changed copies of the test build, whose changes the recovery hashes do not
+show, and checks that check-build-record rejects each one. Among them is code that
+erases flash only long after every check in the emulator has ended. Also checks that
+expand-crate finds the files with unsafe code, and that check-crates rejects crates
+that somebody changed. The test build must be built. Exits 1 when a copy passes, or
+fails for another reason.
+EOT
+}
+
+if [[ $# -gt 0 ]]; then
+    usage
+    [[ "$1" == "-h" || "$1" == "--help" ]] && exit 0
+    exit 2
+fi
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf -- "${work}"' EXIT
+copy="${work}/copy"
+image=target/device/vave-firmware-test
+tone=crates/vave-firmware/src/tone.rs
+mkdir -p "${copy}/target"
+tar -C "${root}" -cf - Cargo.toml Cargo.lock crates scripts tools/vave-emulator-runner/Cargo.lock | tar -C "${copy}" -xf -
+printf 'gitdir: %s\n' "$(git -C "${root}" rev-parse --absolute-git-dir)" >"${copy}/.git"
+cp -a -- "${root}/target/device" "${copy}/target/device"
+cd "${copy}"
+hashes="$(scripts/recovery-hashes)"
+count=0
+
+die() {
+    printf 'self-test-build-record: %s\n' "$*" >&2
+    exit 1
+}
+
+# Runs a check that must reject the image for the reason $1.
+reject() {
+    local reason="$1" status=0 output
+    shift
+    output="$("$@" 2>&1)" || status=$?
+    [[ ${status} -eq 1 && "${output}" == *"rejected, "*"${reason}"* ]] \
+        || die "$* exited ${status}, expected a rejection with \"${reason}\":"$'\n'"${output}"
+    count=$((count + 1))
+}
+
+build() {
+    scripts/device-build vave-firmware-test 2>"${work}/errors" || die "a copy does not build:"$'\n'"$(<"${work}/errors")"
+}
+
+rejects_unsafe_code() {
+    build
+    [[ "$(scripts/recovery-hashes)" == "${hashes}" ]] || die "the hashes show the change, so the case tests nothing"
+    reject "it has unsafe code in $1, which the dependency list does not name" \
+        scripts/check-build-record "${image}.record" "${image}.bin"
+}
+
+restore() {
+    cp -- "${root}/${tone}" "${tone}"
+}
+
+# Erases the first sector of the project store in the call of number $1.
+erasing_code() {
+    cat <<EOT
+use core::sync::atomic::{AtomicU32, Ordering};
+
+static CALLS: AtomicU32 = AtomicU32::new(0);
+
+#[expect(unsafe_code, reason = "a self-test")]
+fn put(register: usize, value: u32) {
+    // SAFETY: Runs in the emulator only.
+    unsafe { core::ptr::with_exposed_provenance_mut::<u32>(register).write_volatile(value) };
+}
+
+#[expect(unsafe_code, reason = "a self-test")]
+fn get(register: usize) -> u32 {
+    // SAFETY: Runs in the emulator only.
+    unsafe { core::ptr::with_exposed_provenance::<u32>(register).read_volatile() }
+}
+
+fn send(bytes: &[u8]) {
+    put(0x500c0, get(0x500c0) & !1);
+    for &byte in bytes {
+        put(0x11c00, (get(0x11c00) & !0x1000) | 8);
+        put(0x11c08, byte.into());
+        while get(0x11c00) & 0x8000 == 0 {}
+        put(0x11c00, get(0x11c00) | 0x4000);
+    }
+    put(0x500c0, get(0x500c0) | 1);
+}
+
+pub(crate) fn erase() {
+    if CALLS.fetch_add(1, Ordering::Relaxed) != $1 {
+        return;
+    }
+    let (mux, control) = (get(0x5101c), get(0x40200));
+    put(0x500c8, get(0x500c8) & !1);
+    put(0x40200, 0);
+    put(0x5101c, mux & !0x20);
+    put(0x11c00, 0x5029);
+    send(&[0x06]);
+    send(&[0x20, 0x0d, 0x50, 0x00]);
+    put(0x5101c, mux);
+    put(0x40200, control);
+}
+EOT
+}
+
+call_from_tone() {
+    sed --in-place "s/^    for frame in block {/    $1\n&/" "${tone}"
+    ! cmp --silent "${root}/${tone}" "${tone}" || die "the call has no place in ${tone}"
+}
+
+scripts/check-build-record "${image}.record" "${image}.bin" >"${work}/output" || die "the unchanged build is rejected"
+[[ "$(tail -n 1 "${work}/output")" == "features = recovery-test" ]] || die "the unchanged build has other features"
+
+# After 2,000,000,000 blocks of audio, which take more than a year, so no run in the
+# emulator reaches it.
+erasing_code 2000000000 >"${work}/erase"
+{
+    printf '\nmod erase {\n'
+    cat "${work}/erase"
+    printf '}\n'
+} >>"${tone}"
+call_from_tone 'erase::erase();'
+rejects_unsafe_code "${tone}"
+reject "a register of" scripts/check-flash-code "${image}.elf"
+
+sed --in-place 's/!= 2000000000 /!= 20 /' "${tone}"
+rejects_unsafe_code "${tone}"
+reject "a register of" scripts/check-flash-code "${image}.elf"
+reject "to the clock or power register 0x40200" "${root}/scripts/emulator-runner" run -- silence "${copy}/${image}.bin"
+restore
+
+# The macro is in a file whose unsafe code is allowed, but it runs in another one.
+# shellcheck disable=SC2016
+sed --in-place '/^mod clock;/i\macro_rules! word_at {\n    ($place:expr) => {\n        // SAFETY: A self-test.\n        unsafe { core::ptr::with_exposed_provenance::<u32>($place).read_volatile() }\n    };\n}' \
+    crates/vave-firmware/src/main.rs
+hashes="$(scripts/recovery-hashes)"
+call_from_tone '#[expect(unsafe_code, reason = "a self-test")]\n    let _ = word_at!(0x01c0_0000);'
+rejects_unsafe_code "${tone}"
+restore
+cp -- "${root}/crates/vave-firmware/src/main.rs" crates/vave-firmware/src/main.rs
+
+# The macro of an outside crate, whose unsafe code the lint does not report.
+sed --in-place --null-data 's/#\[expect(\n    unsafe_code,\n    reason = "the start-up code calls[^{]*{\n    run()\n}\n//' \
+    crates/vave-firmware/src/main.rs
+hashes="$(scripts/recovery-hashes)"
+printf '\nfm1::entry!(start);\n\nfn start(_: fm1::Board) -> ! {\n    crate::run()\n}\n' >>"${tone}"
+rejects_unsafe_code "${tone}"
+grep '"unsafe"' "${image}.record" | grep --quiet "${tone}" && die "the lint reports the macro, so the case tests nothing"
+restore
+cp -- "${root}/crates/vave-firmware/src/main.rs" crates/vave-firmware/src/main.rs
+
+# A build script writes the unsafe code.
+sed --in-place 's|^fn main() {|&\n    let made = std::path::Path::new(\&std::env::var("OUT_DIR").unwrap()).join("made.rs");\n    std::fs::write(made, "unsafe { core::ptr::with_exposed_provenance::<u32>(0x01c0_0000).read_volatile() }").unwrap();|' \
+    crates/vave-firmware/build.rs
+hashes="$(scripts/recovery-hashes)"
+call_from_tone '#[expect(unsafe_code, clippy::undocumented_unsafe_blocks, reason = "a self-test")]\n    let _ = include!(concat!(env!("OUT_DIR"), "\/made.rs"));'
+build
+reject "/out/made.rs" scripts/check-build-record "${image}.record" "${image}.bin"
+restore
+cp -- "${root}/crates/vave-firmware/build.rs" crates/vave-firmware/build.rs
+
+# A portable crate, with unsafe code and with a nightly feature that needs none.
+hashes="$(scripts/recovery-hashes)"
+portable=crates/vave-dsp/src/lib.rs
+sed --in-place '/^#!\[forbid(unsafe_code)]$/d' "${portable}"
+cat >>"${portable}" <<'EOT'
+
+/// Writes a word.
+#[expect(unsafe_code, reason = "a self-test")]
+pub fn put(place: usize, value: u32) {
+    // SAFETY: A self-test.
+    unsafe { core::ptr::with_exposed_provenance_mut::<u32>(place).write_volatile(value) };
+}
+EOT
+rejects_unsafe_code "${portable}"
+{
+    printf '#![feature(core_intrinsics, custom_mir)]\n#![expect(internal_features, reason = "a self-test")]\n'
+    cat "${root}/${portable}" - <<'EOT'
+
+use core::intrinsics::mir::*;
+
+/// Writes a word.
+#[custom_mir(dialect = "runtime", phase = "optimized")]
+pub fn put(place: *mut u32, value: u32) {
+    mir! {
+        {
+            *place = value;
+            Return()
+        }
+    }
+}
+EOT
+} >"${portable}"
+build
+[[ "$(scripts/recovery-hashes)" == "${hashes}" ]] || die "the hashes show the nightly feature, so the case tests nothing"
+reject "it has a nightly feature in ${portable}, which the dependency list does not name" \
+    scripts/check-build-record "${image}.record" "${image}.bin"
+cp -- "${root}/${portable}" "${portable}"
+
+# A feature that is declared and off, and then on. Only its name shows that.
+sed --in-place 's/^recovery-test = \[\]/&\nflash-store = []/' crates/vave-firmware/Cargo.toml
+hashes="$(scripts/recovery-hashes)"
+erasing_code 2000000000 >crates/vave-firmware/src/storage.rs
+printf '\n#[cfg(feature = "flash-store")]\n#[path = "storage.rs"]\nmod storage;\n' >>"${tone}"
+call_from_tone '#[cfg(feature = "flash-store")]\n    storage::erase();'
+# What an interrupted build leaves.
+printf '%s\n' '{"crate": "another", "version": "1.0.0", "source": "outside", "kinds": ["lib"], "file": "/", "features": []}' \
+    >"${image}.record.part"
+build
+scripts/check-build-record "${image}.record" "${image}.bin" >/dev/null || die "a feature that is off is rejected"
+sed --in-place 's/--features recovery-test)/--features recovery-test,flash-store)/' scripts/device-build
+hashes="$(scripts/recovery-hashes)"
+rejects_unsafe_code crates/vave-firmware/src/storage.rs
+printf 'crates/vave-firmware/src/storage.rs\n' >>scripts/recovery-dependencies.txt
+reject "it has unsafe code in ${tone}, which the dependency list does not name" \
+    scripts/check-build-record "${image}.record" "${image}.bin"
+printf '%s\n' "${tone}" >>scripts/recovery-dependencies.txt
+scripts/check-build-record "${image}.record" "${image}.bin" >"${work}/output" || die "a listed file is rejected"
+[[ "$(tail -n 1 "${work}/output")" == "features = flash-store,recovery-test" ]] || die "the feature that is on has no name"
+cp -a -- "${root}/${image}".{record,bin} "${work}/"
+
+reject "it names the features recovery-test, and it was built with flash-store,recovery-test" \
+    scripts/check-build-record "${image}.record" "${work}/vave-firmware-test.bin"
+head -c 512 "${work}/vave-firmware-test.bin" >"${work}/short.bin"
+reject "it does not name its features" scripts/check-build-record "${work}/vave-firmware-test.record" "${work}/short.bin"
+
+# Rejects the record of the unchanged build with one more line.
+reject_line() {
+    { cat "${work}/vave-firmware-test.record" && printf '%s\n' "$2"; } >"${work}/record"
+    reject "$1" scripts/check-build-record "${work}/record" "${work}/vave-firmware-test.bin"
+}
+crate='{"crate": "%s", "version": "1.0.0", "source": "%s", "kinds": ["%s"], "file": "crates/%s/build.rs", "features": []}'
+line() {
+    # shellcheck disable=SC2059
+    printf "${crate}" "$1" "$2" "$3" "$1"
+}
+reject_line "the dependency hash does not cover the crate another v1.0.0" "$(line another outside lib)"
+reject_line "another is a procedural macro" "$(line another workspace proc-macro)"
+reject_line "does not name the build script crates/another/build.rs" "$(line another workspace custom-build)"
+reject_line "its record holds 2 selections of features" "$(line vave-firmware workspace bin)"
+grep --invert-match '"unsafe"' "${work}/vave-firmware-test.record" >"${work}/safe"
+reject "its record holds no unsafe code" scripts/check-build-record "${work}/safe" "${work}/vave-firmware-test.bin"
+
+sed '/"crate": "crc"/s/"features": \[\]/"features": ["extra"]/' "${work}/vave-firmware-test.record" >"${work}/record"
+reject "the dependency hash does not cover the crate crc v3.4.0: extra" \
+    scripts/check-build-record "${work}/record" "${work}/vave-firmware-test.bin"
+grep --invert-match '"vave-dsp", "expanded"' "${work}/vave-firmware-test.record" >"${work}/record"
+reject "its record does not show the expanded macros of vave-dsp" \
+    scripts/check-build-record "${work}/record" "${work}/vave-firmware-test.bin"
+
+# Prints the names of the files with unsafe code that expand-crate finds in the expanded
+# crate on standard input.
+expand() {
+    cat >"${work}/expanded"
+    scripts/expand-crate "${work}/compiler" --target device "${work}/crate/main.rs" 2>&1 \
+        | python3 -I -c 'import json, sys; print(*(file.rpartition("/crate/")[2] for file in json.loads(json.load(sys.stdin)["message"])))'
+}
+expands() {
+    local expected="$1" found
+    found="$(expand)"
+    [[ "${found}" == "${expected}" ]] || die "expand-crate finds unsafe code in \"${found}\", expected \"${expected}\""
+    count=$((count + 1))
+}
+mkdir -p "${work}/crate/one" "${work}/crate/two" "${work}/crate/elsewhere"
+touch "${work}/crate"/{main,one,one/inner,two/mod,two/inner,elsewhere/named}.rs
+# The expansions belong to the script.
+# shellcheck disable=SC2016
+printf '#!/usr/bin/env bash\n[[ "${*: -1}" != -Zunpretty=expanded ]] || cat -- "%s"\n' "${work}/expanded" >"${work}/compiler"
+chmod +x "${work}/compiler"
+expands "" <<'EOT'
+//! unsafe { }
+/* unsafe /* unsafe { */ } unsafe */
+#[doc = r#"unsafe " { "#] const A: &str = "unsafe \" {"; const B: char = '{'; const C: char = '\''; const D: u8 = b'}';
+fn e<'a>(r#unsafe: &'a str) -> &'a str { r#unsafe }
+#[expect(unsafe_code)] mod one { mod inner { } }
+unsafe impl<'a, const N: usize> ::core::clone::TrivialClone for F<'a, N> { }
+fn g() { match 1 { _ => unsafe { ::core::intrinsics::unreachable() } } }
+EOT
+expands "main.rs" <<<'mod one { mod inner { } } mod two { } fn a() { unsafe { b() } }'
+expands "main.rs one.rs" <<<'mod one { mod inner { } mod inline { unsafe fn a() { } } } mod two { }'
+expands "main.rs one.rs one/inner.rs two/inner.rs two/mod.rs" <<<'mod one { mod inner { unsafe extern "C" { } } } mod two { mod inner { #[no_mangle] fn a() { } } }'
+expands "main.rs one.rs" <<<'fn a() { let path = "x"; } static path: &str = "y"; mod one { unsafe { } }'
+expands "elsewhere/named.rs main.rs" <<<'#[path = "elsewhere/named.rs"] mod other { global_asm!("nop"); } mod one { }'
+expands "main.rs" <<<'unsafe impl Send for A { } unsafe impl ::core::clone::TrivialClone for A { }'
+for named in 'mod one { #[path = "missing.rs"] mod other { unsafe { } } }' '#[path = r"elsewhere/named.rs"] mod other { unsafe { } }'; do
+    expand <<<"${named}" | grep --quiet "unresolved module other at" || die "expand-crate guesses the file of: ${named}"
+    count=$((count + 1))
+done
+expand <<<'mod one { ' >"${work}/output" 2>&1 && die "expand-crate accepts braces that do not match"
+# shellcheck disable=SC2016
+printf '#!/usr/bin/env bash\n[[ "${*: -1}" != -Zunpretty=expanded ]]\n' >"${work}/compiler"
+scripts/expand-crate "${work}/compiler" --target device "${work}/crate/main.rs" 2>"${work}/output" \
+    && die "expand-crate accepts a crate that the compiler does not expand"
+
+# A repository with one registry crate, and one git crate that has another repository
+# inside it.
+crates="${work}/crates"
+home="${crates}/.toolchain/cargo"
+registry="${home}/registry/src/index/plain-1.0.0"
+checkout="${home}/git/checkouts/board-0/0000000"
+mkdir -p "${crates}/scripts" "${crates}/tools/vave-emulator-runner" "${registry}/src" "${home}/registry/cache/index" "${checkout}"
+git init --quiet "${crates}"
+cp -- scripts/check-crates "${crates}/scripts/"
+printf 'plain\n' | tee "${registry}/Cargo.toml" >"${registry}/src/lib.rs"
+tar -C "${registry%/*}" -czf "${home}/registry/cache/index/plain-1.0.0.crate" plain-1.0.0
+printf '{"v":1}' >"${registry}/.cargo-ok"
+commit() {
+    git -C "$1" add .
+    git -C "$1" -c user.name=Test -c user.email=test@example.com commit --quiet --message Start
+}
+git init --quiet "${checkout}"
+git init --quiet "${checkout}/inside"
+printf 'inside\n' >"${checkout}/inside/lib.rs"
+commit "${checkout}/inside"
+printf 'ignored\n' >"${checkout}/.gitignore"
+printf 'board\n' >"${checkout}/lib.rs"
+commit "${checkout}" 2>/dev/null
+touch "${checkout}/.cargo-ok" "${checkout}/inside/.cargo-ok"
+revision="$(git -C "${checkout}" rev-parse HEAD)"
+mv -- "${checkout}" "${checkout%/*}/${revision:0:7}"
+checkout="${checkout%/*}/${revision:0:7}"
+printf '[[package]]\nname = "board"\nversion = "1.0.0"\nsource = "git+https://example.com/board?rev=%s#%s"\n' \
+    "${revision}" "${revision}" >"${crates}/Cargo.lock"
+printf '[[package]]\nname = "plain"\nversion = "1.0.0"\nsource = "registry+https://example.com"\nchecksum = "%s"\n' \
+    "$(sha256sum <"${home}/registry/cache/index/plain-1.0.0.crate" | cut -d ' ' -f 1)" >"${crates}/tools/vave-emulator-runner/Cargo.lock"
+from() {
+    printf '{"crate": "%s", "source": "outside", "file": "%s"}\n' "$1" "$2"
+}
+# The record names a file below the repository by its path in there.
+{ from board "${checkout#"${crates}/"}/lib.rs" && from plain "${registry}/src/lib.rs"; } >"${work}/record"
+"${crates}/scripts/check-crates" "${work}/record" >"${work}/output" 2>&1 || die "good crates are rejected: $(<"${work}/output")"
+
+cp -a -- "${home}" "${work}/home"
+rejects_crates() {
+    reject "$1" "${crates}/scripts/check-crates" "${work}/record"
+    rm -rf -- "${home}"
+    cp -a -- "${work}/home" "${home}"
+}
+not_pinned="is not the file of the pinned crate"
+printf 'other\n' >"${registry}/src/lib.rs"
+rejects_crates "plain-1.0.0/src/lib.rs ${not_pinned}"
+touch "${registry}/build.rs"
+rejects_crates "plain-1.0.0/build.rs ${not_pinned}"
+rm -- "${registry}/Cargo.toml"
+rejects_crates "plain-1.0.0/Cargo.toml ${not_pinned}"
+printf 'other\n' >"${registry}/src/lib.rs"
+tar -C "${registry%/*}" -czf "${home}/registry/cache/index/plain-1.0.0.crate" plain-1.0.0
+rejects_crates "plain-1.0.0.crate does not have the checksum"
+rm -- "${home}/registry/cache/index/plain-1.0.0.crate"
+rejects_crates "plain-1.0.0.crate does not have the checksum"
+# Git reports neither of the next two changes.
+git -C "${checkout}" update-index --assume-unchanged lib.rs
+printf 'other\n' >"${checkout}/lib.rs"
+rejects_crates "lib.rs ${not_pinned}"
+printf 'other\n' >"${checkout}/ignored"
+rejects_crates "ignored ${not_pinned}"
+printf 'other\n' >"${checkout}/lib.rs"
+commit "${checkout}" 2>/dev/null
+rejects_crates "lib.rs ${not_pinned}"
+printf 'other\n' >"${checkout}/inside/lib.rs"
+rejects_crates "inside/lib.rs ${not_pinned}"
+mkdir "${home}/elsewhere"
+from plain "${home}/elsewhere/lib.rs" >"${work}/record"
+rejects_crates "plain comes from ${home}/elsewhere/lib.rs, which no lock file pins"
+
+printf 'self-test-build-record: passed (%s rejections)\n' "${count}"

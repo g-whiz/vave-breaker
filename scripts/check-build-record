@@ -1,0 +1,99 @@
+#!/usr/bin/env -S python3 -I
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+USAGE = """usage: check-build-record RECORD IMAGE.bin
+
+Checks with the record that device-build wrote that the two hashes of
+recovery-hashes cover everything in the image that can reach the hardware:
+
+  - Each crate from outside the workspace, with its features, is part of the
+    dependency hash.
+  - Unsafe code of the workspace, also where a macro brings it, involves only files
+    on the dependency list, and so do nightly features, because some of them write to
+    memory without unsafe code.
+  - A build script of the workspace is on this list, and no crate of the workspace
+    is a procedural macro.
+  - The features that the image names are those that Cargo turned on.
+
+Prints the features of the image in the last line. Exits 1 after a violation."""
+
+FIRMWARE = "vave-firmware"
+# The offset of 0x02000320 in the image, which starts at 0x02000120.
+FEATURES_START = 0x200
+FEATURES_BYTES = 96
+MARKER = b"VBFL"
+# The entries of a record that name files, and what messages call their code.
+USES = {"unsafe": "unsafe code", "nightly": "a nightly feature", "expanded": "unsafe code"}
+
+
+class Rejected(Exception):
+    pass
+
+
+def covered():
+    script = Path(__file__).resolve().parent / "recovery-hashes"
+    output = subprocess.run([script, "--inputs"], check=True, capture_output=True, text=True).stdout
+    hashes, brace, build = output.partition("\n{")
+    files = {line.split(maxsplit=1)[1] for line in hashes.splitlines()}
+    return files, set(json.loads(brace + build)["features"])
+
+
+def named_features(image):
+    place = image[FEATURES_START : FEATURES_START + FEATURES_BYTES]
+    text = place[len(MARKER) :].rstrip(b"\0")
+    if len(place) != FEATURES_BYTES or not place.startswith(MARKER) or not text or b"\0" in text:
+        raise Rejected("it does not name its features")
+    return text.decode("ascii", "replace")
+
+
+def check(entries, image, files, crates):
+    programs = [entry for entry in entries if entry.get("crate") == FIRMWARE and entry.get("kinds") == ["bin"]]
+    enabled = {",".join(entry["features"]) or "none" for entry in programs}
+    if len(enabled) != 1:
+        raise Rejected(f"its record holds {len(enabled)} selections of features")
+    if not any("unsafe" in entry for entry in entries):
+        raise Rejected("its record holds no unsafe code, although every firmware has some")
+    expanded = {entry["crate"] for entry in entries if "expanded" in entry}
+    for entry in entries:
+        if use := next((name for name in USES if name in entry), None):
+            unlisted = [file for file in entry[use] if file not in files]
+            if unlisted:
+                raise Rejected(f"it has {USES[use]} in {' and '.join(unlisted)}, which the dependency list does not name")
+        elif entry["source"] == "outside":
+            crate = f"{entry['crate']} v{entry['version']}: {','.join(entry['features'])}"
+            if crate not in crates:
+                raise Rejected(f"the dependency hash does not cover the crate {crate.rstrip(': ')}")
+        elif entry["source"] == "workspace":
+            if "proc-macro" in entry["kinds"]:
+                raise Rejected(f"{entry['crate']} is a procedural macro, whose output no check sees")
+            if "custom-build" in entry["kinds"] and entry["file"] not in files:
+                raise Rejected(f"the dependency list does not name the build script {entry['file']}")
+            if "custom-build" not in entry["kinds"] and entry["crate"] not in expanded:
+                raise Rejected(f"its record does not show the expanded macros of {entry['crate']}")
+    named = named_features(image)
+    if named not in enabled:
+        raise Rejected(f"it names the features {named}, and it was built with {enabled.pop()}")
+    return named
+
+
+def main(argv):
+    if len(argv) != 2 or argv[0] in ("-h", "--help"):
+        print(USAGE)
+        return 0 if argv and argv[0] in ("-h", "--help") else 2
+    record, image = map(Path, argv)
+    entries = [json.loads(line) for line in record.read_text(encoding="utf-8").splitlines()]
+    try:
+        features = check(entries, image.read_bytes(), *covered())
+    except Rejected as reason:
+        print(f"{image}: rejected, {reason}", file=sys.stderr)
+        return 1
+    print(f"{image}: the recovery hashes cover its unsafe code and its outside crates")
+    print(f"features = {features}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

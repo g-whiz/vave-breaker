@@ -326,7 +326,7 @@ A second check compares the block in the test build with the one in the release 
 
 ### 11.3. Flash Code
 
-The firmware saves nothing yet, so no image links code that erases or programs flash. The features `flash-storage` and `firmware-update` of `fm1` stay off. `scripts/check-flash-code` fails if the linked file contains the symbol `fm1_storage_ram_transfer` or a non-empty section `.fm1_storage_ram`, which hold the flash routine of `fm1` [BSP-RAM]. Its self-test runs on a file that contains them.
+The firmware saves nothing yet, so no image links code that erases or programs flash. The features `flash-storage` and `firmware-update` of `fm1` stay off. `scripts/check-flash-code` fails if the linked file contains the symbol `fm1_storage_ram_transfer` or a non-empty section `.fm1_storage_ram`, which hold the flash routine of `fm1` [BSP-RAM]. It also fails on a direct constant that reaches the registers of the flash. Other code could compute the address, so the proof lies in the check of the unsafe code, and Section 5.1 of `docs/design/flash-gate.md` says what each check covers. The self-test runs on files that contain these things.
 
 The allow-list routine comes with the store. The flash routine of `fm1` checks no address and is an exported symbol [BSP-RAM], so the project then needs its own driver or a fork.
 

@@ -20,10 +20,10 @@ vave-firmware-test.
 
   check      build, package, and check IMAGE here, and contact no other
              computer. Reads neither the settings nor the attestation.
-  flash      check IMAGE, compare its recovery core with the attestation, and
-             write it. An audible build needs the owner at a terminal.
-  bootstrap  the same for the test build, without comparing the recovery core with
-             the attestation. Always needs the owner at a terminal.
+  flash      check IMAGE, compare its recovery core and its features with the
+             attestation, and write it. An audible build needs the owner at a terminal.
+  bootstrap  the same for the test build, without comparing it with the
+             attestation. Always needs the owner at a terminal.
   repeat     write the package of an incomplete write once more, with the same
              permission or answers as before. After a restart of the recovery
              computer it needs the owner at a terminal.
@@ -119,20 +119,27 @@ emulate() {
     esac
 }
 
-build_images() {
-    local name
+# Every program and every file of this run comes from the export, except the crates and
+# the toolchain, which all worktrees share.
+prepare_export() {
     check_worktree
-    commit="$(git -C "${root}" rev-parse HEAD)"
-    (use_toolchain) || refuse "the pinned toolchain is not installed"
-    for name in vave-firmware vave-firmware-test; do
-        "${scripts}/device-build" "${name}" || refuse "the build of ${name} failed"
-    done
+    (use_toolchain) || refuse "the pinned toolchain cannot be used"
     mkdir -p -- "${root}/target/flash"
     work="$(mktemp -d "${root}/target/flash/XXXXXX")"
     # No package stays behind that someone could flash without the checks.
     trap 'rm -rf -- "${work:?}"' EXIT
-    cp -- "${root}"/target/device/{vave-firmware.bin,vave-firmware-test.bin,vave-recovery-core.bin} "${work}/"
-    cp -- "${root}/target/device/${image}.elf" "${work}/linked.elf"
+    export_commit "${work}/source"
+    built="${work}/source/target/device"
+}
+
+build_images() {
+    local name
+    prepare_export
+    for name in vave-firmware vave-firmware-test; do
+        "${scripts}/device-build" "${name}" || refuse "the build of ${name} failed"
+    done
+    run_check "${scripts}/check-crates" "${built}"/{vave-firmware,vave-firmware-test}.record \
+        || refuse "a crate is not the pinned one"
 }
 
 package_failed() {
@@ -142,15 +149,13 @@ package_failed() {
     esac
 }
 
-# check-package runs again here, on the copy of the linked file that the other
-# checks read. Another build could have replaced the one that device-package read.
 make_package() {
     local end
     run_check "${scripts}/device-package" "${image}" "${work}/package" || package_failed
     package="${work}/package/${image}.fwsc"
     # The checks run on the application in the package. The other image takes
     # part as it was built.
-    run_check "${scripts}/check-package" "${package}" "${work}/linked.elf" "${work}/${image}.bin" || package_failed
+    run_check "${scripts}/check-package" "${package}" "${built}/${image}.elf" "${built}/${image}.bin" || package_failed
     [[ "${output}" == *": ${product_ids[${kind}]}, writes "* ]] || refuse "the package names another build"
     [[ "${output}" =~ writes\ 0x04000\.\.(0x[0-9a-f]{5})\ of\ the\ flash ]] \
         || refuse "the package writes outside 0x04000..0xDC000"
@@ -164,8 +169,32 @@ make_package() {
 check_core() {
     local linked
     read_recovery_hashes
-    linked="$(sha256sum <"${work}/vave-recovery-core.bin")"
+    linked="$(sha256sum <"${built}/vave-recovery-core.bin")"
     [[ "${linked%% *}" == "${core_hash}" ]] || refuse "the recovery hashes cannot be computed"
+}
+
+# Sets features to those of the build, or to none.
+check_build() {
+    run_check "${scripts}/check-build-record" "${built}/${image}.record" "${built}/${image}.bin" \
+        || refuse "the recovery hashes do not cover the build"
+    [[ $'\n'"${output}" =~ $'\n''features = '(${features_form})$ ]] || refuse "the features of the build cannot be read"
+    features="${BASH_REMATCH[1]}"
+    case "${kind}:,${features}," in
+        test:*,recovery-test,*) ;;
+        test:* | audible:*,recovery-test,*) refuse "the features are not those of ${image}" ;;
+    esac
+}
+
+# The hashes do not show a feature that is declared and off, so the attestation
+# names each one that may be on.
+compare_features() {
+    local feature
+    local -a enabled
+    IFS=, read -r -a enabled <<<"${features}"
+    for feature in "${enabled[@]}"; do
+        [[ "${feature}" == none || ",${attested[features]:-}," == *",${feature},"* ]] \
+            || refuse "the feature ${feature} is not attested"
+    done
 }
 
 compare_core() {
@@ -174,29 +203,33 @@ compare_core() {
 }
 
 check_image() {
-    run_check "${scripts}/check-flash-code" "${work}/linked.elf" || refuse "the image holds flash code"
-    run_check "${scripts}/check-clock-code" "${work}/linked.elf" || refuse "the clock check failed"
-    emulate silence "${work}/vave-firmware-test.bin"
-    emulate tone "${work}/vave-firmware.bin"
-    emulate recovery-block "${work}/vave-firmware.bin" "${work}/vave-firmware-test.bin" "${work}/vave-recovery-core.bin"
-    emulate recovery "${work}/vave-firmware.bin" "${work}/vave-firmware-test.bin"
+    run_check "${scripts}/check-flash-code" "${built}/${image}.elf" || refuse "the image holds flash code"
+    run_check "${scripts}/check-clock-code" "${built}/${image}.elf" || refuse "the clock check failed"
+    emulate silence "${built}/vave-firmware-test.bin"
+    emulate tone "${built}/vave-firmware.bin"
+    emulate recovery-block "${built}/vave-firmware.bin" "${built}/vave-firmware-test.bin" "${built}/vave-recovery-core.bin"
+    emulate recovery "${built}/vave-firmware.bin" "${built}/vave-firmware-test.bin"
 }
 
-unit_tool="${root}/target/armv7-unknown-linux-musleabihf/release/vave-unit"
+unit_program=target/armv7-unknown-linux-musleabihf/release/vave-unit
+unit_tool="${root}/${unit_program}"
 
 # Collects what runs on the recovery computer and in the RAM of the unit.
 collect_programs() {
-    just --justfile "${root}/justfile" unit-build || refuse "the build of vave-unit failed"
+    just --justfile "${work}/source/justfile" unit-build || refuse "the build of vave-unit failed"
     "${scripts}/ram-reader-build" || refuse "the build of the RAM reader failed"
-    install -m 0755 -- "${unit_tool}" "${work}/vave-unit"
-    cp -- "${root}/target/device/ram-reader.bin" "${scripts}/flash-unit" "${work}/"
+    install -m 0755 -- "${work}/source/${unit_program}" "${work}/vave-unit"
+    cp -- "${built}/ram-reader.bin" "${scripts}/flash-unit" "${work}/"
+    # The commands unit and restart take them from the worktree, also after a write that
+    # went wrong, when nobody wants to build first.
+    install -D -m 0755 -- "${work}/vave-unit" "${unit_tool}"
+    install -D -m 0644 -- "${work}/ram-reader.bin" "${root}/target/device/ram-reader.bin"
     flash_unit="${work}/flash-unit"
     run_check "${scripts}/check-ram-reader" "${work}/ram-reader.bin" || refuse "the check of the RAM reader failed"
     emulate ram-reader "${work}/ram-reader.bin"
 }
 
-# Comes after the last file for the recovery computer has been taken from the
-# worktree, so every one of them is from this commit.
+# Whoever changes the worktree during the checks probably does not mean this commit.
 check_commit() {
     check_worktree
     [[ "$(git -C "${root}" rev-parse HEAD)" == "${commit}" ]] || refuse "the worktree has changes"
@@ -204,7 +237,8 @@ check_commit() {
 
 print_build() {
     printf '  %-16s %s\n' commit "${commit}" writes "0x04000..${written_end}" "package SHA-256" "${package_sha256}" \
-        "core hash" "${core_hash}" "dependency hash" "${dependency_hash}"
+        "core hash" "${core_hash}" "dependency hash" "${dependency_hash}" \
+        features "${features}"
 }
 
 read_owner_files() {
@@ -216,19 +250,20 @@ read_owner_files() {
     read_attestation "${settings[attestation]}"
 }
 
-# The permission of the attestation covers only builds with its recovery core,
-# and in a bootstrap session the owner gives it instead.
+# The permission of the attestation covers only builds with its recovery core
+# and its features, and in a bootstrap session the owner gives it instead.
 check_permission() {
     [[ "${mode}" == normal ]] || return 0
     [[ "${kind}" == test || -n "${attested[rec_button]:-}" ]] || refuse "no date for the REC trigger"
     compare_core
+    compare_features
 }
 
 # The owner's answers count only for this run. Sets owner to yes after a write
 # that the owner approved. With restarted, the recovery computer has restarted
 # since the first write, so it cannot show whether the supply held.
 confirm_write() {
-    local -a question=(write "${commit}" "${kind}" "0x04000..${written_end}" "${package_sha256}")
+    local -a question=(write "${commit}" "${kind}" "${features}" "0x04000..${written_end}" "${package_sha256}")
     local -a battery=()
     owner=yes
     [[ "$1" != battery ]] || battery=(battery "${battery_message}")
@@ -257,7 +292,7 @@ check_attempt() {
 write_expected() {
     printf '%s = %s\n' \
         commit "${commit}" kind "${kind}" mode "${mode}" battery "$1" owner "${owner}" \
-        core_hash "${core_hash}" dependency_hash "${dependency_hash}" product_id "${product_ids[${kind}]}" \
+        core_hash "${core_hash}" dependency_hash "${dependency_hash}" features "${features}" product_id "${product_ids[${kind}]}" \
         package_sha256 "${package_sha256}" written_end "${written_end}" \
         flash_chip "${attested[flash_chip]}" m_bootloader_version "${attested[m_bootloader_version]}" \
         backup_1 "${settings[host_backup_1]}" backup_1_sha256 "${attested[backup_1_sha256]}" \
@@ -328,6 +363,7 @@ flash() {
     read_owner_files
     build_images
     check_core
+    check_build
     check_permission
     make_package
     check_image
@@ -410,24 +446,21 @@ timing() {
     local -a arguments
     read_settings
     directory="${settings[host_directory]}"
-    check_worktree
-    commit="$(git -C "${root}" rev-parse HEAD)"
+    prepare_export
     "${scripts}/ram-timing-build" "${level}" || refuse "the build of the timing program failed"
-    work="$(mktemp -d)"
-    trap 'rm -rf -- "${work:?}"' EXIT
-    cp -- "${root}/target/device/${name}".{elf,bin,map} "${work}/"
-    run_check "${scripts}/check-ram-timing" "${work}/${name}" || refuse "the check of the timing program failed"
-    emulate ram-timing "${work}/${name}.bin"
+    run_check "${scripts}/check-crates" || refuse "a crate is not the pinned one"
+    run_check "${scripts}/check-ram-timing" "${built}/${name}" || refuse "the check of the timing program failed"
+    emulate ram-timing "${built}/${name}.bin"
     read -r -a arguments <<<"$("${scripts}/emulator-runner" run -- ram-timing-arguments)"
     [[ "${arguments[*]}" =~ ^--addr\ 0x01C31000(\ --call\ FC[89][0-9A-F])+\ --read\ 0x01C31100:[0-9]+$ ]] \
         || refuse "the arguments for the timing program have another form"
     check_commit
-    sum="$(sha256sum <"${work}/${name}.bin")"
+    sum="$(sha256sum <"${built}/${name}.bin")"
     sum="${sum%% *}"
     step "commit ${commit}, timing program ${sum}"
 
     copy_program "${unit_tool}"
-    copy_program "${work}/${name}.bin"
+    copy_program "${built}/${name}.bin"
     output="$(remote_unit timing "${directory}" "${settings[host_m_flasher]}" "${settings[m_flasher_sha256]}" \
         "${settings[uhubctl_location]}" "${settings[uhubctl_port]}" "${level}" "${sum}" "${arguments[@]}")" || status=$?
     [[ -z "${output}" ]] || printf '%s\n' "${output}"
@@ -441,9 +474,9 @@ timing() {
     results="${root}/target/timing/${commit:0:12}-${level}-$(date +%Y%m%d-%H%M%S).bin"
     mkdir -p -- "$(dirname "${results}")"
     remote cat "${file}" >"${results}" || refuse "the results could not be copied from the recovery computer"
-    cp -- "${work}/${name}.bin" "${results%.bin}.program"
+    cp -- "${built}/${name}.bin" "${results%.bin}.program"
     step "the results are in ${results}"
-    "${scripts}/emulator-runner" run -- ram-timing-report "${work}/${name}.bin" "${results}" || exit 1
+    "${scripts}/emulator-runner" run -- ram-timing-report "${built}/${name}.bin" "${results}" || exit 1
 }
 
 # The package has passed the checks of the run that wrote it, and flash-unit
@@ -464,10 +497,11 @@ repeat() {
     done <"${work}/expected"
     commit="${earlier[commit]:-}" kind="${earlier[kind]:-}" mode="${earlier[mode]:-}"
     written_end="${earlier[written_end]:-}" package_sha256="${earlier[package_sha256]:-}"
-    core_hash="${earlier[core_hash]:-}" dependency_hash="${earlier[dependency_hash]:-}"
+    core_hash="${earlier[core_hash]:-}" dependency_hash="${earlier[dependency_hash]:-}" features="${earlier[features]:-}"
     [[ "${commit}" =~ ^[0-9a-f]{40}$ && "${kind}" =~ ^(test|audible)$ && "${mode}" =~ ^(normal|bootstrap)$ \
         && "${written_end}" =~ ^0x[0-9A-F]{5}$ && "${package_sha256}" =~ ^[0-9a-f]{64}$ \
-        && "${core_hash}" =~ ^[0-9a-f]{64}$ && "${dependency_hash}" =~ ^[0-9a-f]{64}$ ]] \
+        && "${core_hash}" =~ ^[0-9a-f]{64}$ && "${dependency_hash}" =~ ^[0-9a-f]{64}$ \
+        && "${features}" =~ ^${features_form}$ ]] \
         || refuse "the earlier run cannot be read"
     check_permission
     if [[ "${boot}" == same ]]; then
@@ -484,6 +518,7 @@ case "${action}" in
     check)
         build_images
         check_core
+        check_build
         make_package
         check_image
         collect_programs

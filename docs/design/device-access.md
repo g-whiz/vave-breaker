@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-23 |
+| Date | 2026-12-24 |
 | Applies to | Every agent and person that connects to, reads, or flashes the unit |
 
 ## Abstract
@@ -387,7 +387,7 @@ The procedure needs no dongle. If the owner uses one for a damaged boot area, it
 
 The recipes `just flash IMAGE` and `just flash-bootstrap` perform these checks and refuse to flash when one fails (`docs/design/flash-gate.md`). A check that cannot run counts as failed. Three checks are weaker than the table for now, and Section 5 of `docs/design/flash-gate.md` names them.
 
-The recipe has two modes. The normal mode makes every check. The bootstrap mode serves only a bootstrap session, and Section 5.2 names the checks that it leaves out. In normal mode the recipe refuses a build whose core hash or dependency hash is not in the attestation.
+The recipe has two modes. The normal mode makes every check. The bootstrap mode serves only a bootstrap session, and Section 5.2 names the checks that it leaves out. In normal mode the recipe refuses a build whose core hash, dependency hash, or features are not in the attestation.
 
 The origin "Owner" marks a condition of Section 5.1. The others are proposals.
 
@@ -398,11 +398,12 @@ The origin "Owner" marks a condition of Section 5.1. The others are proposals.
 | The emulator tests pass | Owner | The recipe runs the package: it boots, answers MIDI, and plays sound with no fault. The sound is recorded from the USB audio output, or from the mix before the silence stage. `fm1-live --usb` records USB audio to the file that `FM1_USB_WAV` names, in its `--bench` and `--shot` modes. | Speed, and faults that only the chip shows |
 | The recovery functions are present and work | Owner | Emulator tests trigger the watchdog and the failed-boot counter | Entry into download mode. The emulator ignores the core reset, and no model of the ROM's download mode was found. |
 | The recovery core is the one proven on the unit | Proposal | The core hash and the dependency hash equal the attested ones, and the attestation names the date of each trigger in Section 5.2. Bootstrap mode leaves this check out. | The triggers themselves |
+| The hashes cover all unsafe code | Proposal | The compiler reports each file with unsafe code, and Cargo each crate and feature. The recipe refuses a file or a crate that the hashes do not cover, in both modes, and a feature that the attestation does not name, in normal mode (Section 5.1 of `docs/design/flash-gate.md`). | Unsafe code from a macro of an outside crate, and a listed function that is safe only by its name |
 | The parameters of the recovery core are right | Proposal | Read the three parameters from the package, and compare them with the table in Section 9.1. An audible build that is not a release build has the values of a test build. | - |
 | The build comes from a clean commit and the pinned toolchain | Proposal | Compare with git, and compare versions and checksums | - |
 | The package stays in the application area | Proposal | Parse the image and every declared resource, and refuse any address outside `0x04000..0xDC000` | - |
 | The running firmware writes only the store | Proposal | Run the package on a 1 MiB image whose unused part holds a known pattern, exercise saving, and fail on any change outside the store. `fm1-live --flash FILE` writes the image back when it ends. | Code paths that the test does not reach. The allow-list of Section 9.2 covers those. |
-| The flash routine refuses other addresses | Proposal | A test calls it for the boot area, for unit data, for `0xDC000`, and for the edges of the store. For a build with an empty list, the check is instead that the image links no flash routine (Section 9.2). | - |
+| The flash routine refuses other addresses | Proposal | A test calls it for the boot area, for unit data, for `0xDC000`, and for the edges of the store. For a build with an empty list, the check is instead that the image holds neither the routine of `fm1` nor a direct constant that reaches the flash (Section 9.2). | Addresses that code computes. The row about unsafe code covers those. |
 | The clock is 320 MHz, and only listed power registers are written | Proposal | The emulator runner logs the writes to the clock and power registers and compares them with the list in Section 5.2 of `docs/design/clock-and-status.md`. The word with the expected ticks in the package is 2,458. | The clock of the chip, which the firmware measures itself at each start, and writes in code that no scenario reaches |
 | Test builds are silent at the analogue output | Proposal | The build-time switch is recorded with the package. A second recording, of the analogue output after the silence stage, holds only zeros. | - |
 | An audible build is approved | Proposal | The recipe refuses an audible build unless the owner confirms it at the keyboard. The recording of the analogue output shows a muted start and stays below a fixed peak level. | That the owner is the one who confirms. Section 4 forbids an agent to do it. |
@@ -430,8 +431,9 @@ The owner writes the first part after the first session:
 The owner confirms the second part after a successful bootstrap session, whose stored results supply the hashes and the dates:
 
 - The core hash and the dependency hash.
+- The features of the build in that session.
 - The date on which each function of Section 5.2 was triggered.
-- The standing permission: agents may flash test builds that carry these two hashes to the application area unattended. The permission covers nothing else.
+- The standing permission: agents may flash test builds that carry these two hashes, and no other features than these, to the application area unattended. The permission covers nothing else.
 
 Without the first part, the recipe refuses to flash in either mode. Without a second part that matches the build, it flashes only in bootstrap mode. After each later bootstrap session that succeeds, the owner replaces the second part.
 
@@ -483,13 +485,16 @@ Some code that the core depends on stays outside it, such as the USB driver. The
 - The code that sets the CPU clock (Section 9.3).
 - The linker scripts that place the core and the parameters.
 - The pins of the toolchain, and the scripts that install it and pass the compiler flags.
+- The scripts that record what a build consists of, check that the hashes cover it, and compare the outside crates with the pinned ones.
 - The dependency list itself and the scripts that compute the hash, so that nobody can shorten it unnoticed.
 
-The Cargo manifests and `Cargo.lock` also decide what the compiler produces, but they change with every new crate and every lint. The dependency hash therefore covers a selection of them: the build profiles, the edition, the features, and the pinned source of each crate that the USB driver or the glue uses. The selection leaves out only lints, the list of members, entries for other crates, and the profiles `dev` and `test`, which no flashed image uses. If the profile of the firmware inherited from one of these two, the selection would keep it.
+The Cargo manifests and `Cargo.lock` also decide what the compiler produces, but they change with every new crate and every lint. The dependency hash therefore covers a selection of them: the build profiles, the edition, the features, and the pinned source of each crate from outside the workspace. The selection leaves out only lints, the list of members, entries for the other crates of the workspace, and the profiles `dev` and `test`, which no flashed image uses. If the profile of the firmware inherited from one of these two, the selection would keep it.
 
-The dependency hash is the SHA-256 over the hash of each listed file and this selection. `just recovery-inputs` prints what it covers. The script that computes the hash fails if a listed file of `vave-firmware` uses a module that is not on the list. `main.rs` is left out of this check, because it uses every module, and so is the emulator log, because no flashed image holds it. When the hash changes, the build needs a new bootstrap session. The build ignores Cargo settings from outside the repository (Section 3.3 of `docs/design/device-toolchain.md`), because the hash would not show them.
+The dependency hash is the SHA-256 over the hash of each listed file and this selection. `just recovery-inputs` prints what it covers. The script that computes the hash fails if a listed file of `vave-firmware` uses a module that is not on the list. `main.rs` is left out of this check, because it uses every module, and so is the emulator log, because no flashed image holds it. No crate of the workspace may name a crate below `fm1` as its own dependency, because safe functions there give access to every register, and the script fails if one does. When the hash changes, the build needs a new bootstrap session. The build ignores Cargo settings from outside the repository (Section 3.3 of `docs/design/device-toolchain.md`), because the hash would not show them.
 
-`crates/vave-firmware/src/main.rs` is the listed file that will change most often, because it holds the main loop as well as the start of the core and the progress reports. A new feature SHOULD keep its code in files of its own, so that it needs no change there and no bootstrap session. This does not hold for code that the service interrupt uses.
+`crates/vave-firmware/src/main.rs` is the listed file that will change most often, because it holds the main loop as well as the start of the core and the progress reports. A new feature SHOULD keep its code in files of its own, so that it needs no change there and no bootstrap session. This does not hold for code that the service interrupt uses, or for a file with unsafe code, which has to be on the list. The planned crate `vave-hal` joins the list as a whole, with each of its files.
+
+The scripts that compute the hash and record the build are on the list. A change to them, such as the one for the flash driver, therefore has to be on `main` before the bootstrap session and not only before the second part of the attestation.
 
 One effect stays outside both hashes. The linker optimizes the whole firmware at once, so a change in an unlisted file can change the machine code of the glue, while its source and the compiler stay the same. The emulator scenarios therefore run on each build.
 
@@ -505,7 +510,7 @@ These functions do not cover a build that hangs before the core starts. M-Bootlo
 
 The lowest-level erase and program routine holds a fixed list of writable ranges, set when the firmware is compiled. No caller can pass a different range. The list contains the store and nothing else, so the routine refuses the boot area, unit data, and everything from `0xDC000` up.
 
-The proposed store is `0xC8000..0xDC000`, the 80 KiB for projects in Section 7.2 of `docs/design/architecture.md` (calculated). A build that saves nothing has an empty list and links no code that erases or programs flash, which a check confirms (Section 11.3 of `docs/design/recovery-core.md`).
+The proposed store is `0xC8000..0xDC000`, the 80 KiB for projects in Section 7.2 of `docs/design/architecture.md` (calculated). A build that saves nothing has an empty list and links no code that erases or programs flash. The gate refuses unsafe code in any file that the hashes do not cover, and a search for direct constants is a further net (Section 5.1 of `docs/design/flash-gate.md`).
 
 M-Bootloader does not stop an application that erases the boot area. Such a build would remove the way back through REC, so this check and the allow-list protect M-Bootloader too.
 

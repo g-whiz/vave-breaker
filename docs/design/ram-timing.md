@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-23 |
+| Date | 2026-12-24 |
 | Applies to | The crate `vave-ram-timing`, its checks, and the recipe `unit-timing` |
 
 ## Abstract
@@ -137,7 +137,7 @@ An address that the code computes from harmless constants, on a path that no emu
 
 `just unit-timing s` and `just unit-timing 3` each run one level. The unit may run V15 or a build of this project, or be in download mode. The recipe leaves it with its own firmware running. The steps are:
 
-1. Refuse if the worktree has changes. Build the program from the commit, and run both checks of Section 7 on it.
+1. Refuse if the worktree has changes. Export the commit to an empty directory, build the program there, and run both checks of Section 7 on it.
 2. Copy the program to the Raspberry Pi 2, and compare its SHA-256 there with the one that passed. Compare M-Flasher with the settings too.
 3. Take the lock of the flash tool. Refuse while a flash write is incomplete, while the unit holds the build of a bootstrap session, and while a failure of a recovery function is stored. Switch the 5 V of the USB ports off.
 4. If the unit is in download mode, restart it first. An upload over a timing program of an earlier run, whose handler still answers commands, would hang the unit.

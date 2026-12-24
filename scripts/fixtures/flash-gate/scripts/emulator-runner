@@ -16,11 +16,11 @@ failure="$(value "check-${check/%ram-timing/ram-timing-run}" "")"
     exit 1
 }
 if [[ "$3" == "$(value change-at recovery)" && -e "${FAKE}/set/change-worktree" ]]; then
-    printf 'changed\n' >"$(dirname "$0")/../new-file"
+    printf 'changed\n' >"${FAKE%/*}/repository/new-file"
 fi
 if [[ "$3" == ram-timing-report ]]; then
     printf 'case unit counter\n'
 fi
 if [[ "$3" == "$(value commit-at recovery)" && -e "${FAKE}/set/change-commit" ]]; then
-    git -C "$(dirname "$0")" commit --quiet --allow-empty --message Later
+    git -C "${FAKE%/*}/repository" commit --quiet --allow-empty --message Later
 fi
