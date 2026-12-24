@@ -96,7 +96,7 @@ The match shows that the compiler generated correct code for these functions. It
 
 The compiler does not avoid the pattern of the 64-bit multiply fault (Section 9 of `docs/research/hardware.md`). In the DSP test of the trial at `opt-level = 3`, a 16-bit load stands four instructions before a 64-bit multiply-accumulate that uses its result. The tone image of the trial contains no 64-bit multiply.
 
-The compiler emits the pattern at `opt-level = "s"` too, which is the setting of this project's images. This table counts the 64-bit multiplies in two images that this repository builds. The counts were made on 2026-12-22 from the disassembly of the images:
+The compiler emits the pattern at `opt-level = "s"` too, which was the setting of both images of this table. It counts the 64-bit multiplies in two images that this repository builds. The counts were made on 2026-12-22 from the disassembly of the images:
 
 | Image | 64-bit multiplies | Within 8 instructions of a 16-bit load | Within 8 instructions of a 32-bit load |
 | --- | --- | --- | --- |

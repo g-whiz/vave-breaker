@@ -156,7 +156,12 @@ impl Delay {
         let mut samples = [[0.0; PASS]; 2];
         let mut echoes = [[0.0; LATENCY + PASS]; 2];
         let mut window = [[0.0; 2]; WINDOW];
-        for (left, right) in left.chunks_mut(2 * PASS).zip(right.chunks_mut(2 * PASS)) {
+        let length = left.len().min(right.len());
+        let mut start = 0;
+        while start < length {
+            let end = length.min(start + 2 * PASS);
+            let (left, right) = (&mut left[start..end], &mut right[start..end]);
+            start = end;
             let frames = left.len();
             let count = pairs(self.is_second, frames);
             let mut channels = [left, right];

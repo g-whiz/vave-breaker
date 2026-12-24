@@ -1,10 +1,9 @@
 //! A decoder that plays samples of 3 bits at any speed.
 //!
-//! The format takes three quarters of the space of the 4-bit one in
-//! [`decoder`](crate::decoder). A block has 192 bytes and holds 505 samples of one
-//! channel, as many as a 4-bit block. It starts with the first sample in 16 bits and the
-//! index of the step size in 8. Then 63 groups of 3 bytes follow, each with 8 codes, of
-//! which the first one is in the lowest bits.
+//! The format takes three quarters of the space of the 4-bit one in [`decoder`]. A block
+//! has 192 bytes and holds 505 samples of one channel, as many as a 4-bit block. It starts
+//! with the first sample in 16 bits and the index of the step size in 8. Then 63 groups of 3
+//! bytes follow, each with 8 codes, of which the first one is in the lowest bits.
 //!
 //! A code of 3 bits is one of 4 bits whose lowest bit is left out and counts as 0. The
 //! step sizes and what a code does to them are therefore those of the 4-bit format, and
@@ -13,12 +12,29 @@
 use core::slice;
 
 use crate::decoder::{
-    BLOCK_SAMPLES as SAMPLES_PER_BLOCK, CODE_SIZES, DecodeError, End, FRACTION_BITS, LARGEST_AHEAD,
-    LAST_STEP_INDEX, ONE, ONE_AS_F32, PART_END, Speed, check, follow,
+    self, BLOCK_SAMPLES as SAMPLES_PER_BLOCK, CODE_SIZES, DecodeError, End, FRACTION_BITS,
+    LARGEST_AHEAD, LAST_STEP_INDEX, ONE, ONE_AS_F32, PART_END, Speed, check, divide, follow,
 };
 
 /// The number of samples in a block.
 pub const BLOCK_SAMPLES: usize = SAMPLES_PER_BLOCK as usize;
+
+/// Returns the block of a sample and the place of the sample in there, both counted from 0.
+///
+/// The function is safe to call in the audio path.
+///
+/// # Examples
+///
+/// ```
+/// use vave_dsp::three_bit::block_of;
+///
+/// assert_eq!(block_of(504), (0, 504));
+/// assert_eq!(block_of(505), (1, 0));
+/// ```
+#[must_use]
+pub fn block_of(sample: u32) -> (u32, u32) {
+    decoder::block_of(sample)
+}
 
 const BLOCK_BYTES: usize = 192;
 /// The bytes of a block after its header.
@@ -105,8 +121,9 @@ impl Decoder {
     /// before `sample`, which are up to 504. A place after the end of the data gives
     /// silence. The function is safe to call in the audio path.
     pub fn start_at(&mut self, sample: u32) {
-        self.part = Part::before(sample / SAMPLES_PER_BLOCK);
-        self.ahead = sample % SAMPLES_PER_BLOCK + 3;
+        let (block, sample) = block_of(sample);
+        self.part = Part::before(block);
+        self.ahead = sample + 3;
         self.fraction = 0;
     }
 
@@ -127,12 +144,12 @@ impl Decoder {
     /// - [`DecodeError::StepIndex`] when playback reaches a block whose header holds an
     ///   index above 88.
     pub fn render(&mut self, data: &[u8], output: &mut [f32]) -> Result<(), DecodeError> {
-        let (blocks, rest) = data.as_chunks::<BLOCK_BYTES>();
-        if !rest.is_empty() {
+        let (_, rest) = divide(data.len(), BLOCK_BYTES);
+        if rest > 0 {
             output.fill(0.0);
             return Err(DecodeError::Truncated);
         }
-        let mut reader = Reader::new(blocks, &self.part);
+        let mut reader = Reader::new(data, &self.part);
         let mut frames = output.iter_mut();
         loop {
             self.play(&mut reader, &mut frames);
@@ -140,7 +157,7 @@ impl Decoder {
                 self.part = reader.part();
                 return Ok(());
             }
-            match Header::read(blocks, reader.next_block) {
+            match Header::read(data, reader.next_block) {
                 Ok(header) => {
                     reader.open(&header);
                     self.ahead -= 1;
@@ -242,7 +259,7 @@ impl Decoder {
     )]
     pub fn samples_left(&self, samples: &Samples<'_>) -> f32 {
         const FAR: i32 = 4_000_000;
-        let blocks = (samples.data.len() / BLOCK_BYTES) as i32;
+        let blocks = samples.end().block as i32;
         let blocks = blocks.wrapping_sub_unsigned(self.part.next_block);
         let place = (self.part.decoded() + self.ahead).cast_signed();
         let whole = blocks.clamp(-FAR, FAR) * SAMPLES_PER_BLOCK.cast_signed();
@@ -349,8 +366,8 @@ impl<'a> Samples<'a> {
         let Some(last) = count.checked_sub(1) else {
             return Self { data: &[], last: 0 };
         };
-        let (block, last) = (last / SAMPLES_PER_BLOCK, last % SAMPLES_PER_BLOCK);
-        let blocks = self.data.len() / BLOCK_BYTES;
+        let (block, last) = block_of(last);
+        let blocks = self.end().block;
         let (block, last) = (block as usize, last as u16);
         if block >= blocks || (block + 1 == blocks && last >= self.last) {
             return *self;
@@ -383,10 +400,10 @@ impl<'a> Samples<'a> {
     /// # Ok::<(), Box<dyn core::error::Error>>(())
     /// ```
     pub fn decode_block(&self, block: u32, output: &mut [i16; BLOCK_SAMPLES]) -> usize {
-        let (blocks, _) = self.data.as_chunks::<BLOCK_BYTES>();
-        let is_present = usize::try_from(block).is_ok_and(|block| block < blocks.len());
+        let blocks = self.end().block;
+        let is_present = usize::try_from(block).is_ok_and(|block| block < blocks);
         let Some(header) = is_present
-            .then(|| Header::read(blocks, block).ok())
+            .then(|| Header::read(self.data, block).ok())
             .flatten()
         else {
             return 0;
@@ -405,16 +422,16 @@ impl<'a> Samples<'a> {
                 codes >>= 3;
             }
         }
-        if block as usize + 1 == blocks.len() {
+        if block as usize + 1 == blocks {
             usize::from(self.last) + 1
         } else {
             BLOCK_SAMPLES
         }
     }
 
-    const fn end(&self) -> End {
+    fn end(&self) -> End {
         End {
-            block: self.data.len() / BLOCK_BYTES,
+            block: divide(self.data.len(), BLOCK_BYTES).0,
             sample: self.last,
         }
     }
@@ -452,8 +469,10 @@ impl Part {
     }
 
     /// Returns the number of codes of the block up to the end of the part.
-    const fn decoded(&self) -> u32 {
-        self.bytes as u32 / 3 * 8 - self.codes.ilog2() / 3
+    #[expect(clippy::cast_possible_truncation, reason = "a block has 505 samples")]
+    fn decoded(&self) -> u32 {
+        let bits = 8 * usize::from(self.bytes) - self.codes.ilog2() as usize;
+        divide(bits, 3).0 as u32
     }
 }
 
@@ -470,8 +489,8 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    fn new(blocks: &'a [[u8; BLOCK_BYTES]], part: &Part) -> Self {
-        let [_, _, _, groups @ ..] = block_at(blocks, part.next_block.wrapping_sub(1));
+    fn new(data: &'a [u8], part: &Part) -> Self {
+        let [_, _, _, groups @ ..] = block_at(data, part.next_block.wrapping_sub(1));
         Self {
             first: part.first.into(),
             middle: part.middle.into(),
@@ -555,8 +574,8 @@ struct Header<'a> {
 }
 
 impl<'a> Header<'a> {
-    fn read(blocks: &'a [[u8; BLOCK_BYTES]], block: u32) -> Result<Self, DecodeError> {
-        let [low, high, step_index, groups @ ..] = block_at(blocks, block);
+    fn read(data: &'a [u8], block: u32) -> Result<Self, DecodeError> {
+        let [low, high, step_index, groups @ ..] = block_at(data, block);
         let step_index = u32::from(*step_index);
         if step_index > LAST_STEP_INDEX {
             return Err(DecodeError::StepIndex);
@@ -577,9 +596,10 @@ const fn to_16_bits(sample: i32) -> i16 {
     sample as i16
 }
 
-fn block_at(blocks: &[[u8; BLOCK_BYTES]], block: u32) -> &[u8; BLOCK_BYTES] {
-    let block = usize::try_from(block).ok();
-    block
-        .and_then(|block| blocks.get(block))
+fn block_at(data: &[u8], block: u32) -> &[u8; BLOCK_BYTES] {
+    usize::try_from(block)
+        .ok()
+        .filter(|block| *block < data.len())
+        .and_then(|block| data.get(block * BLOCK_BYTES..)?.first_chunk())
         .unwrap_or(&SILENCE)
 }

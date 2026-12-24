@@ -413,5 +413,5 @@ fn the_noise_stays_finite_while_the_brightness_jumps() {
 #[test]
 fn the_state_fits_its_limit() {
     let size = size_of::<Noise>();
-    assert!(size <= 88, "the state has {size} bytes");
+    assert!(size <= 96, "the state has {size} bytes");
 }

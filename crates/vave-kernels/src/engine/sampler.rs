@@ -5,13 +5,13 @@ use vave_engine::{
     Recording, SAMPLER, SampleFormat, TickBuffer, TrackReport, chops::Chop, context::TickContext,
     sampler::Sampler, voices::Placement,
 };
-use vave_mod::TrackModulation;
+use vave_mod::{CONNECTIONS, TrackModulation};
 use vave_seq::{
     BLOCK_FRAMES, Frames, Level, LiveNote, NoteEnd, NoteNumber, NoteSource, NoteStart, Pitch,
     TrackIndex,
 };
 
-use super::{BLOCKS, Instrument, SetUp, State, render_block, set_up};
+use super::{BLOCKS, EVERY_MODULATOR, Instrument, SetUp, State, render_block, set_up};
 use crate::{Event, Memory, dsp::THREE_BIT_SAMPLES, load::Stage, sequencer};
 
 /// The number of blocks from one chop to the next.
@@ -29,6 +29,8 @@ const END: u32 = START + 600 * 4;
 
 const SET_UP: SetUp = SetUp {
     module: &SAMPLER,
+    modulators: &EVERY_MODULATOR,
+    connections: CONNECTIONS,
     voice_parameters: &[1, 4, 5],
     track_parameters: &[2, 3],
     settings: &[],

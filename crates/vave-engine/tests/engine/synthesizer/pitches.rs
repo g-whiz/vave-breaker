@@ -98,6 +98,26 @@ fn the_parameters_move_both_oscillators_and_the_interval_only_the_second() {
 }
 
 #[test]
+fn a_held_note_returns_to_its_exact_pitch_after_a_move() {
+    let cases = [(number::PITCH, Norm::ZERO), (number::INTERVAL, Norm::ONE)];
+    for (moved, mix) in cases {
+        let mut settings = plain();
+        settings.push((number::MIX, mix));
+        let mut stage = Stage::new(&settings);
+        stage.press(&[down(0, 0, 57, 128)]);
+        stage.run(4_000);
+        stage.set(moved, share(0.6));
+        stage.run(48_100);
+        let away = size_of_tone(&stage.audio[0][8_000..], hertz(57.0));
+        assert!(away < 0.01, "the old pitch still has a size of {away}");
+        stage.set(moved, Norm::HALF);
+        let back = stage.audio[0].len();
+        stage.run(96_200);
+        assert_pitch(&stage.audio[0][back..], 57.0);
+    }
+}
+
+#[test]
 fn a_tuning_moves_the_pitch_by_a_quarter_tone() {
     let mut stage = Stage::new(&plain());
     let patch = stage.modulation.patch();

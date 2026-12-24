@@ -365,7 +365,7 @@ check-device-ram-reader: ram-reader-build
 check-device-ram-reader-self-test:
     @scripts/self-test-ram-reader
 
-# Build the program that times instructions and kernels in the RAM of a unit in download mode, with the optimization level s, or 3 for vave-dsp and vave-mod, into target/device/ram-timing-LEVEL.bin
+# Build the program that times instructions and kernels in the RAM of a unit in download mode, with the sound engine at the optimization level s, or at 3 as in the firmware, into target/device/ram-timing-LEVEL.bin
 [group('device')]
 ram-timing-build LEVEL:
     @scripts/ram-timing-build "$1"

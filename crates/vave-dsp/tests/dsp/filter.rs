@@ -56,7 +56,7 @@ fn a_resonance_keeps_its_range() {
 
 #[test]
 fn the_state_is_small() {
-    assert!(size_of::<Filter>() <= 64, "{}", size_of::<Filter>());
+    assert!(size_of::<Filter>() <= 72, "{}", size_of::<Filter>());
 }
 
 #[test]

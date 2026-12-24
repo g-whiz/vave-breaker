@@ -15,7 +15,6 @@ const RESONANCE: u8 = 3;
 #[derive(Clone, Debug)]
 pub(crate) struct FilterInsert {
     table: Table,
-    output: Output,
     filter: Filter,
 }
 
@@ -25,14 +24,8 @@ impl FilterInsert {
         let (output, cutoff, resonance) = read(table, context);
         Self {
             table,
-            output,
             filter: Filter::new(output, cutoff, resonance),
         }
-    }
-
-    /// Returns whether `Type` still has the value with which the effect was created.
-    pub(super) fn keeps_type(&self, context: &TickContext<'_>) -> bool {
-        read(self.table, context).0 == self.output
     }
 
     pub(super) fn set(&mut self, context: &TickContext<'_>) {
