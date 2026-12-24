@@ -47,12 +47,12 @@ pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_state(
         "kit-recordings",
         kit::run_recordings,
-        (82, 0x9347_dce1_4b91_4228),
+        (82, 0xb10e_13f5_88eb_da61),
     ),
     Kernel::from_state(
         "kit-recordings-4-bit",
         kit::run_four_bit,
-        (82, 0xab59_70dc_0798_7559),
+        (82, 0x3bae_22c4_00a1_be6e),
     ),
     Kernel::from_state("mixer", mixer::run, (336, 0xf94e_a6d4_e79c_6bb3)),
 ];

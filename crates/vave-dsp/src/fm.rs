@@ -6,7 +6,7 @@
 use core::f32::consts::TAU;
 
 use crate::{
-    Frequency, TICK_FRAMES, oscillator::increment, parameter::parameter, ramp::Ramps, sine,
+    Frequency, TICK_FRAMES, oscillator::increment, parameter::parameter, ramp::Ramps,
     unrolled::each_in_pairs,
 };
 
@@ -171,17 +171,35 @@ impl FmPair {
 
     #[inline]
     fn advance_modulator(&mut self, feedback: f32) -> f32 {
-        self.last = sine(self.modulator.wrapping_add(to_phase(feedback * self.last)));
+        self.last = short_sine(self.modulator.wrapping_add(to_phase(feedback * self.last)));
         self.modulator = self.modulator.wrapping_add(self.modulator_increment);
         self.last
     }
 
     #[inline]
     fn advance_carrier(&mut self, modulator: f32, index: f32) -> f32 {
-        let sample = sine(self.carrier.wrapping_add(to_phase(index * modulator)));
+        let sample = short_sine(self.carrier.wrapping_add(to_phase(index * modulator)));
         self.carrier = self.carrier.wrapping_add(self.carrier_increment);
         sample
     }
+}
+
+/// Returns the sine of `phase`, where 2 to the power of 32 is one turn.
+///
+/// An odd polynomial of degree 5 on a quarter turn, with the smallest largest error, stays
+/// within `0.000_07`. [`sine`](crate::sine) is more exact and takes two operations more.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a phase rounded to 24 bits is far finer than the error of the polynomial"
+)]
+#[inline]
+const fn short_sine(phase: u32) -> f32 {
+    const QUARTER: u32 = 1 << 30;
+    let from_peak = phase.wrapping_sub(QUARTER).cast_signed().unsigned_abs();
+    let folded = QUARTER.wrapping_sub(from_peak).cast_signed();
+    let x = folded as f32 * (1.0 / 1_073_741_824.0);
+    let square = x * x;
+    x * (1.570_32 + square * (-0.642_113_2 + square * 0.071_860_9))
 }
 
 fn modulator_increment(frequency: Frequency, ratio: Ratio) -> u32 {
