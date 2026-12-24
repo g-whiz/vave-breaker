@@ -153,12 +153,12 @@ fn square_root(x: f32) -> f32 {
 /// A linear congruential generator, which visits all 2 to the power of 32 words before
 /// it repeats, after 27 hours.
 #[derive(Clone, Copy, Debug)]
-struct Random(u32);
+pub(crate) struct Random(u32);
 
 impl Random {
     /// Starts at a place that is mixed from `seed`, because the first samples of nearby
     /// places are alike. The mixing gives each seed a place of its own.
-    const fn new(seed: u32) -> Self {
+    pub(crate) const fn new(seed: u32) -> Self {
         let word = (seed ^ seed >> 16).wrapping_mul(0x85eb_ca6b);
         let word = (word ^ word >> 13).wrapping_mul(0xc2b2_ae35);
         Self(word ^ word >> 16)
@@ -166,7 +166,7 @@ impl Random {
 
     /// Fills `output` with random words, each multiplied by `gain`.
     #[inline]
-    fn fill(&mut self, output: &mut [f32], gain: f32) {
+    pub(crate) fn fill(&mut self, output: &mut [f32], gain: f32) {
         let mut random = *self;
         let mut sample = || random.advance() * gain;
         let (groups, rest) = output.as_chunks_mut::<4>();
@@ -182,6 +182,15 @@ impl Random {
         *self = random;
     }
 
+    /// Moves to the next word and returns a number from 0 to below `limit`, or 0 for a
+    /// limit of 0.
+    pub(crate) fn below(&mut self, limit: u16) -> usize {
+        self.advance();
+        ((self.0 >> 16) as usize)
+            .checked_rem(limit.into())
+            .unwrap_or(0)
+    }
+
     /// Moves to the next word and returns it as a number from -2,147,483,648 to
     /// 2,147,483,648.
     #[expect(
@@ -189,7 +198,7 @@ impl Random {
         reason = "a word rounded to 24 bits is as fine as the output"
     )]
     #[inline]
-    fn advance(&mut self) -> f32 {
+    pub(crate) fn advance(&mut self) -> f32 {
         self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         self.0.cast_signed() as f32
     }

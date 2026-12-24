@@ -17,6 +17,8 @@ const SAMPLES: u32 = 4040;
 /// block and so reads two, and of the one block that takes the longest.
 const VIEWS: [(u32, u32); 3] = [(20, 4000), (480, 720), (505, 1010)];
 
+/// Finds the columns of the three views of a recording in the 3-bit format, whose blocks
+/// have 505 samples each. Every block of the format is a block of the results.
 pub(super) fn run(_: &mut Memory, emit: &mut dyn FnMut(Event)) {
     let data = black_box(&THREE_BIT_SAMPLES);
     let Ok(recording) = Recording::new(SampleFormat::ThreeBit, data, SAMPLE_RATE, SAMPLES, 1)

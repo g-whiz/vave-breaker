@@ -7,7 +7,11 @@ use vave_dsp::{
 
 use crate::{Kernel, LINE_SAMPLES, Process};
 
-pub(crate) const KERNELS: &[Kernel] = &[Kernel::from_blocks("eq", set_up)];
+pub(crate) const KERNELS: &[Kernel] = &[Kernel::from_blocks(
+    "eq",
+    set_up,
+    (2560, 0x11f9_8dae_afa1_ce75),
+)];
 
 fn set_up(_: &mut [i16; LINE_SAMPLES], drive: &mut dyn FnMut(&mut Process<'_>)) {
     let (Ok(low), Ok(first), Ok(second), Ok(high)) = (

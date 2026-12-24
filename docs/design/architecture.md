@@ -42,7 +42,7 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 
 ## 3. Owner Decisions
 
-The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-18, OD-32, and OD-43, which date from 2026-12-23, and OD-90 to OD-92, which date from 2026-12-24.
+The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-18, OD-32, and OD-43, which date from 2026-12-23, and OD-90 to OD-93, which date from 2026-12-24.
 
 | Decision | Subject | Content |
 | --- | --- | --- |
@@ -114,6 +114,7 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the pres
 | OD-90 | Name of the instrument for breaks | Sampler: "This instrument should really be called a sampler" |
 | OD-91 | Chops of a sampler | 16 for each track, one for each white key. The chops of one track may come from different breaks: "Yes, mix breaks". The user sets them by hand: "When chopping a break, I'll set the start point graphically from the waveform, then fine-tune it" (spelling corrected). |
 | OD-92 | Start and end of a chop | Each chop has both. The owner asked for an editor that "lets you edit chop start and end, and also to change the break source" (spelling corrected). An earlier answer was that a chop stops at the next start point. |
+| OD-93 | Drum models | The drum kit has separate models for the drums of the Roland TR-808 and TR-909, beside the tone of OD-12 and the noise of OD-63. The owner accepted their sound: "The new 808 and 909s sound very good". The hi-hats and cymbals of the 909 stay recordings, and the LinnDrum is next in priority. The paragraphs after this table quote the owner. |
 
 The owner was also offered four as the number of connections, inserts, and drum hits, and did not choose it. The 32 connections (OD-43), 3 inserts (OD-6), and 8 configurable hits (OD-12) therefore stay.
 
@@ -135,6 +136,10 @@ For OD-65, the owner said on the same day: "3 from amen, 2 from think (woo yea, 
 
 About the first set of these cuts, the owner said on 2026-12-24: "loops are smooth. Some might be slightly off time (like 2nd loop starts a bit too early)". The second recording was the bar of Think with the voices, whose loop was 9.9 ms too short. Section 7.2 gives the corrected cuts, which the owner has not judged yet.
 
+For OD-93, the owner compared a first set of sounds from the FM tone and noise with recordings of both machines. On 2026-12-24 they said: "some of the 808 sounds are quite off. consider: could we use several different synthesis engines for different drum hits (e.g. kicks vs snares vs cymbals)? is there compute budget for more accurate emulation of the 808 and 909?" They added that otherwise fewer recordings and better 808 and 909 drums may be the better choice.
+
+About the recordings they said on the same day: "cymbal samples for the 909 sounds good. linndrum takes priority after 808 and 909." After hearing the models beside the originals, they said: "The new 808 and 909s sound very good". This accepts the use of separate models. The owner was also asked whether the 808 clap, closed hi-hat, and cymbal should be recordings, and named no exception. That all three are therefore synthesized is an agent's reading and not a decision. Sections 4.3.1 to 4.3.4 of `docs/design/engine.md` propose the design.
+
 `docs/design/project-format.md` proposes the details of OD-58 to OD-61. `docs/design/sequencer.md` proposes the details of OD-40 and OD-41 in its Section 4, and those of OD-45 in its Section 8. PROP-18 proposes what happens to a fifth hit (OD-50) and how the replaced hit ends (OD-62). Sections 4.3 and 7.2 of `docs/design/engine.md` propose the details of OD-63, such as the seed and the level of the noise, the choke groups, and all ranges and defaults.
 
 The methods for the goals OD-23 and OD-24 are proposals: PROP-4 for the cores, and PROP-11 for the FFT acceleration. The design for OD-25 to OD-33 is also a proposal, in PROP-12 to PROP-16 and Sections 6.5 to 6.7, and so is the design for OD-35, in PROP-17.
@@ -145,7 +150,7 @@ Project Status of `AGENTS.md` says which crates exist. The names of crates that 
 
 | Crate | Kind | Content |
 | --- | --- | --- |
-| `vave-dsp` | Portable | Oscillators, noise, filters, envelopes, a limiter, delay lines, codecs, and ramps |
+| `vave-dsp` | Portable | Oscillators, noise, drum models, filters, envelopes, a limiter, delay lines, codecs, and ramps |
 | `vave-mod` | Portable | Parameters, modulators, and automation curves |
 | `vave-engine` | Portable | Instruments, effects, voices, tracks, mixer, and master chain |
 | `vave-seq` | Portable | Clock, steps, clips, scenes, note effects, and tunings |
@@ -281,7 +286,8 @@ The design uses the lower figure of 464 KiB. This split is a proposal for the be
 | Audio, USB, and screen buffers | 40 |
 | Code that runs from RAM | 64 |
 | Stacks and system | 32 |
-| Reserve | 32 |
+| Loops of the metal oscillators for both drum kits (Section 4.3.3 of `docs/design/engine.md`) | 8 |
+| Reserve | 24 |
 
 Of the 48 KiB for the open project, 30,524 bytes have a use so far, with 4,140 bytes for the history of the undo (Section 4 of `docs/design/sequencer.md`).
 
@@ -304,6 +310,17 @@ The projects take the top of the area, `0xC8000..0xDC000` (proposal). It is the 
 The owner wants the 16 KiB that a fifth project would have taken to be used elsewhere (OD-58). They lie directly below the projects, in `0xC4000..0xC8000`, where they join the samples or the code without a gap. Freeing the top instead would leave a gap that only projects border on.
 
 The recommended use is samples, because 16 KiB hold about 1.5 s more at 22.05 kHz in 4 bits, or 2.0 s in 3 bits (calculated from Section 5.2 of `docs/research/feasibility.md`). The alternative is code, if the image grows beyond 528 KiB. The choice can wait until the size of the image is known (question 15 in Section 10).
+
+The 80 KiB for drum hits in the next paragraph hold this set (proposal, sizes calculated for 4-bit blocks of 256 bytes):
+
+| Recordings | Content | Bytes |
+| --- | --- | --- |
+| 909 | Closed hi-hat at 44.1 kHz, open hi-hat, the whole crash of 1.22 s, and 1.20 s of the ride | 36,096 |
+| LinnDrum | 12 sounds, with 0.7 s of the crash and 0.8 s of the ride | 44,544 |
+| 808 | Maracas at 44.1 kHz | 768 |
+| Free | | 512 |
+
+All other sounds of the 808 and 909 come from the drum models (OD-93). Without a synthesized clap and closed hi-hat of the 808, their recordings would take 6,656 bytes, and the crash and the ride of the 909 would have to end after 0.9 s.
 
 With the free space, samples would have 256 KiB. The proposed split is 176 KiB for breaks and 80 KiB for drum hits. The bars of OD-65 last 21.7 s. In the 3-bit format, they take 177.6 KiB at 22.05 kHz and 175.9 KiB at a common rate of 21.82 kHz (calculated with `vave-samples`). The rate of each recording differs from this by up to 0.5%, because it fills whole blocks:
 

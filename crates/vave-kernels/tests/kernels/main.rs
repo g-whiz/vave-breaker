@@ -5,8 +5,6 @@ mod blocks;
 #[cfg(test)]
 mod cases;
 #[cfg(test)]
-mod dsp;
-#[cfg(test)]
 mod load;
 #[cfg(test)]
 mod record;

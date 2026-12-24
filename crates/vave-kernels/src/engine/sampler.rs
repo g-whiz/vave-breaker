@@ -72,7 +72,6 @@ impl Instrument for Sampler {
 /// Plays a recording whose rate asks for more than the largest speed, so that the decoder
 /// stays at that speed while the pitch moves.
 pub(super) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
-    const EMPTY: TrackModulation = TrackModulation::new();
     let recording = Recording::new(
         SampleFormat::ThreeBit,
         black_box(&THREE_BIT_SAMPLES),
@@ -84,11 +83,14 @@ pub(super) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
         return;
     };
     let recordings = [recording];
-    let modulation = &mut memory.engine.track;
-    *modulation = EMPTY;
-    memory.sequencer.reset();
-    set_up(&SET_UP, modulation, &mut memory.sequencer);
-    let State { sampler, block, .. } = &mut memory.instruments;
+    let State {
+        modulation,
+        sequencer,
+        sampler,
+        block,
+        ..
+    } = memory.start().state;
+    set_up(&SET_UP, modulation, sequencer);
     let sampler = create(sampler, modulation);
     let chop = Chop::new(0, START, END);
     if sampler.chops_mut().set(NUMBER, chop.ok()).is_err() {
@@ -96,17 +98,10 @@ pub(super) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
     }
     for number in 0..BLOCKS {
         if number % BLOCKS_PER_CHOP == 0 {
-            play_chop(&mut memory.sequencer, number);
+            play_chop(sequencer, number);
         }
-        memory.sequencer.next_block();
-        render_block(
-            sampler,
-            &recordings,
-            block,
-            modulation,
-            &memory.sequencer,
-            emit,
-        );
+        sequencer.next_block();
+        render_block(sampler, &recordings, block, modulation, sequencer, emit);
     }
 }
 

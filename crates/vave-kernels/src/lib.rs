@@ -36,8 +36,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-use load::{DELAY_SAMPLES, FullLoad, Lines, LoadKernel, Stage};
-use vave_mod::TrackModulation;
+use load::{LoadKernel, Stage};
 
 mod blocks;
 pub mod cases;
@@ -48,6 +47,7 @@ mod filters;
 mod floats;
 mod integers;
 pub mod load;
+mod memory;
 mod modulation;
 mod project;
 mod random;
@@ -57,6 +57,7 @@ pub mod timing;
 
 pub use blocks::{BLOCK_FRAMES, BlockKernel, LINE_SAMPLES, Process};
 pub use digest::Digest;
+pub use memory::{EngineMemory, Memory};
 
 /// The bits that stand for every NaN in the results.
 pub const CANONICAL_NAN: u32 = 0x7fc0_0000;
@@ -76,140 +77,21 @@ pub const RESULTS_START: [u32; 2] = [u32::from_le_bytes(*b"DSP "), u32::from_le_
 /// The words that follow the results in the log of a device image.
 pub const RESULTS_END: [u32; 2] = [u32::from_le_bytes(*b"DSP "), u32::from_le_bytes(*b"DONE")];
 
-/// The memory that a caller lends to the kernels.
-///
-/// A device image keeps it in a static, because its stack is far smaller and
-/// lies above that of the interrupts.
-#[derive(Clone, Debug)]
-pub struct Memory {
-    engine: EngineState,
-    line: [i16; LINE_SAMPLES],
-    delay: [i16; DELAY_SAMPLES],
-    sequencer: sequencer::State,
-    project: project::State,
-    instruments: engine::State,
-}
-
-impl Memory {
-    /// Creates the memory.
-    #[expect(
-        clippy::large_stack_arrays,
-        reason = "a device image calls this only for a static, and a host thread has a far larger stack"
-    )]
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            engine: EngineState::new(),
-            line: [0; LINE_SAMPLES],
-            delay: [0; DELAY_SAMPLES],
-            sequencer: sequencer::State::new(),
-            project: project::State::new(),
-            instruments: engine::State::new(),
-        }
-    }
-
-    /// Lends the parts that every kernel but `sequencer`, `project`, and those of `vave-engine` uses.
-    pub const fn engine(&mut self) -> EngineMemory<'_> {
-        EngineMemory::new(&mut self.engine, &mut self.line, &mut self.delay)
-    }
-}
-
-impl Default for Memory {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// The modulation and the [`FullLoad`] that the kernels run.
-#[derive(Clone, Debug)]
-pub struct EngineState {
-    track: TrackModulation,
-    load: FullLoad,
-}
-
-impl EngineState {
-    /// Creates the state.
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            track: TrackModulation::new(),
-            load: FullLoad::new(),
-        }
-    }
-}
-
-impl Default for EngineState {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// What every kernel but `sequencer`, `project`, and those of `vave-engine` needs, borrowed from
-/// a [`Memory`] or from statics of a program without room for the rest.
-#[derive(Debug)]
-pub struct EngineMemory<'a> {
-    state: &'a mut EngineState,
-    line: &'a mut [i16; LINE_SAMPLES],
-    delay: &'a mut [i16; DELAY_SAMPLES],
-}
-
-impl<'a> EngineMemory<'a> {
-    /// Combines the parts. What they hold has no effect.
-    pub const fn new(
-        state: &'a mut EngineState,
-        line: &'a mut [i16; LINE_SAMPLES],
-        delay: &'a mut [i16; DELAY_SAMPLES],
-    ) -> Self {
-        Self { state, line, delay }
-    }
-
-    /// Returns the line for a [`BlockKernel`], which is empty.
-    pub fn empty_line(&mut self) -> &mut [i16; LINE_SAMPLES] {
-        clear(self.line);
-        self.line
-    }
-
-    /// Returns the full load and the memory of its shared effects, which is empty.
-    ///
-    /// [`FullLoad::start`] sets the load up.
-    pub fn full_load(&mut self) -> (&mut FullLoad, Lines<'_>) {
-        clear(self.delay);
-        clear(self.line);
-        self.full_load_as_it_is()
-    }
-
-    /// Returns the full load and the memory of its shared effects with their content.
-    const fn full_load_as_it_is(&mut self) -> (&mut FullLoad, Lines<'_>) {
-        (&mut self.state.load, Lines::new(self.delay, self.line))
-    }
-}
-
-/// Fills a line with silence.
-///
-/// The function stays a call for each line. The compiler would otherwise join them
-/// into sizes that a check of a program takes for addresses of registers.
-#[inline(never)]
-fn clear(line: &mut [i16]) {
-    line.fill(0);
-}
-
 /// A computation whose results must match bit for bit on the device and on
 /// the host.
 #[derive(Clone, Copy, Debug)]
 pub struct Kernel {
     name: &'static str,
     computation: Computation,
+    known: (usize, u64),
 }
 
 #[derive(Clone, Copy, Debug)]
 enum Computation {
     Words(fn(&mut dyn FnMut(u32))),
-    Track(fn(&mut TrackModulation, &mut dyn FnMut(u32))),
-    Sequencer(fn(&mut sequencer::State, &mut dyn FnMut(u32))),
-    Project(fn(&mut project::State, &mut dyn FnMut(u32))),
     Blocks(BlockKernel),
     Load(LoadKernel),
-    Instrument(fn(&mut Memory, &mut dyn FnMut(Event))),
+    Stateful(fn(&mut Memory, &mut dyn FnMut(Event))),
 }
 
 /// What a kernel reports while it runs.
@@ -240,21 +122,29 @@ impl Event {
 }
 
 const GENERAL: &[Kernel] = &[
-    Kernel::from_blocks("empty", blocks::empty),
-    Kernel::new("ramp", filters::ramp),
-    Kernel::new("biquad", filters::biquad),
-    Kernel::new("sine", filters::sine_sweep),
-    Kernel::new("exp2", filters::exp2_sweep),
-    Kernel::new("tan", filters::tan_sweep),
-    Kernel::new("log2", filters::log2_sweep),
-    Kernel::from_track("modulation", modulation::run),
-    Kernel::from_sequencer("sequencer", sequencer::run),
-    Kernel::from_project("project", project::run),
-    Kernel::new("saturating", integers::saturating),
-    Kernel::new("wide", integers::wide),
-    Kernel::new("float", floats::operations),
-    Kernel::new("subnormal", floats::subnormal),
-    Kernel::new("nan", floats::nan),
+    Kernel::from_blocks("empty", blocks::empty, (2560, 0xd840_1ec8_80f7_01ba)),
+    Kernel::new("ramp", filters::ramp, (1502, 0x4167_e127_c1b0_e748)),
+    Kernel::new("biquad", filters::biquad, (3000, 0x3a92_fd4d_0204_8980)),
+    Kernel::new("sine", filters::sine_sweep, (1000, 0xa19b_a0a6_80ec_aafc)),
+    Kernel::new("exp2", filters::exp2_sweep, (1005, 0x5229_f4da_0149_3070)),
+    Kernel::new("tan", filters::tan_sweep, (1005, 0x18f0_1c44_7574_0434)),
+    Kernel::new("log2", filters::log2_sweep, (1005, 0x838c_3938_1dfa_9786)),
+    Kernel::from_state("modulation", modulation::run, (435, 0x540c_5222_d844_f3c6)),
+    Kernel::from_state("sequencer", sequencer::run, (1279, 0xae18_ec96_311b_3193)),
+    Kernel::from_state("project", project::run, (107, 0x9c2e_196d_32aa_fdb7)),
+    Kernel::new(
+        "saturating",
+        integers::saturating,
+        (12000, 0x935e_1fa1_7a69_70a6),
+    ),
+    Kernel::new("wide", integers::wide, (14000, 0x05ca_3db1_5608_cc3d)),
+    Kernel::new("float", floats::operations, (16000, 0x35a0_280c_c713_6b5f)),
+    Kernel::new(
+        "subnormal",
+        floats::subnormal,
+        (2000, 0x272c_df08_b162_3c52),
+    ),
+    Kernel::new("nan", floats::nan, (8, 0x013c_e38d_baa1_26b5)),
 ];
 
 const COUNT: usize = {
@@ -287,13 +177,9 @@ impl Kernel {
     /// The kernels of the sound engine come first, named after the modules of
     /// `vave-dsp`. These kernels follow:
     ///
-    /// - `synthesizer`: The synthesizer of `vave-engine` with 4 voices that glide and take
-    ///   over notes, while all their parameters move.
-    /// - `synthesizer-unison`: The same with one note on all voices.
-    /// - `sampler`: The sampler of `vave-engine` at its largest speed, while a chop
-    ///   replaces another one near its end and all their parameters move.
-    /// - `waveform`: The columns of a wide and of a close view of a recording, and of one of
-    ///   a single block. Its blocks are those of the 3-bit format, of 505 samples each.
+    /// - The kernels of `vave-engine`, each named after a module of that crate: an
+    ///   instrument or another part while all its parameters move. A suffix names a
+    ///   further setting.
     /// - `load`: The full load of the module [`load`] on one core.
     /// - `load-cpu0`, `load-cpu1`: The share of each core when both render it.
     /// - `load-busy`, `load-busy-cpu0`, `load-busy-cpu1`: The same for one track of
@@ -326,76 +212,61 @@ impl Kernel {
     ///   and the larger zero, whose sign Rust does not define.
     pub const ALL: [Self; COUNT] = all();
 
-    const fn new(name: &'static str, compute: fn(&mut dyn FnMut(u32))) -> Self {
+    const fn new(
+        name: &'static str,
+        compute: fn(&mut dyn FnMut(u32)),
+        known: (usize, u64),
+    ) -> Self {
         Self {
             name,
             computation: Computation::Words(compute),
+            known,
         }
     }
 
-    const fn from_track(
-        name: &'static str,
-        compute: fn(&mut TrackModulation, &mut dyn FnMut(u32)),
-    ) -> Self {
-        Self {
-            name,
-            computation: Computation::Track(compute),
-        }
-    }
-
-    const fn from_sequencer(
-        name: &'static str,
-        compute: fn(&mut sequencer::State, &mut dyn FnMut(u32)),
-    ) -> Self {
-        Self {
-            name,
-            computation: Computation::Sequencer(compute),
-        }
-    }
-
-    const fn from_project(
-        name: &'static str,
-        compute: fn(&mut project::State, &mut dyn FnMut(u32)),
-    ) -> Self {
-        Self {
-            name,
-            computation: Computation::Project(compute),
-        }
-    }
-
-    const fn from_instrument(
+    const fn from_state(
         name: &'static str,
         compute: fn(&mut Memory, &mut dyn FnMut(Event)),
+        known: (usize, u64),
     ) -> Self {
         Self {
             name,
-            computation: Computation::Instrument(compute),
+            computation: Computation::Stateful(compute),
+            known,
         }
     }
 
-    const fn from_blocks(name: &'static str, set_up: blocks::SetUp) -> Self {
+    const fn from_blocks(name: &'static str, set_up: blocks::SetUp, known: (usize, u64)) -> Self {
         Self {
             name,
             computation: Computation::Blocks(BlockKernel::new(set_up, blocks::Results::Samples)),
+            known,
         }
     }
 
     /// Emits one digest for each block, of which `more_blocks` come before the usual
     /// ones.
-    const fn from_long_blocks(name: &'static str, set_up: blocks::SetUp, more_blocks: u8) -> Self {
+    const fn from_long_blocks(
+        name: &'static str,
+        set_up: blocks::SetUp,
+        more_blocks: u8,
+        known: (usize, u64),
+    ) -> Self {
         Self {
             name,
             computation: Computation::Blocks(BlockKernel::new(
                 set_up,
                 blocks::Results::Digests(more_blocks),
             )),
+            known,
         }
     }
 
-    const fn from_load(name: &'static str, kernel: LoadKernel) -> Self {
+    const fn from_load(name: &'static str, kernel: LoadKernel, known: (usize, u64)) -> Self {
         Self {
             name,
             computation: Computation::Load(kernel),
+            known,
         }
     }
 
@@ -403,6 +274,15 @@ impl Kernel {
     #[must_use]
     pub const fn name(self) -> &'static str {
         self.name
+    }
+
+    /// Returns the number of results and their digest, which is the FNV-1a hash of 64 bits
+    /// over the bytes of the results in little-endian order.
+    ///
+    /// They stand beside the kernel so that a new one is a single entry in one list.
+    #[must_use]
+    pub const fn known_results(self) -> (usize, u64) {
+        self.known
     }
 
     /// Runs the kernel and passes each result to `emit`. What `memory` held
@@ -421,32 +301,20 @@ impl Kernel {
     /// gives the cost of a stage.
     pub fn trace(self, memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
         match self.computation {
-            Computation::Sequencer(compute) => {
-                compute(&mut memory.sequencer, &mut |word| emit(Event::Result(word)));
+            Computation::Stateful(compute) => compute(memory, emit),
+            Computation::Words(_) | Computation::Blocks(_) | Computation::Load(_) => {
+                self.trace_engine(&mut memory.engine(), emit);
             }
-            Computation::Project(compute) => {
-                compute(&mut memory.project, &mut |word| emit(Event::Result(word)));
-            }
-            Computation::Instrument(compute) => compute(memory, emit),
-            Computation::Words(_)
-            | Computation::Track(_)
-            | Computation::Blocks(_)
-            | Computation::Load(_) => self.trace_engine(&mut memory.engine(), emit),
         }
     }
 
-    /// Runs the kernel like [`trace`](Self::trace) in the smaller memory, in which the
-    /// kernels `sequencer`, `project`, `synthesizer*`, `sampler`, and `waveform` do nothing.
+    /// Runs the kernel like [`trace`](Self::trace) in the smaller memory. It holds
+    /// no state but that of [`load`], so a kernel that needs another one does nothing.
     pub fn trace_engine(self, memory: &mut EngineMemory<'_>, emit: &mut dyn FnMut(Event)) {
         let emit_word = &mut |word| emit(Event::Result(word));
         match self.computation {
             Computation::Words(compute) => compute(emit_word),
-            Computation::Track(compute) => {
-                const EMPTY: TrackModulation = TrackModulation::new();
-                memory.state.track = EMPTY;
-                compute(&mut memory.state.track, emit_word);
-            }
-            Computation::Sequencer(_) | Computation::Project(_) | Computation::Instrument(_) => {}
+            Computation::Stateful(_) => {}
             Computation::Blocks(kernel) => {
                 kernel.emit(memory.empty_line(), emit_word);
             }
@@ -464,11 +332,7 @@ impl Kernel {
     /// takes whole blocks only and ignores a slice of another length.
     pub fn drive(self, memory: &mut EngineMemory<'_>, drive: &mut dyn FnMut(&mut Process<'_>)) {
         match self.computation {
-            Computation::Words(_)
-            | Computation::Track(_)
-            | Computation::Sequencer(_)
-            | Computation::Project(_)
-            | Computation::Instrument(_) => {}
+            Computation::Words(_) | Computation::Stateful(_) => {}
             Computation::Blocks(kernel) => {
                 kernel.run(memory.empty_line(), drive);
             }
@@ -484,12 +348,7 @@ impl Kernel {
     #[must_use]
     pub const fn blocks(self) -> Option<BlockKernel> {
         match self.computation {
-            Computation::Words(_)
-            | Computation::Track(_)
-            | Computation::Sequencer(_)
-            | Computation::Project(_)
-            | Computation::Load(_)
-            | Computation::Instrument(_) => None,
+            Computation::Words(_) | Computation::Load(_) | Computation::Stateful(_) => None,
             Computation::Blocks(kernel) => Some(kernel),
         }
     }

@@ -4,7 +4,11 @@ use vave_dsp::compressor::{Attack, Compressor, Knee, Makeup, Ratio, Release, Thr
 
 use crate::{Kernel, LINE_SAMPLES, Process};
 
-pub(crate) const KERNELS: &[Kernel] = &[Kernel::from_blocks("compressor", set_up)];
+pub(crate) const KERNELS: &[Kernel] = &[Kernel::from_blocks(
+    "compressor",
+    set_up,
+    (2560, 0x1d96_bfb6_186b_3fdd),
+)];
 
 fn set_up(_: &mut [i16; LINE_SAMPLES], drive: &mut dyn FnMut(&mut Process<'_>)) {
     let (Ok(threshold), Ok(ratio), Ok(knee), Ok(attack), Ok(release), Ok(makeup)) = (

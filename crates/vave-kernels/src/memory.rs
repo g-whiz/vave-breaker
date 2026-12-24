@@ -1,0 +1,181 @@
+use vave_mod::TrackModulation;
+
+use crate::{
+    LINE_SAMPLES, engine,
+    load::{DELAY_SAMPLES, FullLoad, Lines},
+    project, sequencer,
+};
+
+/// Declares the states that share their memory, one line for each. Every type has a
+/// constant function `new`.
+macro_rules! states {
+    ($($name:ident($state:ty),)+) => {
+        /// One of the states. A parameter stands for the type of each, so that the lint on
+        /// the sizes of variants, whose result would change with each new state, is silent.
+        #[derive(Clone, Debug)]
+        enum AnyState<$($name),+> {
+            $($name($name),)+
+        }
+
+        type State = AnyState<$($state),+>;
+
+        $(impl Shared for $state {
+            fn replace(state: &mut State) {
+                const NEW: $state = <$state>::new();
+                *state = State::$name(NEW);
+            }
+
+            fn find(state: &mut State) -> Option<&mut Self> {
+                if let State::$name(state) = state {
+                    Some(state)
+                } else {
+                    None
+                }
+            }
+        })+
+    };
+}
+
+states! {
+    Load(FullLoad),
+    Track(TrackModulation),
+    Sequencer(sequencer::State),
+    Project(project::State),
+    Instruments(engine::State),
+}
+
+/// A state of a kernel that shares its memory with the others.
+trait Shared: Sized + 'static {
+    /// Stores a new state of this type in place of the one that is there.
+    ///
+    /// The new state is a constant that the compiler copies into its place, because it
+    /// would take more than the stack of the device.
+    fn replace(state: &mut State);
+
+    /// Returns the state if the memory holds one of this type.
+    fn find(state: &mut State) -> Option<&mut Self>;
+}
+
+/// What a kernel gets for its run: its own state as new, and both lines empty.
+#[derive(Debug)]
+pub(crate) struct Lent<'a, S> {
+    pub(crate) state: &'a mut S,
+    pub(crate) line: &'a mut [i16; LINE_SAMPLES],
+    pub(crate) delay: &'a mut [i16; DELAY_SAMPLES],
+}
+
+/// The memory that a caller lends to the kernels.
+///
+/// Only one kernel runs at a time, so the states of all kernels share one place, which
+/// is as large as the largest of them. Each start of a kernel replaces the whole state
+/// and empties the lines.
+///
+/// A device image keeps the memory in a static, because its stack is far smaller and
+/// lies above that of the interrupts.
+#[derive(Clone, Debug)]
+pub struct Memory {
+    state: State,
+    line: [i16; LINE_SAMPLES],
+    delay: [i16; DELAY_SAMPLES],
+}
+
+impl Memory {
+    /// Creates the memory.
+    #[expect(
+        clippy::large_stack_arrays,
+        reason = "a device image calls this only for a static, and a host thread has a far larger stack"
+    )]
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            state: State::Load(FullLoad::new()),
+            line: [0; LINE_SAMPLES],
+            delay: [0; DELAY_SAMPLES],
+        }
+    }
+
+    /// Lends the parts that the kernels of blocks and of the module [`load`](crate::load)
+    /// use. Everything that the memory held before is gone.
+    pub fn engine(&mut self) -> EngineMemory<'_> {
+        let Lent { state, line, delay } = self.start();
+        EngineMemory::new(state, line, delay)
+    }
+
+    /// Replaces the state of the last kernel with a new one of the type `S`.
+    #[expect(
+        private_bounds,
+        reason = "only the table of this module says which types share the memory"
+    )]
+    pub(crate) fn start<S: Shared>(&mut self) -> Lent<'_, S> {
+        S::replace(&mut self.state);
+        clear(&mut self.line);
+        clear(&mut self.delay);
+        #[expect(
+            clippy::unreachable,
+            reason = "the table gives each type one variant, which the line above stored"
+        )]
+        let Some(state) = S::find(&mut self.state) else {
+            unreachable!("the state is not the one that was stored");
+        };
+        Lent {
+            state,
+            line: &mut self.line,
+            delay: &mut self.delay,
+        }
+    }
+}
+
+impl Default for Memory {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// What the kernels of blocks and of the module [`load`](crate::load) need, borrowed from
+/// a [`Memory`] or from statics of a program without room for the rest.
+#[derive(Debug)]
+pub struct EngineMemory<'a> {
+    load: &'a mut FullLoad,
+    line: &'a mut [i16; LINE_SAMPLES],
+    delay: &'a mut [i16; DELAY_SAMPLES],
+}
+
+impl<'a> EngineMemory<'a> {
+    /// Combines the parts. What they hold has no effect.
+    pub const fn new(
+        load: &'a mut FullLoad,
+        line: &'a mut [i16; LINE_SAMPLES],
+        delay: &'a mut [i16; DELAY_SAMPLES],
+    ) -> Self {
+        Self { load, line, delay }
+    }
+
+    /// Returns the line for a [`BlockKernel`](crate::BlockKernel), which is empty.
+    pub fn empty_line(&mut self) -> &mut [i16; LINE_SAMPLES] {
+        clear(self.line);
+        self.line
+    }
+
+    /// Returns the full load and the memory of its shared effects, which is empty.
+    ///
+    /// [`FullLoad::start`] sets the load up.
+    pub fn full_load(&mut self) -> (&mut FullLoad, Lines<'_>) {
+        clear(self.delay);
+        clear(self.line);
+        self.full_load_as_it_is()
+    }
+
+    /// Returns the full load and the memory of its shared effects with their content.
+    pub(crate) const fn full_load_as_it_is(&mut self) -> (&mut FullLoad, Lines<'_>) {
+        (self.load, Lines::new(self.delay, self.line))
+    }
+}
+
+/// Fills a line with silence.
+///
+/// The function stays a call for each line. The compiler would otherwise join them
+/// into sizes that a check of a program takes for addresses of registers.
+#[inline(never)]
+fn clear(line: &mut [i16]) {
+    line.fill(0);
+}

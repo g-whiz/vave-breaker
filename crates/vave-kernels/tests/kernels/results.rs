@@ -1,31 +1,41 @@
-use vave_kernels::{CANONICAL_NAN, Kernel, Memory};
+use core::hash::{Hash as _, Hasher as _};
+use std::hash::DefaultHasher;
 
-use crate::dsp;
+use vave_kernels::{CANONICAL_NAN, Kernel, Memory};
 
 const ONE: u32 = 0x3f80_0000;
 const INFINITY: u32 = 0x7f80_0000;
 
 fn results(name: &str) -> Vec<u32> {
-    results_in(&mut Memory::new(), name)
-}
-
-fn results_in(memory: &mut Memory, name: &str) -> Vec<u32> {
     let kernel = Kernel::ALL
         .into_iter()
         .find(|kernel| kernel.name() == name)
         .unwrap();
+    results_in(&mut Memory::new(), kernel)
+}
+
+fn results_in(memory: &mut Memory, kernel: Kernel) -> Vec<u32> {
     let mut words = Vec::new();
     kernel.run(memory, &mut |word| words.push(word));
     words
 }
 
-fn digest(words: &[u32]) -> u64 {
-    words
+/// Returns the number of words and their digest, as a kernel names those of its results.
+fn summary(words: &[u32]) -> (usize, u64) {
+    let digest = words
         .iter()
         .flat_map(|word| word.to_le_bytes())
         .fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
             (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-        })
+        });
+    (words.len(), digest)
+}
+
+/// Returns a hash of everything that the memory holds.
+fn content(memory: &Memory) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    format!("{memory:?}").hash(&mut hasher);
+    hasher.finish()
 }
 
 fn energy(words: &[u32]) -> f64 {
@@ -37,40 +47,61 @@ fn energy(words: &[u32]) -> f64 {
 
 #[test]
 fn every_kernel_emits_its_known_results() {
-    let known = Kernel::ALL.map(|kernel| {
-        let words = results(kernel.name());
-        (kernel.name(), words.len(), digest(&words))
-    });
-    let mut expected = dsp::KNOWN.concat();
-    expected.extend([
-        ("empty", 2560, 0xd840_1ec8_80f7_01ba),
-        ("ramp", 1502, 0x4167_e127_c1b0_e748),
-        ("biquad", 3000, 0x3a92_fd4d_0204_8980),
-        ("sine", 1000, 0xa19b_a0a6_80ec_aafc),
-        ("exp2", 1005, 0x5229_f4da_0149_3070),
-        ("tan", 1005, 0x18f0_1c44_7574_0434),
-        ("log2", 1005, 0x838c_3938_1dfa_9786),
-        ("modulation", 435, 0x540c_5222_d844_f3c6),
-        ("sequencer", 1279, 0xae18_ec96_311b_3193),
-        ("project", 107, 0x9c2e_196d_32aa_fdb7),
-        ("saturating", 12000, 0x935e_1fa1_7a69_70a6),
-        ("wide", 14000, 0x05ca_3db1_5608_cc3d),
-        ("float", 16000, 0x35a0_280c_c713_6b5f),
-        ("subnormal", 2000, 0x272c_df08_b162_3c52),
-        ("nan", 8, 0x013c_e38d_baa1_26b5),
-    ]);
-    assert_eq!(known[..], expected, "the results are {known:#x?}");
+    let wrong: Vec<_> = Kernel::ALL
+        .into_iter()
+        .map(|kernel| (kernel, summary(&results_in(&mut Memory::new(), kernel))))
+        .filter(|(kernel, found)| *found != kernel.known_results())
+        .map(|(kernel, found)| (kernel.name(), found))
+        .collect();
+    assert!(wrong.is_empty(), "other results: {wrong:#x?}");
 }
 
 #[test]
-fn memory_that_other_kernels_have_used_changes_nothing() {
+fn a_kernel_finds_nothing_of_the_one_before_it() {
+    let alone = Kernel::ALL.map(|kernel| {
+        let mut memory = Memory::new();
+        kernel.run(&mut memory, &mut |_| {});
+        (kernel, content(&memory))
+    });
+    let forward = alone.iter();
+    let backward = alone.iter().rev();
+    let twice = alone.iter().flat_map(|entry| [entry, entry]);
     let mut memory = Memory::new();
-    for _ in 0..2 {
-        for kernel in Kernel::ALL {
-            let name = kernel.name();
-            assert_eq!(results_in(&mut memory, name), results(name), "{name}");
+    let mut before = content(&memory);
+    for (kernel, content_alone) in forward.chain(backward).chain(twice) {
+        let name = kernel.name();
+        let found = summary(&results_in(&mut memory, *kernel));
+        assert_eq!(found, kernel.known_results(), "{name}");
+        let after = content(&memory);
+        let is_untouched = name == "waveform" && after == before;
+        assert!(
+            after == *content_alone || is_untouched,
+            "{name} leaves other memory"
+        );
+        before = after;
+    }
+}
+
+#[test]
+fn a_smaller_memory_that_other_kernels_have_used_changes_nothing() {
+    let mut memory = Memory::new();
+    let mut memory = memory.engine();
+    let mut empty = Vec::new();
+    for kernel in Kernel::ALL.into_iter().chain(Kernel::ALL.into_iter().rev()) {
+        let mut words = Vec::new();
+        kernel.trace_engine(&mut memory, &mut |event| words.push(event.word()));
+        if words.is_empty() {
+            empty.push(kernel.name());
+        } else {
+            assert_eq!(summary(&words), kernel.known_results(), "{}", kernel.name());
         }
     }
+    assert!(empty.contains(&"sequencer"));
+    assert!(
+        !empty
+            .iter()
+            .any(|name| name.starts_with("load") || *name == "delay")
+    );
 }
 
 #[test]

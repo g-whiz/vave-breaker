@@ -15,7 +15,7 @@ use vave_seq::{
 };
 
 use crate::{
-    Digest,
+    Digest, Event, Memory,
     modulation::{CHANNEL, INSTRUMENT, amount},
     random::Random,
 };
@@ -145,7 +145,9 @@ impl Default for State {
 /// Saves a project, loads the copy, and saves the project again. Then it checks
 /// copies with a wrong bit, which their checksums show, and copies with a wrong byte
 /// and corrected checksums, which only the checks of the records can refuse.
-pub(crate) fn run(state: &mut State, emit: &mut dyn FnMut(u32)) {
+pub(crate) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+    let state: &mut State = memory.start().state;
+    let emit = &mut |word| emit(Event::Result(word));
     let mut random = Random::new();
     fill(&mut state.project, &mut random, emit);
     state.save(emit);

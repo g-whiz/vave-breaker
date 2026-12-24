@@ -109,6 +109,33 @@ impl Filter {
         self.run(samples.len(), [samples]);
     }
 
+    /// Filters one channel like a band-pass, whatever the output of the filter is. `put`
+    /// gets each frame of `output` with the input and the band-pass, which saves a loop
+    /// of its own.
+    #[inline]
+    pub(crate) fn process_band_into(
+        &mut self,
+        input: &[f32],
+        output: &mut [f32],
+        mut put: impl FnMut(&mut f32, f32, f32),
+    ) {
+        let (mut input, mut output) = (input, output);
+        while !input.is_empty() && !output.is_empty() {
+            let wanted = input.len().min(output.len());
+            let (count, values) = self.shape.advance_group(wanted);
+            let (group, later_input) = input.split_at(count);
+            let (target, later_output) = output.split_at_mut(count);
+            let coefficients = Coefficients::new(values);
+            let mut states = self.states[0];
+            for (output, sample) in target.iter_mut().zip(group) {
+                let [_, band] = coefficients.step(*sample, &mut states);
+                put(output, *sample, band);
+            }
+            self.states[0] = states;
+            (input, output) = (later_input, later_output);
+        }
+    }
+
     /// Filters `frames` frames of the first channels.
     fn run<const CHANNELS: usize>(&mut self, frames: usize, mut channels: [&mut [f32]; CHANNELS]) {
         let fading = self.mix.moving_frames(frames);
@@ -201,14 +228,21 @@ impl Coefficients {
     fn advance(
         &self,
         sample: &mut f32,
-        [band_state, low_state]: &mut [f32; 2],
+        states: &mut [f32; 2],
         mut mix: impl FnMut(f32, f32, f32) -> f32,
     ) {
-        let band = self.first * *band_state + self.second * (*sample - *low_state);
+        let [low, band] = self.step(*sample, states);
+        *sample = mix(*sample, low, band);
+    }
+
+    /// Moves the states by one frame and returns the low-pass and the band-pass.
+    #[inline]
+    fn step(&self, sample: f32, [band_state, low_state]: &mut [f32; 2]) -> [f32; 2] {
+        let band = self.first * *band_state + self.second * (sample - *low_state);
         let low = *low_state + self.angle * band;
         *band_state = 2.0 * band - *band_state;
         *low_state = 2.0 * low - *low_state;
-        *sample = mix(*sample, low, self.damping * band);
+        [low, self.damping * band]
     }
 }
 

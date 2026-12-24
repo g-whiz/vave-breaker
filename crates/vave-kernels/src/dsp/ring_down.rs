@@ -4,7 +4,11 @@ use vave_dsp::{RingDown, StereoGain, sine};
 
 use crate::{Kernel, LINE_SAMPLES, Process};
 
-pub(crate) const KERNELS: &[Kernel] = &[Kernel::from_blocks("ring-down", set_up)];
+pub(crate) const KERNELS: &[Kernel] = &[Kernel::from_blocks(
+    "ring-down",
+    set_up,
+    (2560, 0xe1f3_94e3_9730_e8ca),
+)];
 
 /// The number of blocks from one stop to the next, during which the sound of the last
 /// one goes on.

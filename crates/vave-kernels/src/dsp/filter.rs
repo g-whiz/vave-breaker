@@ -4,7 +4,11 @@ use vave_dsp::filter::{Cutoff, Filter, Output, Resonance};
 
 use crate::{Kernel, LINE_SAMPLES, Process};
 
-pub(crate) const KERNELS: &[Kernel] = &[Kernel::from_blocks("filter", set_up)];
+pub(crate) const KERNELS: &[Kernel] = &[Kernel::from_blocks(
+    "filter",
+    set_up,
+    (2560, 0xa3ae_235a_e155_7100),
+)];
 
 /// Hands on a low-pass that is still moving there from a high-pass.
 fn set_up(_: &mut [i16; LINE_SAMPLES], drive: &mut dyn FnMut(&mut Process<'_>)) {

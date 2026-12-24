@@ -16,7 +16,7 @@ use crate::{BLOCK_FRAMES, LINE_SAMPLES};
 #[derive(Debug)]
 pub struct Lines<'a> {
     delay: &'a mut [i16; DELAY_SAMPLES],
-    reverb: &'a mut [i16; LINE_SAMPLES],
+    pub(super) reverb: &'a mut [i16; LINE_SAMPLES],
 }
 
 impl<'a> Lines<'a> {

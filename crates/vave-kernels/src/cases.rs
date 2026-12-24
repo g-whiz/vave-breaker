@@ -145,11 +145,7 @@ fn has_case(kernel: Kernel, mode: Mode) -> bool {
     let has_noise = mode.input() == Input::FullScale;
     let is_beside_load = mode.other_core() == OtherCore::FullLoad;
     match kernel.computation {
-        Computation::Words(_)
-        | Computation::Track(_)
-        | Computation::Sequencer(_)
-        | Computation::Project(_)
-        | Computation::Instrument(_) => false,
+        Computation::Words(_) | Computation::Stateful(_) => false,
         Computation::Blocks(_) => {
             has_noise || mode.other_core() == OtherCore::Idle && mode.cache() != Cache::HalfCold
         }

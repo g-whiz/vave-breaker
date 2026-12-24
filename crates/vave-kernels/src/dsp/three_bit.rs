@@ -8,9 +8,17 @@ use vave_dsp::{
 use crate::{Kernel, LINE_SAMPLES, Process};
 
 pub(crate) const KERNELS: &[Kernel] = &[
-    Kernel::from_blocks("decoder-3-bit", set_up_fast),
-    Kernel::from_blocks("decoder-3-bit-slow", set_up_slow),
-    Kernel::from_blocks("decoder-3-bit-end", set_up_ends),
+    Kernel::from_blocks("decoder-3-bit", set_up_fast, (2560, 0x541c_1e97_2754_b766)),
+    Kernel::from_blocks(
+        "decoder-3-bit-slow",
+        set_up_slow,
+        (2560, 0xf13c_0b3b_86ff_a069),
+    ),
+    Kernel::from_blocks(
+        "decoder-3-bit-end",
+        set_up_ends,
+        (2560, 0x4919_d366_1791_3e86),
+    ),
 ];
 
 const START: u32 = 1000;

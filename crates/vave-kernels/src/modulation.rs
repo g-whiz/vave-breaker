@@ -7,7 +7,7 @@ use vave_mod::{
     SongPosition, Source, StepIndex, TrackModulation, Unit, VoiceIndex,
 };
 
-use crate::{Digest, bits, random::Random};
+use crate::{Digest, Event, Memory, bits, random::Random};
 
 const TICKS: u32 = 300;
 
@@ -137,7 +137,9 @@ fn set_up(track: &mut TrackModulation, random: &mut Random, emit: &mut dyn FnMut
 /// Plays random notes on `track`, which is empty, and jumps once to another place
 /// in the song.
 #[inline(never)]
-pub(crate) fn run(track: &mut TrackModulation, emit: &mut dyn FnMut(u32)) {
+pub(crate) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+    let track: &mut TrackModulation = memory.start().state;
+    let emit = &mut |word| emit(Event::Result(word));
     let mut random = Random::new();
     set_up(track, &mut random, emit);
     let mut position = SongPosition::new(black_box(3), 1 << 31);

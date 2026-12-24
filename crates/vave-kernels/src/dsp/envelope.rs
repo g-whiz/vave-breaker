@@ -7,7 +7,11 @@ use vave_dsp::{
 
 use crate::{Kernel, LINE_SAMPLES, Process};
 
-pub(crate) const KERNELS: &[Kernel] = &[Kernel::from_blocks("envelope", set_up)];
+pub(crate) const KERNELS: &[Kernel] = &[Kernel::from_blocks(
+    "envelope",
+    set_up,
+    (2560, 0xcdcd_ed63_fabd_a0d2),
+)];
 
 /// The number of blocks after which the notes repeat.
 const PERIOD: u8 = 8;

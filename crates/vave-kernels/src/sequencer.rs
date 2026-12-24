@@ -4,6 +4,8 @@ mod song;
 use vave_mod::Patch;
 use vave_seq::{BlockOutput, Edit, History, Sequencer, Song, TRACKS};
 
+use crate::{Event, Memory};
+
 /// What the sequencer needs to play a song.
 #[derive(Clone, Debug)]
 pub(crate) struct State {
@@ -28,7 +30,7 @@ impl State {
     }
 
     /// Empties the state. A new one would take more than the stack of the device.
-    pub(crate) fn reset(&mut self) {
+    fn reset(&mut self) {
         const SEQUENCER: Sequencer = Sequencer::new();
         const PATCH: Patch = Patch::new();
         self.reset_song();
@@ -41,9 +43,7 @@ impl State {
     fn reset_song(&mut self) {
         let _is_reset = self.song.apply(&Edit::Reset).is_ok();
     }
-}
 
-impl State {
     #[inline(never)]
     pub(crate) fn next_block(&mut self) {
         self.sequencer
@@ -51,8 +51,9 @@ impl State {
     }
 }
 
-pub(crate) fn run(state: &mut State, emit: &mut dyn FnMut(u32)) {
-    state.reset();
+pub(crate) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+    let state: &mut State = memory.start().state;
+    let emit = &mut |word| emit(Event::Result(word));
     song::run(&mut state.song, &mut state.history, emit);
     state.reset_song();
     player::run(state, emit);

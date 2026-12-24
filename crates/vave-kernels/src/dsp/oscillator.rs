@@ -7,7 +7,11 @@ use vave_dsp::{
 
 use crate::{Kernel, LINE_SAMPLES, Process};
 
-pub(crate) const KERNELS: &[Kernel] = &[Kernel::from_blocks("oscillator", set_up)];
+pub(crate) const KERNELS: &[Kernel] = &[Kernel::from_blocks(
+    "oscillator",
+    set_up,
+    (2560, 0xd4e6_c354_8ec5_e46b),
+)];
 
 fn set_up(_: &mut [i16; LINE_SAMPLES], drive: &mut dyn FnMut(&mut Process<'_>)) {
     let (Ok(frequency), Ok(width)) = (

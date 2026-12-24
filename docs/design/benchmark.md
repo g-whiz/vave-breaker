@@ -45,6 +45,7 @@ All kernels are written from the cited descriptions, and no code is copied. The 
 | Decoder | 4-bit mono IMA ADPCM [IMA] in 256-byte blocks of 505 samples [RIFF], with linear interpolation | 32 bytes | `render(&mut self, data: &[u8], output: &mut [f32]) -> Result<(), DecodeError>` |
 | FM pair | Phase modulation of one sine by another, with feedback, on `sine` of `vave-dsp` [FM] | 48 bytes | `render(&mut self, output: &mut [f32])` |
 | Noise | Linear congruential generator into the band-pass output of the filter, with a gain that keeps the level (Section 4.3 of `docs/design/engine.md`) | 88 bytes | `render(&mut self, output: &mut [f32])` |
+| Drum models | `Kick`, `Snare`, `Metal`, and `Clap`, and the loops and oscillators of `Metal` (Section 4.3.1 of `docs/design/engine.md`) | 288 bytes, 24 for the oscillators, and 7,392 bytes lent for the loops | `render(&mut self, output: &mut [f32])`. `Metal` also takes the square waves. |
 | Ring-down | Two critically damped decays for each channel, which start from the last 64 samples of a voice (Section 5.6 of `docs/design/engine.md`) | 48 bytes | `stop(&mut self, last: [&[f32; 32]; 2], gain: &StereoGain)`, and `add(&mut self, left: &mut [f32], right: &mut [f32])` |
 | Envelope | A line to 1, then a constant factor per frame towards the sustain level or 0 (Section 6 of `docs/design/engine.md`) | 32 bytes | `process(&mut self, samples: &mut [f32])` |
 | Limiter | One gain for both channels, with an instant attack (Section 8.3 of `docs/design/engine.md`) | 8 bytes | Stereo |
@@ -89,6 +90,7 @@ The test profile optimizes `vave-dsp`, because some tests run minutes of sound. 
 | Decoder | Equal to `audio-codec-algorithms`. At least 20 dB signal-to-noise ratio for an encoded 1 kHz sine at -6 dBFS. Truncated data and a step index above 88 return an error. |
 | FM pair | Carrier and five sidebands within 0.1 dB of the Bessel functions for indices 0.5, 2, and 5, above -60 dB |
 | Noise | Section 12.3 of `docs/design/engine.md` |
+| Drum models | Section 12.4 of `docs/design/engine.md` |
 | Ring-down | For full-scale tones that stop at any of 64 phases, relative to a full-scale sine. Click from 2 to 8 kHz: below -80 dB at 55 Hz, -72 dB at 130 Hz, and -67 dB at 200 Hz. Thump from 30 to 200 Hz: at most 2 dB above that of a hard cut for sines from 240 to 1,200 Hz and for triangles of 450 and 600 Hz, and at most 3 dB for noise above 7 kHz. Click from 500 Hz to 8 kHz of a sine of 262 Hz: below -23.1 dB, and at least 3 dB below that of a hard cut. Thump of tones with long straight flanks, for which the kernel is worse than a hard cut: FM at a ratio of 1 below -5.2 dB at 262 Hz with an index of 0.3, and below -4.5 and -3.7 dB at 300 and 350 Hz with 0.5, and triangles below -4.1 and -3.2 dB at 262 and 350 Hz. Peak: at most 1.2 times the amplitude of a sine, 1.45 times that of the FM tone of 300 Hz, and for sines and triangles from 262 Hz up that of the last 32 samples. Exact silence after 1,280 frames. |
 | Envelope | Times within 1% or one frame, and the simulation in Section 12.1 of `docs/design/engine.md` |
 | Limiter | No sample above the ceiling for random bits, NaN, infinities, and every power of two. For a sine from 40 Hz, the distortion is at most -36, -30, and -22 dB at 3, 6, and 12 dB above the ceiling. |
@@ -127,6 +129,7 @@ The constructor `new` takes the parameters in the order of this table. A functio
 | `three_bit` | `Decoder` | `Speed`, from `decoder` |
 | `fm` | `FmPair` | `Frequency`, `Ratio`, `Index`, `Feedback` |
 | `noise` | `Noise` | `Brightness`. Only `new` also takes a seed, as its first argument. |
+| `drums::kick`, `drums::snare`, `drums::metal`, `drums::clap` | `Kick`, `Snare`, `Metal`, `Clap` | `Settings` of the module. Only `new` also takes a `Kind`, as its first argument, and a seed after it where the model has noise. |
 | `envelope` | `Envelope` | `Attack`, `Decay`, `Sustain`, `Release` |
 | `limiter` | `Limiter` | None, and it has no `set` |
 
@@ -134,14 +137,17 @@ The constructor `new` takes the parameters in the order of this table. A functio
 
 The delay and the reverb are sends, so they give only the delayed sound. Their caller clears the line before the first call and lends the same one to each call. The two channels share it. The delay time is limited to what the line holds. A line of the delay below 72 samples cannot hold the shortest time of 64 frames, so it gives silence. After the last sample, the decoder gives silence.
 
-A new kernel changes four files, whose names are the same as that of its module:
+A new kernel of `vave-dsp` changes three files, whose names are the same as that of its module:
 
 1. `crates/vave-dsp/src/<module>.rs` gets the kernel type.
 2. `crates/vave-dsp/tests/dsp/<module>.rs` gets the acceptance tests of Section 3.3.
-3. `crates/vave-kernels/src/dsp/<module>.rs` gets an entry in `KERNELS` for each setting, made with `Kernel::from_blocks` from a function that sets the kernel up and hands it to `drive`. This puts it into `Kernel::ALL`. Its parameters go through `black_box`, so the compiler cannot compute the result in advance.
-4. `crates/vave-kernels/tests/kernels/dsp/<module>.rs` gets the name, the number of results, and their digest for each entry. The failing test `every_kernel_emits_its_known_results` prints them.
+3. `crates/vave-kernels/src/dsp/<module>.rs` gets an entry in `KERNELS` for each setting, made with `Kernel::from_blocks`. It holds the name, a function that sets the kernel up and hands it to `drive`, and the number of results with their digest. This puts it into `Kernel::ALL`. Its parameters go through `black_box`, so the compiler cannot compute the result in advance. The failing test `every_kernel_emits_its_known_results` prints the last two values.
+
+A new module also gets a line for its `KERNELS` in the list `GROUPS`, in `crates/vave-kernels/src/dsp.rs`. No other list names a kernel or holds their number.
 
 `just test-host` and `just check-device-dsp` then cover the kernel without another edit.
+
+A kernel with a state of its own, such as those of `vave-engine`, is made with `Kernel::from_state`. All kernels share the memory of their states, because only one of them runs at a time. The type of the state gets a line in the table `states!` of `crates/vave-kernels/src/memory.rs`, and `Memory::start` lends the kernel a new one with both delay lines empty. The memory is therefore as large as the largest state and the lines, and not as large as the sum of the states.
 
 ## 4. Benchmark Image
 
@@ -456,6 +462,40 @@ The loads play breaks with the 4-bit decoder. The decoder for the 3-bit format o
 
 With 3 bits, two slices in the slowest block, of which one starts, take about 6 thousand cycles more (calculated).
 
+The loads play drum hits with a recording and a tone, and none with a drum model. The kernels `hit-*` time one hit of each model for an audio block, without its level and pan. The calibrated values in thousands of cycles are:
+
+| Kernel | At `"s"` | Settings that move in each tick, at `"s"` | At 3 | Settings that move, at 3 |
+| --- | --- | --- | --- | --- |
+| The oscillators of a kit | 8.3 | - | 8.7 | - |
+| `Kick`, 909 bass drum | 19.7 | 23.8 | 19.3 | 20.9 |
+| `Snare`, 909 snare | 28.7 | 35.8 | 29.1 | 33.5 |
+| `Metal`, 808 open hi-hat | 17.4 | 27.2 | 16.2 | 22.5 |
+| `Metal`, 808 cymbal | 24.9 | 36.1 | 24.1 | 31.7 |
+| `Clap`, 808 clap | 15.4 | 22.2 | 14.8 | 19.0 |
+
+For comparison, one hit with a recording and a tone takes 28.5 at `"s"` and 28.1 at 3 in the busy load, with its level, its pan, and its part of the ring-down. Level and pan take 5.0 for a stereo signal, which is the upper limit for a hit. A kit renders the oscillators once, and only while a hit of `Metal` sounds.
+
+The drum hits of the loads have settings that move, so the figures below also use moving settings, with 5.0 more for the level and pan of each hit. They are for one kit and one block, in thousands of cycles, calculated from the table:
+
+| Four hits of a kit | At `"s"` | Above the loads | At 3 | Above the loads |
+| --- | --- | --- | --- | --- |
+| With a recording and a tone, as in the loads | 114 | - | 113 | - |
+| Cymbal, open hi-hat, bass drum, and snare | 151 | 37 | 137 | 24 |
+| Cymbal and three snares | 172 | 58 | 161 | 48 |
+
+- With fixed settings, a cymbal with three snares takes 139 and 140.
+- When all four hits start in the same block, they add 4 at `"s"` and 2 at 3.
+- A reviewer of this project measured the cymbal with three snares on its own in the emulator. The result was 59 above the loads at `"s"` and 49 at 3, and twice as much for two kits.
+
+Both kits run on CPU1. This is what two kits with a cymbal and three snares leave there of the 742 thousand cycles that CPU1 may use:
+
+| Load | Left at `"s"` | With two such kits | Left at 3 | With two such kits |
+| --- | --- | --- | --- | --- |
+| Slowest load | -11 | -127 | 91 | -5 |
+| Busy load | 47 | -69 | 148 | 52 |
+
+Two such kits therefore exceed the slowest load at both levels, and the busy load at `"s"`. The pressure of Section 10.1 of `docs/design/engine.md` lowers the number of hits only after a late or nearly late block, so it shortens such an overload and does not prevent it. Section 4.3.5 there proposes a limit that does. With it, the dearest kit is 5 above the loads at `"s"` and 1 below them at 3. The loads get a case with drum models when the module `kit` exists.
+
 Before OD-62, each replaced hit was computed for 2 more blocks while it faded out. The ring-down in its place saves this much, in thousands of cycles:
 
 | Load | With the fade, at `"s"` | Saving at `"s"` | With the fade, at 3 | Saving at 3 |
@@ -547,7 +587,7 @@ Part A is merged first. It fixes the interfaces and gives each kernel its own so
 | Part | Content | Files |
 | --- | --- | --- |
 | A | Parameters, `tan`, `log2`, test helpers, kernel list, records, and the hooks of Section 4.1 | Shared files of the three crates |
-| B to F | Oscillator and FM pair, filter and EQ, distortion and compressor, delay and reverb, decoder with a test encoder | The four files of Section 3.4 for each kernel |
+| B to F | Oscillator and FM pair, filter and EQ, distortion and compressor, delay and reverb, decoder with a test encoder | The three files of Section 3.4 for each kernel |
 | G, H, I | CPU1 worker and mailbox, timing with filler, statistics, and long runs, FFT driver | `cpu1.rs`, `timing.rs`, and `fft.rs` in `benchmark/`, and for H one new module in `vave-kernels` with the statistics and the input signals |
 | J, K | Emulator scenarios, and the command of the host tool, which needs `vave-unit` | One new file in the runner, one in `vave-unit` |
 | L, M | Modulation cases, which need `vave-mod`. Then the full load, which needs all other parts, the runs on the unit after the second bootstrap session, and the results. | One file each in `vave-kernels`, and the research document |

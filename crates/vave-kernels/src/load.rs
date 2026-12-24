@@ -36,6 +36,7 @@ use crate::{BLOCK_FRAMES, Digest, Event, Kernel, LINE_SAMPLES, Process, bits, re
 
 mod busy;
 mod chain;
+mod hits;
 mod kit;
 mod master;
 mod modulation;
@@ -148,6 +149,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
             },
             Cores::Both,
         ),
+        (832, 0x355e_c51d_1c50_130a),
     ),
     Kernel::from_load(
         "load-cpu0",
@@ -158,6 +160,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
             },
             Cores::Only(Core::Cpu0),
         ),
+        (400, 0x1584_36ad_b66c_3d14),
     ),
     Kernel::from_load(
         "load-cpu1",
@@ -168,6 +171,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
             },
             Cores::Only(Core::Cpu1),
         ),
+        (448, 0x30a4_ba34_5a9c_c655),
     ),
 ];
 
@@ -216,6 +220,7 @@ impl LoadKernel {
 }
 
 pub(crate) use busy::KERNELS as BUSY_KERNELS;
+pub(crate) use hits::KERNELS as HIT_KERNELS;
 pub(crate) use modulation::KERNELS as MODULATION_KERNELS;
 pub(crate) use single::KERNELS as TRACK_KERNELS;
 

@@ -26,8 +26,8 @@ use partial::Progress;
 use sampler::Sampler;
 use vave_dsp as _;
 use vave_kernels::{
-    BLOCK_FRAMES, BlockKernel, Digest, EngineMemory, EngineState, Event, Kernel, LINE_SAMPLES,
-    load::{DELAY_SAMPLES, Stage},
+    BLOCK_FRAMES, BlockKernel, Digest, EngineMemory, Event, Kernel, LINE_SAMPLES,
+    load::{DELAY_SAMPLES, FullLoad, Stage},
     record::Input,
     timing::Signal,
 };
@@ -68,7 +68,7 @@ unsafe impl<T> Sync for Exclusive<T> {}
 #[cfg_attr(target_os = "none", unsafe(link_section = ".results"))]
 static RESULTS: Exclusive<[u32; RESULT_WORDS]> = Exclusive(UnsafeCell::new([0; RESULT_WORDS]));
 
-static STATE: Exclusive<EngineState> = Exclusive(UnsafeCell::new(EngineState::new()));
+static LOAD: Exclusive<FullLoad> = Exclusive(UnsafeCell::new(FullLoad::new()));
 
 static LINE: Exclusive<[i16; LINE_SAMPLES]> = Exclusive(UnsafeCell::new([0; LINE_SAMPLES]));
 
@@ -151,13 +151,13 @@ unsafe extern "C" fn ram_timing_handle(
         return 0;
     };
 
-    // SAFETY: No other call runs, so nothing else uses the state.
-    let state = unsafe { &mut *STATE.0.get() };
+    // SAFETY: No other call runs, so nothing else uses the load.
+    let load = unsafe { &mut *LOAD.0.get() };
     // SAFETY: As above.
     let line = unsafe { &mut *LINE.0.get() };
     // SAFETY: As above.
     let delay = unsafe { &mut *DELAY.0.get() };
-    let memory = &mut EngineMemory::new(state, line, delay);
+    let memory = &mut EngineMemory::new(load, line, delay);
     // SAFETY: As above.
     let progress = unsafe { &mut *PROGRESS.0.get() };
     let clock = clock::Clock::start();

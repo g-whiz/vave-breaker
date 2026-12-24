@@ -70,7 +70,7 @@ This document does not choose instruments, effects, or parameters. It needs the 
 7. A defined behaviour for an empty place, and for a note that names no hit or chop.
 8. Later, the identity of the samples that a sampler or a drum kit uses. Question 5 in Section 10 of `docs/design/architecture.md` has to be answered first. Section identifiers `0x15`, `0x25`, `0x35`, and `0x45` are reserved for it.
 
-The first version stores only the value of each `Sample` parameter, which is `Off` or a number from 1 to 64 (Section 7.2 of `docs/design/engine.md`). If the sample set on the unit changes, the project opens without a warning and plays whatever recording now has that number. A number without a recording is silent. In the drum kit, the parameter can also be `Noise`, with the index 65, which needs no recording (OD-63).
+The first version stores only the value of each `Sample` parameter, which is `Off` or a number from 1 to 64 (Section 7.2 of `docs/design/engine.md`). If the sample set on the unit changes, the project opens without a warning and plays whatever recording now has that number. A number without a recording is silent. In the drum kit, the parameter can also be `Noise`, with the index 65, or one of the drum models from 66 to 80, which need no recording (OD-63, OD-93). The meaning of the other numbers of a hit then follows from the model, and their stored form stays the same, because no model turns a value into a choice (Section 7.2 of `docs/design/engine.md`).
 
 ### 3.3. Features That Come Later
 

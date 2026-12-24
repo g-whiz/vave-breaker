@@ -37,6 +37,7 @@ mod decibels;
 pub mod decoder;
 pub mod delay;
 pub mod distortion;
+pub mod drums;
 pub mod envelope;
 pub mod eq;
 mod exp2;

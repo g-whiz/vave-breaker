@@ -19,10 +19,18 @@ use vave_seq::{
 use crate::{Digest, Event, Kernel, Memory, bits, load::Stage, sequencer};
 
 pub(crate) const KERNELS: &[Kernel] = &[
-    Kernel::from_instrument("synthesizer", |memory, emit| run(memory, VOICES, emit)),
-    Kernel::from_instrument("synthesizer-unison", |memory, emit| run(memory, 1, emit)),
-    Kernel::from_instrument("sampler", sampler::run),
-    Kernel::from_instrument("waveform", waveform::run),
+    Kernel::from_state(
+        "synthesizer",
+        |memory, emit| run(memory, VOICES, emit),
+        (80, 0x66a5_08ee_7618_0a20),
+    ),
+    Kernel::from_state(
+        "synthesizer-unison",
+        |memory, emit| run(memory, 1, emit),
+        (80, 0xcacb_6813_4ad3_3821),
+    ),
+    Kernel::from_state("sampler", sampler::run, (80, 0x41ee_2afe_7949_0813)),
+    Kernel::from_state("waveform", waveform::run, (33, 0x512c_b617_817f_5d56)),
 ];
 
 const BLOCKS: u32 = 8;
@@ -112,9 +120,12 @@ impl Instrument for Synthesizer {
     }
 }
 
-/// The instruments and the block that they render, which are too large for the stack.
+/// A track with its song, the instruments, and the block that they render. They are too
+/// large for the stack.
 #[derive(Clone, Debug)]
 pub(crate) struct State {
+    modulation: TrackModulation,
+    sequencer: sequencer::State,
     synthesizer: Option<Synthesizer>,
     sampler: Option<Sampler>,
     block: Block,
@@ -130,6 +141,8 @@ struct Block {
 impl State {
     pub(crate) const fn new() -> Self {
         Self {
+            modulation: TrackModulation::new(),
+            sequencer: sequencer::State::new(),
             synthesizer: None,
             sampler: None,
             block: Block {
@@ -143,36 +156,29 @@ impl State {
 /// Plays chords of `notes` notes, or a note in unison if this is 1. Before them comes a block
 /// that no event reports, because the first tick of a new patch costs more than any other.
 fn run(memory: &mut Memory, notes: u8, emit: &mut dyn FnMut(Event)) {
-    const EMPTY: TrackModulation = TrackModulation::new();
-    let modulation = &mut memory.engine.track;
-    *modulation = EMPTY;
-    memory.sequencer.reset();
-    set_up(&SET_UP, modulation, &mut memory.sequencer);
+    let State {
+        modulation,
+        sequencer,
+        synthesizer,
+        block,
+        ..
+    } = memory.start().state;
+    set_up(&SET_UP, modulation, sequencer);
     if notes == 1
         && let Some(unison) = modulation.patch().parameter(Place::Instrument, UNISON)
     {
         let item = PatchChange::Base(unison, Norm::ONE);
-        change(modulation, &mut memory.sequencer, item);
+        change(modulation, sequencer, item);
     }
-    let State {
-        synthesizer, block, ..
-    } = &mut memory.instruments;
     let synthesizer = create(synthesizer, modulation);
-    memory.sequencer.next_block();
-    render_block(
-        synthesizer,
-        &[],
-        block,
-        modulation,
-        &memory.sequencer,
-        &mut |_| {},
-    );
+    sequencer.next_block();
+    render_block(synthesizer, &[], block, modulation, sequencer, &mut |_| {});
     for number in 0..BLOCKS {
         if number % BLOCKS_PER_CHORD == 0 {
-            play_chord(&mut memory.sequencer, number, notes);
+            play_chord(sequencer, number, notes);
         }
-        memory.sequencer.next_block();
-        render_block(synthesizer, &[], block, modulation, &memory.sequencer, emit);
+        sequencer.next_block();
+        render_block(synthesizer, &[], block, modulation, sequencer, emit);
     }
 }
 

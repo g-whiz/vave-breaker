@@ -11,6 +11,8 @@ mod delay;
 #[cfg(test)]
 mod distortion;
 #[cfg(test)]
+mod drums;
+#[cfg(test)]
 mod envelope;
 #[cfg(test)]
 mod eq;
