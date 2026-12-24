@@ -120,12 +120,12 @@ impl VoiceKind {
     /// | --- | --- |
     /// | Synthesizers | A quarter of the kernels `synthesizer` and `synthesizer-plain`, with a quarter of what 4 new notes add to the modulation |
     /// | Chops | The kernel `sampler`, whose chops play at the largest speed and start inside a block of the format, and the kernel `sampler-plain` |
-    /// | Recordings, snares, and cymbals | A quarter of the kernels `kit-recordings` and `kit-recordings-4-bit`, and the kernel `kit-models` with a trial of 4 snares, each with 8 settings of a hit that move |
-    /// | Bass drums | A trial of 4 bass drums of the 808 in the same kernel |
-    /// | Other hits | A trial of one hit with 8 settings that move, which gave up to 6% less than the kernels for the hits above |
+    /// | Hits without a metal model | A quarter of a trial of 4 equal hits, each with 8 settings that move |
+    /// | Hats and cymbals | The same trial and one of a single hit, for a hit that renders the shared oscillators alone |
     ///
-    /// The hits do not include [`KIT`]. A second hit with a metal model costs less than the
-    /// first one, which the table leaves out.
+    /// The hits do not include [`KIT`]. A single hit costs up to 5 thousand cycles less than
+    /// the table says, because the kit then has no silence to write. A second hit with a metal
+    /// model costs less too, because the oscillators run once.
     #[must_use]
     pub const fn cost(self) -> VoiceCost {
         match self {
@@ -134,15 +134,15 @@ impl VoiceKind {
             Self::Chop => VoiceCost::thousands(48, 36),
             Self::ReplacingChop => VoiceCost::thousands(62, 36),
             Self::PlainChop => VoiceCost::thousands(57, 26),
-            Self::Tone => VoiceCost::thousands(33, 32),
-            Self::Recording => VoiceCost::thousands(43, 42),
-            Self::LargeRecording => VoiceCost::thousands(40, 39),
-            Self::Noise => VoiceCost::thousands(42, 42),
-            Self::Kick => VoiceCost::thousands(31, 29),
-            Self::Snare => VoiceCost::thousands(42, 41),
-            Self::Hat => VoiceCost::thousands(42, 40),
-            Self::Cymbal => VoiceCost::thousands(51, 51),
-            Self::Clap => VoiceCost::thousands(27, 25),
+            Self::Tone => VoiceCost::thousands(31, 30),
+            Self::Recording => VoiceCost::thousands(38, 38),
+            Self::LargeRecording => VoiceCost::thousands(36, 36),
+            Self::Noise => VoiceCost::thousands(39, 39),
+            Self::Kick => VoiceCost::thousands(29, 27),
+            Self::Snare => VoiceCost::thousands(33, 31),
+            Self::Hat => VoiceCost::thousands(34, 33),
+            Self::Cymbal => VoiceCost::thousands(45, 45),
+            Self::Clap => VoiceCost::thousands(26, 25),
         }
     }
 }
