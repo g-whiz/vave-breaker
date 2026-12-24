@@ -15,6 +15,8 @@ mod effects;
 #[cfg(test)]
 mod glides;
 #[cfg(test)]
+mod history;
+#[cfg(test)]
 mod live;
 #[cfg(test)]
 mod notes;

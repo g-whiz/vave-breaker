@@ -10,6 +10,11 @@ use crate::{
     pool::{Pool, PoolIndex},
 };
 
+mod location;
+
+pub(crate) use location::{Cell, Entry, Location, NoteCounts, Touched};
+pub use location::{OTHER_BYTES, Other};
+
 type Chunk = [Note; NOTES_PER_CHUNK];
 type Chunks = Pool<Chunk, NOTE_CHUNKS>;
 type Pages = Pool<Page, LANE_PAGES>;
@@ -160,6 +165,8 @@ pub struct Song {
     scenes: [Scene; SCENES],
     /// How often the settings and lanes of each clip have changed.
     revisions: [[u16; CLIPS]; TRACKS],
+    /// How often anything has changed that a history describes.
+    changes: u32,
 }
 
 impl Default for Song {
@@ -184,6 +191,7 @@ impl Song {
             seed: 0,
             scenes: [Scene::EMPTY; SCENES],
             revisions: [[0; CLIPS]; TRACKS],
+            changes: 0,
         }
     }
 
@@ -240,6 +248,7 @@ impl Song {
             }
             Edit::Seed(seed) => self.seed = seed,
         }
+        self.count_change();
         Ok(())
     }
 
@@ -298,6 +307,7 @@ impl Song {
         patch.apply(change)?;
         if let Some(place) = place {
             self.remove_lanes(track, place);
+            self.count_change();
         }
         Ok(())
     }

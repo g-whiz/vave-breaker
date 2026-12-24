@@ -6,7 +6,8 @@
 //! A [`Song`] holds the clips, the scenes, the tunings that the user edited, and
 //! the seed of all random values, and accepts only an [`Edit`] that fits. A
 //! [`Swing`] delays every second step, and [`LaneView::span`] finds the part of
-//! an automation lane that sounds now, as a segment for `vave-mod`. A
+//! an automation lane that sounds now, as a segment for `vave-mod`. A [`History`]
+//! takes edits back and does them again. A
 //! [`Tuning`] turns a note into a [`TunedPitch`].
 //!
 //! A [`Sequencer`] plays the clips and the notes of the user. For each block, it
@@ -29,6 +30,7 @@ mod clip;
 mod counts;
 mod effects;
 mod event;
+mod history;
 mod list;
 mod live;
 mod mode;
@@ -57,6 +59,7 @@ pub use counts::{
 };
 pub use effects::MELODIC_EFFECTS;
 pub use event::{ClipStart, Glide, LaneSegment, NoteEnd, NoteId, NoteStart, PreviousNote};
+pub use history::{Changed, History};
 pub use live::{Frames, InboxFull, LiveNote, NoteSource};
 pub use mode::{Key, Mode};
 pub use note::{
@@ -70,7 +73,7 @@ pub use number::{
 pub use output::{BlockOutput, Event};
 pub use player::{Command, LaunchQuantization, Sequencer};
 pub use scene::{Launch, Scene};
-pub use song::{ClipId, ClipView, Edit, EditError, LaneView, Song};
+pub use song::{ClipId, ClipView, Edit, EditError, LaneView, OTHER_BYTES, Other, Song};
 pub use span::LaneSpan;
 pub use status::{ClipPosition, Status, TrackStatus};
 pub use swing::{Swing, SwingGrid};

@@ -154,9 +154,10 @@ The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (
 | The movement that each lane makes, and a count of the edits of each clip | 4 x 8 x 24 + 16 x 2 | 800 |
 | Arriving notes, external clock | 32 x 12 + 128 | 512 |
 | Output of a block | Section 3.5 | 3,728 |
-| Total in RAM, 25.8 KiB | | 26,384 |
+| History for the undo (Section 6.3) | 256 x 16 + 44 | 4,140 |
+| Total in RAM, 29.8 KiB | | 30,524 |
 
-The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. Of the 48 KiB for the open project (Section 7.1 of `docs/design/architecture.md`), 22.2 KiB stay free. Section 6.3 proposes 4 KiB of them for the undo. Names, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
+The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. Of the 48 KiB for the open project (Section 7.1 of `docs/design/architecture.md`), 18.2 KiB stay free. Names, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
 
 These are sizes in RAM and not in flash, where a project is stored in another form. `docs/design/project-format.md` specifies that form, its size, and how a save survives a power cut.
 
@@ -225,14 +226,14 @@ It is one edit, because the two edits `Edit::Note` for the second part and `Edit
 
 ### 6.3. Undo
 
-A change to a clip applies at once and without a question, so the user needs a way back. This section is a proposal, and Section 12 asks the owner three questions about it.
+A change to a clip applies at once and without a question, so the user needs a way back. This section is a proposal, and Section 12 asks the owner three questions about it. No answer changes the part that `vave-seq` holds.
 
 One step is what the user did in one gesture, and not one `Edit`:
 
 - A step begins with the first change after all keys were released. It ends when all keys are released again. A held note whose knob passes 40 values is therefore one step, and so are a chord that is entered together and a note whose key is still held while its values change.
 - If no key is held, turning one knob is one step, until the user turns another one, presses a key, or pauses for 1 s.
 - What the firmware changes as a consequence belongs to the step, such as a clip that becomes longer because of a new note.
-- A step that leaves everything as it was, such as a knob turned up and back, is skipped by the undo.
+- A step that leaves everything as it was, such as a knob turned up and back, is no step.
 - Launches, scenes that are started, transport, mutes, and fills are playing and not editing. The undo leaves them alone.
 
 Three ways to go back were compared. The RAM is calculated. The cycles come from the emulator with the calibrated costs of `just device-cost` on 2026-12-24, and those marked as estimates are calculated from them. A block has 928,000 cycles.
@@ -246,27 +247,39 @@ Three ways to go back were compared. The RAM is calculated. The cycles come from
 | Changes in several clips | One step | A copy of each clip | One step |
 | Scenes, tunings, and the seed | The same ring | Need a second way | Included |
 
-The recommendation is the ring of old values. It gives by far the most steps, and most steps change one or two things. The copy of the song is the simplest, but two steps would take 20 of the 22.2 KiB that Section 4 leaves free. The copy of a clip is a good second choice if the ring turns out too complex.
+The crate uses the ring of old values. It gives by far the most steps, and most steps change one or two things. The copy of the song is the simplest, but two steps would take 20 of the 22.2 KiB that would be free without the undo.
 
-A type `History` of 4 KiB holds 256 entries. The firmware keeps it beside the `Song` and makes every edit through it:
+`History` takes 4,140 bytes and holds 256 entries. The firmware keeps it beside the `Song`, makes every edit through `History::apply`, and calls `end_step` when a gesture ends. The rules for keys and the pause of 1 s therefore belong to the interface, and the crate knows nothing of them.
 
-- An entry names a place and holds what was there before: a note or its absence, 6 neighbouring values of a lane, the settings of a lane or a clip, or an item of a scene, a tuning, or the seed.
-- Within a step, only the first change of a place makes an entry. The 40 values of a knob therefore take one entry.
-- Undo exchanges each entry with the present content of its place. Afterwards, the entries of the step hold what redo needs, so redo takes no more RAM. A new edit after an undo drops the steps that redo could still bring back.
-- Undo first removes what the step added and then puts back what it removed. The song had room for the result before, so no limit and no full pool can refuse it. This holds only if no edit bypasses the history.
-- `Edit::Clear` is a step of its own and stores the whole clip, at most 128 + 8 x 11 + 8 + 1 = 225 entries. Because the clip is empty when the undo reaches it, the notes go back without a search. A search for each of 128 notes would take 576,000 cycles.
-- Any other step holds at most 16 entries, so undo stays below 210,000 cycles, or 22% of a block (estimate). A gesture with more changes becomes several steps.
-- If the ring is full, the oldest steps are lost. `Edit::Reset` empties the history, because it comes before a load. Saving keeps it.
+- An entry of 16 bytes names a place and holds what was there before. A place is one of the 128 places of a clip for notes, up to 6 neighbouring values of a lane, the settings of a lane or a clip, or an item of a scene, half a tuning, or the seed.
+- A place for a note has a number, and the entry does not search for the note by its step and pitch. An undo therefore needs no search and also restores the order of the notes, which decides which of them starts first.
+- Within a step, only the first change of a place makes an entry. The 40 values of a knob take one entry.
+- Undo exchanges each entry with the present content of its place. Afterwards, the entries hold what redo needs, so redo takes no more RAM. A new change after an undo drops the steps that redo could still bring back. A refused edit, or one that changes nothing, does not.
+- Undo first empties places, then gives chunks and pages back, and only then fills others. The song had room for the result before, so no limit and no full pool can refuse it.
+- A cleared clip takes at most 128 + 8 x 4 x 3 + 8 + 1 = 233 entries, so it always fits into one step.
+- If the ring is full, the oldest steps are lost, each as a whole. A gesture that needs more than 256 entries becomes several steps.
+- `end_step` forgets a step that has left everything as it was. `undo` calls it first.
 
-While the clip plays, an undo is an edit like any other. The whole step changes between two blocks, so the sequencer never plays half of it. A sounding note keeps its end. A note that comes back plays when its step is next reached, and a lane has its old value in the next block. After an undo of the length of a clip, the position follows from the origin of the clip, as after any change of the length. Undo returns the clip or the scene that changed, so the screen can show it, because the user may have moved on to another one.
+While the clip plays, an undo is an edit like any other. The whole step changes between two blocks, so the sequencer never plays half of it. A sounding note keeps its end. A note that comes back plays when its step is next reached, and a lane has its old value in the next block. After an undo of the length of a clip, the position follows from the origin of the clip, as after any change of the length. Undo returns what the first change of the step belonged to, such as the clip or the scene, so the screen can show it, because the user may have moved on to another one.
+
+Some changes cannot be undone. A new module, or a modulator of another kind, removes lanes from up to 4 clips, and an undone lane could then move a parameter of the wrong module. Two answers were compared:
+
+| | Empty the history | Mark a border |
+| --- | --- | --- |
+| Undo | Ends at the change | Ends at the change |
+| Older steps | Are gone, and their room is free | Stay in the ring, where nothing can reach them |
+| Further code | None | An entry for the border, and a check in undo and redo |
+
+The crate empties the history, because the user sees no difference. A border becomes useful only if the change can itself be undone later, and then it is an ordinary step.
+
+`Song` counts its changes, and the history compares the count. If a change went past the history, it empties itself. This covers `change_patch` with a new module, `Edit::Reset` before a load, and any mistake of the firmware. Changes of values in a patch do not count. A program that puts another `Song` in the place of the old one calls `clear`. Saving keeps the history.
 
 Edits outside the sequencer are the values and modules of a `Patch`, the chops, and the mixer:
 
 - The user expects the undo to take back the last change, whatever it was. The aim is therefore one history in the order of time, and not one for each screen.
-- The first version covers clips, scenes, tunings, and the seed, because these changes stay inside `vave-seq`. If the last change was a knob of a filter, the undo then takes back an older change of a clip. The screen has to say what was undone.
-- Values of a patch come next. The channel of a track is part of its patch, so this includes the mixer. An entry has room for a parameter and its value, and `vave-seq` already knows `Patch`. The firmware also has to send the old value to CPU1.
-- Chops come after that, because `Chops` belongs to `vave-engine`.
-- A change of a module or of the kind of a modulator removes lanes from up to 4 clips, and an undone lane could move a parameter of the wrong module. The history is therefore emptied by such a change until it can store modules, too.
+- For this, `History::record` takes a key of 16 bits and an old value of 12 bytes that the crate cannot read. Undo and redo hand them back to the caller, which exchanges them with the present value. No firmware uses this yet.
+- The first version covers clips, scenes, tunings, and the seed. If the last change was a knob of a filter, the undo then takes back an older change of a clip. The screen has to say what was undone.
+- Values of a patch come next. The channel of a track is part of its patch, so this includes the mixer. The firmware also has to send the old value to CPU1. Chops come after that. Modules need more than 12 bytes and an answer for their lanes.
 
 ## 7. Note Effects
 
@@ -347,7 +360,7 @@ The other built-in modes need no tuning. Their semitones are general knowledge a
 
 ## 10. Interface
 
-No function allocates or panics, and the crate forbids unsafe code. `Song` holds the clips, scenes, user tunings, and the seed. It changes only through `apply(&mut self, edit: &Edit) -> Result<(), EditError>`, `change_patch`, and later recording and the draw of a new seed. With the draw, `next_block` takes the song as `&mut`.
+No function allocates or panics, and the crate forbids unsafe code. `Song` holds the clips, scenes, user tunings, and the seed. It changes only through `apply(&mut self, edit: &Edit) -> Result<(), EditError>`, `change_patch`, an undo or a redo of `History`, and later recording and the draw of a new seed. With the draw, `next_block` takes the song as `&mut`.
 
 ```rust
 impl Sequencer {
@@ -389,6 +402,7 @@ impl Sequencer {
 - Status: in every block of clips with different lengths, step lengths, and swings, the step is the one whose notes played last, and the part of the clip that has passed agrees with exact arithmetic. The pulses until a launch lead to the frame in which the clip starts. With random keys, modes, patches, lanes, and launches, a pitch plays the note that the status named before.
 - Launches that are taken back: the track plays on as if there had been no launch, also after a start, between a scene and a launch on one track, and while playback is stopped.
 - Split notes: the two parts sound from the first frame of the note to its last one, for each pair of steps, across the end of the clip, with swing, and while the note sounds. A refused split changes nothing.
+- Undo: with random edits, steps, undos, and redos, the song equals a copy from the same border of a step in everything that it shows, also with full pools and a full ring. While clips play, a song after an undo gives the same events as the copy.
 - Seed: with a frozen seed, two runs give the same events, also with live notes in one of them. Equal clips on two tracks, or in two places of a track, give different values, also for the modulators. A seed that is not frozen changes at each start, and freezing it repeats the last run.
 - Chance and recording: for 100 fixed seeds, of which `just test-host` runs one, 50% plays from 48 to 52% of 10,000 passes. Without quantization, a recorded note plays within 1/512 of a step plus 1 pulse of the key press.
 - Pools and input: each chunk has one owner or is free, a refused edit changes nothing, and corrupt clips, scenes, and MIDI messages never panic. The tables give the steps of Section 8 to 0.1 cent.
