@@ -445,9 +445,10 @@ Three shorter forms change the sound a little. An agent, and not the owner, chos
 | The filters of `Metal` and of the noise of `Snare` compute one output only (`BandPass` and `HighPass`) | -79 dB with the cowbell, and -106 dB or less with the others | 7 | 0 |
 | The sines of the FM pair use a polynomial of degree 5 instead of 7 | -83 dB | 0 | 5 |
 
-Some settings give a larger difference than the default values:
+These figures are inaudible beside the hit itself, so all three forms stay. Some settings give a larger difference than the default values:
 
-- `BandPass` differs by up to -41 dB if `Tone` lowers a cowbell by four octaves, to 55 Hz (measured with noise on the host). Its peak then lies a few hundredths of a semitone beside its place, because the coefficients are rounded.
+- With settings that move strongly, a tone, a recording, and noise differ by up to -80 to -81 dB (measured on the host).
+- `BandPass` differs by up to -41 dB if `Tone` lowers a cowbell by four octaves, to 55 Hz (measured with noise on the host). Its peak then lies a few cents beside its place, because the coefficients are rounded. At 21.7 Hz, the pole of the filter lies 4 cents away (calculated).
 - The FM pair differs by up to -63 dB at an index of 10 and a feedback of 1 (measured in simulation), because the modulation multiplies the error.
 
 The dearest four models now take 150 at 3 in place of 170, and four recordings of 3 bits with tones 165 in place of 170. The recordings are therefore the dearest hits (Section 5.5 of `docs/design/benchmark.md`). Two more changes are proposals, and the code contains neither. The error of the second one would have to be heard first, and the unit has not measured yet how much time is left:
