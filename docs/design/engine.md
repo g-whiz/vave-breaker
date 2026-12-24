@@ -921,16 +921,42 @@ The numbers from 24 to 127 are free.
 
 | Module | Number | Name | Curve and range | Default |
 | --- | --- | --- | --- | --- |
-| Both inserts | 0 | `On` | Choice of `On`, `Off` | `On` |
+| Each insert | 0 | `On` | Choice of `On`, `Off` | `On` |
 | Filter | 1 | `Type` | Choice of `Low`, `Band`, `High` | `Low` |
 | Filter | 2 | `Cutoff` | As in the synthesizer, once per track | 20,000 Hz |
 | Filter | 3 | `Resonance` | As in the synthesizer, once per track | 0.7 |
 | Distortion | 1 | `Drive` | `Linear`, 0 to 36 dB | 0 dB |
 | Distortion | 2 | `Level` | `Decibels`, -60 to 0 dB | 0 dB |
+| EQ | 1, 3, 6, 9 | `Low freq`, `Mid 1 freq`, `Mid 2 freq`, `High freq` | `Exponential`, 40 to 16,000 Hz | 100, 500, 2,500, and 8,000 Hz |
+| EQ | 2, 4, 7, 10 | `Low gain`, `Mid 1 gain`, `Mid 2 gain`, `High gain` | `Linear`, -18 to 18 dB | 0 dB |
+| EQ | 5, 8 | `Mid 1 Q`, `Mid 2 Q` | `Exponential`, 0.25 to 4 | 1 |
+| Compressor | 1 | `Threshold` | `Linear`, -60 to 0 dBFS | 0 dBFS |
+| Compressor | 2 | `Ratio` | `Exponential`, 1 to 20 | 4 |
+| Compressor | 3 | `Knee` | `Linear`, 0 to 24 dB | 6 dB |
+| Compressor | 4 | `Attack` | `Exponential`, 0.001 to 0.2 s | 0.01 s |
+| Compressor | 5 | `Release` | `Exponential`, 0.01 to 2 s | 0.1 s |
+| Compressor | 6 | `Makeup` | `Linear`, 0 to 24 dB | 0 dB |
+| Compressor | 7 | Kept for the source of a sidechain | | |
+| Gate | 1 | `Threshold` | `Linear`, -80 to 0 dBFS | -80 dBFS |
+| Gate | 2 | `Floor` | `Decibels`, -60 to 0 dB | 0, which is silent |
+| Gate | 3 | `Attack` | `Exponential`, 0.001 to 0.2 s | 0.001 s |
+| Gate | 4 | `Hold` | `Square`, 0 to 0.5 s | 0.05 s |
+| Gate | 5 | `Release` | `Exponential`, 0.01 to 2 s | 0.1 s |
+| Gate | 6 | Kept for the source of a sidechain | | |
+| Ring modulator | 1 | `Frequency` | `Exponential`, 4 to 8,192 Hz | 256 Hz |
+| Ring modulator | 2 | `Mix` | `Linear`, 0 to 1 | 0 |
 | Channel | 0 to 3 | The macros | `MACRO_PARAMETERS` | 0 |
 | Channel | 4 | `Level` | `Decibels`, -60 to 0 dB | -6 dB |
 | Channel | 5 | `Pan` | `Linear`, -1 to 1 | 0 |
 | Channel | 6, 7 | `Delay send`, `Reverb send` | `Decibels`, -60 to 0 dB | 0, which is silent |
+
+The kinds are 1 for the filter, 2 for the distortion, 3 for the EQ, 4 for the compressor, 5 for the gate, and 6 for the ring modulator. The rows from the EQ to the ring modulator are proposals. Every parameter but `On` and `Type` takes modulators.
+
+- A new insert leaves a sound almost as it is, so it changes the sound only when a knob turns. The compressor already turns peaks above -3 dBFS down a little, because of its knee, and the gate closes below -80 dBFS.
+- `Floor` is the gain of the closed gate. The gate opens at the threshold and closes 6 dB below it, once the hold time has passed. This distance is fixed. A hold of half a period keeps the gate open for a low tone, which is 13 ms for 40 Hz.
+- The time constants are those of the gain. After this time, 63% of the change has taken effect.
+- The EQ uses 11 of the 12 places that `INSERT_PARAMETERS` allows.
+- Decibels that are no level have a `Linear` curve and no unit in their descriptor, as `Drive` does.
 
 The channel uses all 8 places that `CHANNEL_PARAMETERS` allows, so a further one needs a larger count. The distortion has no mix with the dry signal, because its antialiasing delays the sound by half a sample and the sum would lose treble.
 
@@ -947,7 +973,7 @@ When a module enters the patch, the engine takes the `ParameterIndex` of each of
 
 ### 8.1. Insert Slots
 
-`Insert` is an enum with the variants `Empty`, `Filter`, and `Distortion`. Compressor, gate, EQ, ring modulation, chorus, and the other filters (OD-7, OD-8) become further variants. `InsertSlot` holds the present insert and the one that leaves, and the track calls `process` on its three slots in order.
+`Insert` is an enum with the variants `Empty`, `Filter`, `Distortion`, `Eq`, `Compressor`, `Gate`, and `RingModulator`. Chorus and the other filters (OD-8) become further variants. `InsertSlot` holds the present insert and the one that leaves, and the track calls `process` on its three slots in order.
 
 Every insert is a type with the same three functions, and nothing outside the module `insert` tells one kind from another:
 
@@ -964,28 +990,70 @@ A new insert needs its table, its type, and a variant with its arms in `Insert`.
 - A module of the same kind moves to its new values over a tick. The `Type` of the filter is the exception, because the kernel fades from one output to the other over 256 frames. A crossfade of the slot for `Type` was rejected. With the filter of the click test, it clicks 0 to 4 dB less, but it needs a second filter, and it adds 18,000 cycles in place of 10,400 for the length of the fade. Other filters turn this around: of 792 cases at a high resonance, 12 miss the limit of -48.5 dB with the fade in the kernel, and 159 with the crossfade of the slot (measured in a review).
 - A module of an unknown kind acts as none and counts one `UnknownModule` when it enters the slot.
 
-A slot takes 184 bytes with both states and the crossfade (measured on the host), of the 512 that Section 11 allows.
+A slot takes 464 bytes with both states and the crossfade (measured on the host), of the 512 that Section 11 allows. The EQ is the largest insert.
 
-`just device-cost` estimates these costs of the slots in the slowest block, by the calibrated value at `opt-level = 3`. The input is noise, and every parameter that a modulator can move changes in each tick:
+`just device-cost` estimates these costs of the slots in one block, by the calibrated value at `opt-level = 3`. One slot holds the insert, and the other two are empty. The input is noise. "Still" means that no parameter moves, and "moving" that every parameter that a modulator can move changes in each tick:
 
-| Case | Slots | Slots and modulation |
+| Insert | Slots, still | Slots, moving | Slots and modulation, still | Slots and modulation, moving |
+| --- | --- | --- | --- | --- |
+| None | 1,960 | - | 12,033 | - |
+| Filter | 10,414 | 12,698 | 20,487 | 23,973 |
+| Distortion | 16,173 | 17,317 | 26,246 | 28,472 |
+| EQ | 26,254 | 41,216 | 36,327 | 55,835 |
+| Compressor | 11,016 | 11,011 | 21,089 | 23,786 |
+| Gate | 7,936 | 7,933 | 18,009 | 20,428 |
+| Ring modulator | 8,736 | 10,594 | 18,809 | 21,697 |
+
+The costs add up: distortion, compressor, and EQ need 49,607 still and 65,846 moving, and three EQs 74,842 and 119,728. Section 5.6 of `docs/design/benchmark.md` says which mixes fit into a song.
+
+- EQ: a moving parameter of any band makes the kernel compute all four bands again, five times in each tick. A filter that follows an envelope is therefore cheaper as a `Filter` than as a band of the EQ.
+- Compressor and gate: a moving parameter costs nothing in the kernel, because both compute their settings in each tick in any case.
+- Quiet input: a distortion takes 2,400 more, because it uses another path when the driven input changes by less than 0.01 from one frame to the next. A gate takes 400 more, and the others the same.
+
+A change of the insert runs the old and the new one for 256 frames. These figures are for the block in which the change begins, with the creation of the new kernel:
+
+| Change | Slots | Slots and modulation |
 | --- | --- | --- |
-| Three slots without an insert | 1,438 | 11,542 |
-| One distortion | 16,792 | 27,978 |
-| One distortion with quiet input | 20,422 | 31,608 |
-| One filter | 12,176 | 23,482 |
-| One filter whose `Type` changes | 22,561 | 33,931 |
-| Distortion, filter, and distortion | 46,500 | 59,582 |
-| The same with quiet input | 50,277 | 63,359 |
-| One slot that changes between the distortion and the filter | 34,847 | 53,787 |
-| Three slots that change at once | 103,913 | 127,010 |
-| The same with quiet input | 111,709 | 134,806 |
+| One slot, from none to the filter | 21,480 | 37,928 |
+| One slot, from the filter to the distortion | 34,870 | 51,694 |
+| One slot, from the distortion to the EQ | 52,149 | 69,032 |
+| One slot, from the EQ to the compressor | 44,893 | 63,102 |
+| One slot, from the compressor to the gate | 27,167 | 44,844 |
+| One slot, from the gate to the ring modulator | 24,704 | 41,940 |
+| Three slots at once, from three EQs to EQ, filter, and compressor | 128,038 | 162,897 |
 
-The case with three changes is the kernel `inserts`. The others come from trials with other modules or a quieter input in it, and the creation of the new kernels is part of each case. The modulation of a case with new modules is dearer, because the patch changes too. The cases without a new module leave out the first block. In every case, the slots and the modulation need the most in the same block. A change of one slot therefore adds about 18,000 cycles to the slots for the length of a fade, and one of all three about 57,000 (calculated).
+The modulation is dearer in such a block, because the patch changes too. The other figures leave out this block. The kernel `inserts` changes three slots at once and takes 164,164 with the modulation in its slowest block. The other cases come from trials with other modules in it. A change of a filter's `Type` takes 10,400 more for the length of its fade (measured in an earlier build).
 
-Quiet input makes a distortion dearer, because it takes another path when the driven input changes by less than 0.01 from one frame to the next. The full load plays loud tracks. Section 5.5 of `docs/design/benchmark.md` lists the quiet passage as a trial beside the load, and an estimate of the worst case has to add it. The kernel uses at most 1,100 bytes of stack.
+Section 5.5 of `docs/design/benchmark.md` lists the quiet passage as a trial beside the load, and an estimate of the worst case has to add it. The kernel `inserts` uses at most 1,100 bytes of stack.
 
-An effect with a delay line, such as a comb filter, gets a fixed buffer per slot (Section 6.3 of `docs/design/architecture.md`). Section 11 reserves its memory. The first version has no such buffer. Two inserts with a line cannot crossfade in one slot, because the slot has one line. The first such effect decides whether the old one then fades to the unchanged signal first. A sidechain (OD-9, OD-44) reads the output of another track, so it breaks the independence of the tracks. It will read the previous block of that track, so it is one block (2.9 ms) late.
+The tests turn each knob by one step of 1/128 under a sine of 55 Hz, and change every insert but the distortion into every other one under 40 and 55 Hz. The values are the loudest clicks in the measure of Section 12.1, whose limit is -48.5 dB (measured in simulation):
+
+| Event | Loudest click |
+| --- | --- |
+| Step of the EQ | -68.7 dB, for `Mid 2 freq` |
+| Step of the compressor | -59.4 dB, for `Makeup` |
+| Step of the gate, without an opening | -73.3 dB, for `Hold` |
+| Step of `Mix` of the ring modulator | -65.3 dB |
+| Step of the filter | -68.3 dB, for `Cutoff` |
+| Step of the distortion | -49.6 dB, for `Drive`, whose new overtones count too |
+| Change of the insert | -49.9 dB, from the ring modulator to the compressor |
+
+Some cases stay outside these tests:
+
+- The gate opens as fast as its attack asks for, and a fast attack clicks on a low tone: -30.0 dB at 1 ms, -43.6 dB at 10 ms, and -46.2 dB at 27 ms. The shortest release gives -57.9 dB. The default of 1 ms lets the start of a drum hit through.
+- An EQ that raises the treble of a sound also raises the click of a change to it. With a high shelf of 7 dB from 100 Hz and a ring modulator that turns the sound upside down before the change, the click reaches -45.3 dB.
+- A step of a level out of silence, to -60 dB, has no sound to compare it with.
+- A step of the ring modulator's frequency keeps the phase of the sine, so the sound has no jump.
+
+The EQ clicked at up to -38.8 dB for a step of `High gain` before its bands took over their state from one group of 8 frames to the next (Section 3.2 of `docs/design/benchmark.md`).
+
+An effect with a delay line, such as a comb filter, gets a fixed buffer per slot (Section 6.3 of `docs/design/architecture.md`). Section 11 reserves its memory. The first version has no such buffer. Two inserts with a line cannot crossfade in one slot, because the slot has one line. The first such effect decides whether the old one then fades to the unchanged signal first.
+
+A sidechain (OD-9, OD-44) reads the output of another track, so it breaks the independence of the tracks. It will read the previous block of that track, so it is one block (2.9 ms) late. It does not exist yet, and these places are ready for it:
+
+- Format: the parameter `Source` gets number 7 in the compressor and 6 in the gate, with the own track as its first choice. A project that was saved before has no value for it and takes the default, so the format keeps its version (Section 3.3 of `docs/design/project-format.md`).
+- Slot: `InsertSlot::process` gets the `TickContext` in each tick, also while an insert leaves. The context will lend the blocks of the other tracks.
+- Kernels: `Compressor` and `Gate` share the type `Follower` of `vave-dsp`. It finds the peak of a frame in one function and applies the gain in another one. A variant of `process` with a second pair of slices for the peaks changes neither the state nor the parameters.
 
 An envelope follower is only one tick late when it follows its own track, because that track has just rendered the tick before (Section 5 of `docs/design/modulation.md`). Another track may run later or on the other core, so only its previous block is sure to be complete. A follower of another track is therefore one block late too.
 
@@ -1377,7 +1445,7 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 | --- | --- | --- |
 | `TrackModulation` | 6,144 | 5,732 with 4 voices (Section 6 of `docs/design/modulation.md`) |
 | Two instruments | 5,632 | 2 x 2,816. The kit is the largest one, as calculated below. |
-| Three insert slots, two states each | 1,536 | 6 x 256. The EQ, the largest kernel, has 160. |
+| Three insert slots, two states each | 1,536 | 6 x 256. The EQ, the largest kernel, has 200. |
 | Output block with the send levels | 1,088 | 2 x 128 x 4, and 2 levels per tick |
 | Parameter indices of the inserts and the channel, and report | 512 | 2 bytes for each number, up to the largest one of a module. An instrument holds its own indices. |
 | Reserved for the delay lines of inserts | 9,216 | 768 stereo frames of 16 bits, or 17 ms, in each of 3 slots |
@@ -1447,7 +1515,7 @@ The click test of Section 12.2 cannot use this limit for every event, because th
 | Event | Limit for 40 and 55 Hz |
 | --- | --- |
 | Fade with `FadeOut`: a replaced chop, the end of a chop, a mute, and a change of the instrument | -54.5 dB |
-| Crossfade of an insert slot, and a new output of `Filter`, with the filter of Section 5.3 | -48.5 dB |
+| Crossfade of an insert slot, and a new output of `Filter`, with the filter of Section 5.3. Also a step of 1/128 of any parameter of an insert. | -48.5 dB |
 | Release, and a takeover by a quieter note with a sustain level of 1 or a decay of at least 30 ms | -44.5 dB |
 | Release while a chop already fades out before its end, or up to 64 frames before that fade | -43.5 dB |
 
@@ -1475,13 +1543,14 @@ The tests drive the engine with a real `Sequencer`, because only `vave-seq` can 
 - Sampler: each chop starts at its exact sample, plays nothing from its end on at any speed and with any movement of the pitch, and falls silent at most one tick and the rounding of the fade before its end. A changed chop changes no other and no sounding one. Samples after the end change no bit of the output, and a chop gives the same bits as a recording that ends at the same sample. With `Follow tempo`, a recording lasts its bars to within 0.1% at 60, 120, and 180 BPM.
 - Waveforms: each column holds the lowest and the highest of its samples, as the decoder plays them, from a whole break down to one sample for each column.
 - Mixer: every combination of mute and solo gives the tracks that Section 8.2.1 names, on the master and in both sends. A turned level of the mix does not click, and the levels of both effects and the decay act after the first block. A send that is not finite is gone after the next tick. A throw raises only its own send, and both effects ring on after a mute and a solo. The delay repeats at each note length at 20, 120, 173, and 300 beats per minute, to within 2 frames, and a steady tempo leaves its time at rest.
+- Inserts: each one gives the bits of its kernel while all its parameters jump, and the tests of `vave-dsp` compare the kernels with models of 64 bits. Silence stays exactly silent at any setting. No step of a knob clicks, apart from the opening of the gate, and no change from one insert to another does (Section 8.1).
 - Output block: a block with a NaN or an infinity at any place becomes silent and is counted.
 - Limiter: for random input up to the largest `f32`, with random changes of the mixer and of the tempo, every sample stays within the ceiling. `vave-dsp` tests the kernel with NaN and infinities.
 - Changes: random patches, modules, and mixer changes in every block for 60 s keep the output finite, and a refused change is counted. After a change to another instrument, no note of the new one is lost, apart from those that Section 5 drops. After a `load` with the same instrument, no voice goes on, and each one that sounded ends.
 - Overload: the plan keeps the budget of each core at every pressure, also while notes start in every tick, unless only one new note on each track is left. Its order equals that of a plain model for random notes, and `song-busy` with a usual patch ends no voice. The protected voice of a track goes last, also when it is released. If the new notes alone exceed the budget, each track still starts one. A repeated hit in a kit that fits ends no voice of another track. After one spike, the pressure is 0 again within a second for each level, also in a song that fills the budget.
 - Extremes (TEST-16, TEST-18): silence, all parameters at their ends, truncated recordings, and a step index above 88 cause no panic.
 
-`vave-kernels` gets one kernel for each instrument and one for a song on 4 tracks, which play for 2 s with changes of modules. The kernels `synthesizer` and `sampler` exist. Each plays 8 blocks and changes no module. The kernel `inserts` runs three slots for 16 blocks and changes all of them at once. The kernel `waveform` checks the columns of Section 4.2.5, and the kernel `mixer` the channels and the mixer (Section 8.2.3). `just check-device-dsp` compares their digests with target code. The song kernel then replaces the hand-made tracks of the full load in the benchmark, so that `just device-cost` estimates the code that will ship. Until then, both exist.
+`vave-kernels` gets one kernel for each instrument and one for a song on 4 tracks, which play for 2 s with changes of modules. The kernels `synthesizer` and `sampler` exist. Each plays 8 blocks and changes no module. The kernel `inserts` runs three slots for 24 blocks with all six inserts and changes all slots at once. The kernel `waveform` checks the columns of Section 4.2.5, and the kernel `mixer` the channels and the mixer (Section 8.2.3). `just check-device-dsp` compares their digests with target code. The song kernel then replaces the hand-made tracks of the full load in the benchmark, so that `just device-cost` estimates the code that will ship. Until then, both exist.
 
 ### 12.3. Tests of the Noise Kernel
 

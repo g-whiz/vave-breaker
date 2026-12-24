@@ -39,7 +39,9 @@ All kernels are written from the cited descriptions, and no code is copied. The 
 | Filter | State-variable filter with trapezoidal integration, and low, band, and high outputs [SVF] | 72 bytes | Stereo |
 | Distortion | Soft clip x - 4x^3/27 up to x = 1.5, and 1 beyond, with first-order antiderivative antialiasing [ADAA]. Below an input step of 0.01 it uses the curve at the midpoint. | 48 bytes | Stereo |
 | Compressor | Feedforward, with a soft knee and smoothing in decibels [COMP]. The channels share one gain, computed every 8 frames and ramped. | 64 bytes | Stereo |
-| EQ | Low shelf, two peaks, and high shelf, as biquads with the responses of [COOKBOOK]. They use sums of its coefficients, because the rounded coefficients miss the limit of Section 3.3 at 40 Hz. | 160 bytes | Stereo |
+| EQ | Low shelf, two peaks, and high shelf, as biquads with the responses of [COOKBOOK]. They use sums of its coefficients, because the rounded coefficients miss the limit of Section 3.3 at 40 Hz. | 200 bytes | Stereo |
+| Gate | Opens at a peak of the louder channel, and closes 6 dB below the threshold after a hold time. The channels share one gain, which follows an exponential curve, computed every 8 frames and ramped. | 64 bytes | Stereo |
+| Ring modulator | Product of the signal and a sine from `sine` of `vave-dsp`, mixed with the signal | 32 bytes | Stereo |
 | Delay | 16-bit line at half the rate, with a half-band filter, interpolation from 8 points, and feedback | 128 bytes | Stereo, plus `line: &mut [i16]` |
 | Reverb | Four all-pass diffusers into a recirculating tank [PLATE], 16-bit at half the rate | 256 bytes, and at most 32 KiB lent | As the delay |
 | Decoder | 4-bit mono IMA ADPCM [IMA] in 256-byte blocks of 505 samples [RIFF], with linear interpolation | 32 bytes | `render(&mut self, data: &[u8], output: &mut [f32]) -> Result<(), DecodeError>` |
@@ -52,6 +54,8 @@ All kernels are written from the cited descriptions, and no code is copied. The 
 | Modulation | `TrackModulation` of the crate `vave-mod` | `docs/design/modulation.md` | The same |
 
 The filter computes its coefficients for groups of 8 frames, and only while a parameter moves. An output that does not change has a loop of its own, which leaves out the mix of the three outputs. `process_mono` filters one channel, so a voice pays for one channel only.
+
+The EQ computes its coefficients for groups of 8 frames, and only while a band moves. The state of a band holds a part of its output, so under new coefficients it no longer fits the input. At the start of each group, the EQ changes the state to the one that a constant input and output would leave, which a low tone nearly has. A step of 1/128 of a parameter under a tone of 40 Hz then puts at most -72 dB above 500 Hz, and -45 dB without this (measured on the host, for one band of 12 dB). It costs 4,400 cycles per audio block while the bands move, and nothing at rest.
 
 The FM pair rounds its phase shift to 1/2,097,152 of a turn, which moves the phase by at most 0.0000015 radians (calculated). The error of `sine` stays below 0.000001. At an index of 10, the pair is within 0.00002 of its equation without feedback, and within 0.00006 at a feedback of 0.5. At a feedback of 1, the modulator amplifies its own rounding. The root mean square of the error is then at most -85 dB relative to the tone for modulators from 20 Hz up, and single samples reach -68 dB. For modulators down to 2.5 Hz it is at most -80 dB (measured on the host, with a feedback of 1 and an index of 10).
 
@@ -84,8 +88,10 @@ The test profile optimizes `vave-dsp`, because some tests run minutes of sound. 
 | Oscillator | Saw near 1,000 Hz: harmonics up to 5 kHz within 0.5 dB of 1/n, and aliases below the fundamental by at least 60 dB up to 5 kHz and 50 dB up to 10 kHz (calculated from the sinc^2 response of the correction) |
 | Filter | Within 0.1 dB of the analytic response above -60 dB, from 20 Hz to 18 kHz, for cutoffs of 100 Hz, 1 kHz, and 8 kHz and Q of 0.5, 2, and 20. For a 440 Hz sine and a cutoff that moves on every control tick, everything from 2 kHz up is at least 60 dB below the sine. |
 | Distortion | A small signal keeps its level to 0.1 dB up to 1 kHz. Above, the antialiasing takes treble away: 0.6 dB at 5 kHz and 2.4 dB at 10 kHz, each to 0.1 dB. For a 1,245 Hz sine at 20 dB of drive, the aliases below 10 kHz have at least 10 dB less power than with the plain curve. |
-| Compressor | Within 0.1 dB of the static curve of [COMP] for constant inputs from -60 to 0 dBFS, and attack and release times within 5%. The limit applies to the time constant. The gain follows in groups of 8 frames, which may add up to 7 frames (0.16 ms, calculated). |
-| EQ | Within 0.1 dB of the analytic response from 20 Hz to 18 kHz, for bands from 40 Hz, Q up to 4, and gains of -18, 0, and 18 dB |
+| Compressor | Within 0.1 dB of the static curve of [COMP] for constant inputs from -60 to 0 dBFS, and attack and release times within 5%. The limit applies to the time constant. The gain follows in groups of 8 frames, which may add up to 7 frames (0.16 ms, calculated). With jumping settings, within 0.00002 of a model of 64 bits. |
+| EQ | Within 0.1 dB of the analytic response from 20 Hz to 18 kHz, for bands from 40 Hz, Q up to 4, and gains of -18, 0, and 18 dB. For steps of 1/128 of a band under a full tone of 40 Hz, everything from 500 Hz up is below -62 dB, apart from the gain of the low shelf, which changes the level of the tone itself. |
+| Gate | Within 0.00002 of a model of 64 bits, for noise whose level and settings jump. Attack, hold, and release times within 5%, with up to 16 frames for the groups. Silence stays exactly silent. |
+| Ring modulator | Within 0.0001 of the formula in 64 bits over 256 frames, with a change of both parameters. Silence stays exactly silent. |
 | Delay, reverb | An impulse returns from the delay at the set frame. A repeat at any time, also between two frames, loses at most 1 dB at 8 kHz. For a 1 kHz sine at -6, -26, and -40 dBFS, the level after 30 repeats at a feedback of 0.9 is within 5% of the set fall in decibels, and the decay time of the reverb is within 20% of the setting. After 60 s of noise at the longest decay, the output is finite and then falls to exactly 0. |
 | Decoder | Equal to `audio-codec-algorithms`. At least 20 dB signal-to-noise ratio for an encoded 1 kHz sine at -6 dBFS. Truncated data and a step index above 88 return an error. |
 | FM pair | Carrier and five sidebands within 0.1 dB of the Bessel functions for indices 0.5, 2, and 5, above -60 dB |
@@ -123,6 +129,8 @@ The constructor `new` takes the parameters in the order of this table. A functio
 | `distortion` | `Distortion` | `Drive` |
 | `compressor` | `Compressor` | `Threshold`, `Ratio`, `Knee`, `Attack`, `Release`, `Makeup` |
 | `eq` | `Eq` | `Shelf` (low), `Peak`, `Peak`, `Shelf` (high) |
+| `gate` | `Gate` | `Threshold`, `Floor`, `Attack`, `Hold`, `Release` |
+| `ring_modulator` | `RingModulator` | `Frequency`, `Mix` |
 | `delay` | `Delay` | `Time`, `Feedback` |
 | `reverb` | `Reverb` | `Decay` |
 | `decoder` | `Decoder` | `Speed` |
@@ -601,23 +609,23 @@ These sums show what to expect. They are calculated from separate kernels at 3, 
 
 | Part | Cycles | From |
 | --- | --- | --- |
-| Synthesizer track | 232 | Kernel `synthesizer`: 55 for the modulation and 115 for the voices |
-| The same with a usual patch | 193 | Kernel `synthesizer-plain`: 33 and 98 |
-| Drum track | 230 | `load-track-drums`: 55 for the modulation and 112 for the hits |
-| Break track | 158 | Kernel `sampler`: 49 for the modulation and 47 for the chop |
+| Synthesizer track | 237 | Kernel `synthesizer`: 55 for the modulation and 115 for the voices |
+| The same with a usual patch, whose inserts rest | 193 | Kernel `synthesizer-plain`: 33 and 98 |
+| Drum track | 235 | `load-track-drums`: 55 for the modulation and 112 for the hits |
+| Break track | 163 | Kernel `sampler`: 49 for the modulation and 47 for the chop |
 | Sum of the tracks | 41 | Kernel `mixer` |
 | Delay send | 55 | Kernel `mixer` |
 | Reverb send | 90 | Kernel `mixer` |
 | Master level and safety limiter | 11 | Kernel `mixer` |
 | EQ and compressor of the master chain | 28 | `load` |
 
-- Each track includes 57 for the three hand-made inserts of the load, and 5 for the real level, pan, and level meter from the kernel `mixer`.
-- The instruments use their slowest block, with the modulation of the same block. The slowest block of the sampler is the first one of a new patch. The block in which a chop replaces another one takes 31 for the modulation and 61 for both chops, which is 4 less in all. If the largest values of both parts met in one block, a break track would take 172.
+- Each track includes 62 for the three hand-made inserts of the load, whose parameters move, or 57 for those of the usual patch, and 5 for the real level, pan, and level meter from the kernel `mixer`.
+- The instruments use their slowest block, with the modulation of the same block. The slowest block of the sampler is the first one of a new patch. The block in which a chop replaces another one takes 31 for the modulation and 61 for both chops, which is 4 less in all. If the largest values of both parts met in one block, a break track would take 177.
 - The figures of the kernel `mixer` are the largest ones of each stage in any block, so their sum is an upper limit. Section 8.2.3 of `docs/design/engine.md` lists them.
 - The kernel `synthesizer-plain` has no connection to the inserts. A usual patch that has some costs more than the table says.
 - The drum track counts the hand-made hits, which cost about as much as the dearest mixture under the proposed limit for drum models.
 
-A break track costs 74 less than a synthesizer track, and a drum track 3 less. The load with 2 drum tracks, 1 break track, and 1 synthesizer track is therefore no longer the slowest one. A load with 4 synthesizer tracks needs 1,154, and one with 2 drum tracks and 2 synthesizer tracks 1,148. The difference is smaller than the error of the estimate, so both count as the slowest load.
+A break track costs 74 less than a synthesizer track, and a drum track 3 less. The load with 2 drum tracks, 1 break track, and 1 synthesizer track is therefore no longer the slowest one. A load with 4 synthesizer tracks needs 1,174, and one with 2 drum tracks and 2 synthesizer tracks 1,168. The difference is smaller than the error of the estimate, so both count as the slowest load.
 
 #### Cases
 
@@ -638,26 +646,55 @@ CPU1 may use 742 and CPU0 371. CPU0 renders its tracks first, and CPU1 its own a
 
 | Load | Division | CPU0 | CPU1 | Both | Left on CPU0 | Left on CPU1 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `song-breaks` | A: 2 whole tracks on CPU0 | 390 | 684 | 1,074 | -31 | 38 |
-| `song-breaks` | B: as A, but CPU1 runs the last insert and the channel of one CPU0 track | 350 | 725 | 1,074 | 11 | -4 |
-| `song-busy`, with every parameter moving | A | 365 | 681 | 1,046 | -5 | 41 |
+| `song-breaks` | A: 2 whole tracks on CPU0 | 400 | 694 | 1,094 | -41 | 27 |
+| `song-breaks` | B: as A, but CPU1 runs the last insert and the channel of one CPU0 track | 355 | 739 | 1,094 | 5 | -19 |
+| `song-busy`, with every parameter moving | A | 375 | 691 | 1,066 | -15 | 30 |
 | `song-busy`, with a usual patch | A | 325 | 642 | 967 | 36 | 81 |
-| `song-slowest` | A | 464 | 684 | 1,148 | -107 | 38 |
-| `song-slowest` | B, for both CPU0 tracks | 383 | 765 | 1,148 | -23 | -46 |
-| `song-synthesizers` | A | 464 | 689 | 1,154 | -107 | 32 |
-| `song-slowest`, with a control tick of 64 frames (OD-51) | A | 409 | 629 | 1,038 | -50 | 95 |
-| `song-slowest`, with a control tick of 64 frames (OD-51) | B, for both CPU0 tracks | 328 | 710 | 1,038 | 33 | 11 |
+| `song-slowest` | A | 474 | 694 | 1,168 | -117 | 27 |
+| `song-slowest` | B, for both CPU0 tracks | 384 | 784 | 1,168 | -25 | -66 |
+| `song-synthesizers` | A | 474 | 699 | 1,174 | -117 | 22 |
+| `song-slowest`, with a control tick of 64 frames (OD-51) | A | 419 | 639 | 1,058 | -61 | 84 |
+| `song-slowest`, with a control tick of 64 frames (OD-51) | B, for both CPU0 tracks | 329 | 729 | 1,058 | 32 | -9 |
 
 The rows of `song-busy` take what the hand-made busy load saves against the slowest one: 6 on each core for the modulation, and 41% of the chop, which plays near its original speed.
 
-- `song-slowest` and `song-synthesizers` need more than the 1,114 of both cores. No division makes them fit without a cut. With the longer control tick, which is step 1 of Section 5.3, the sum fits. Division A then still leaves too little on CPU0. Division B leaves 11 on CPU1, where the work of CPU0 adds 36, so by these sums the longer tick is not enough either. Step 2, with 1 drum track, saves nothing here, because a synthesizer track costs as much as a drum track. The voices have to be cut, by step 3 or by the budget of Section 10.1 of `docs/design/engine.md`.
+- `song-slowest` and `song-synthesizers` need more than the 1,114 of both cores. No division makes them fit without a cut. With the longer control tick, which is step 1 of Section 5.3, the sum fits. Division A then still leaves too little on CPU0. Division B lacks 9 on CPU1, where the work of CPU0 adds 36 more, so by these sums the longer tick is not enough either. Step 2, with 1 drum track, saves nothing here, because a synthesizer track costs as much as a drum track. The voices have to be cut, by step 3 or by the budget of Section 10.1 of `docs/design/engine.md`.
 - `song-breaks` fits neither with A nor with B. B moves too much to CPU1.
-- `song-busy` with a usual patch fits with A, also with the work of the other core. With every parameter moving, CPU0 lacks 5, and 23 with the work of the other core.
-- B moves the EQ, which is the dearest insert, and the channel, which are 41 for each track. The insert needs the parameter values of all 4 ticks of the block, so CPU0 has to hand them over together with the sound. The engine then has two units of work for a track, and the rest of the track cannot run on CPU1 before CPU0 has finished it.
-- Sends on CPU0 were rejected. With the reverb there in place of one track, `song-breaks` gives sums of 322 and 752, so CPU1 exceeds its limit. The reverb can also start only after all tracks and their sum, and the time from the first track to the last frame is then about 787. A send that plays one block later would avoid the wait and add 2.9 ms to the effect, but not make the sum on CPU1 fit.
+- `song-busy` with a usual patch fits with A, also with the work of the other core. With every parameter moving, CPU0 lacks 15, and 33 with the work of the other core.
+- B moves the EQ, which is the dearest insert, and the channel, which are 45 for each track. The insert needs the parameter values of all 4 ticks of the block, so CPU0 has to hand them over together with the sound. The engine then has two units of work for a track, and the rest of the track cannot run on CPU1 before CPU0 has finished it.
+- Sends on CPU0 were rejected. With the reverb there in place of one track, `song-breaks` gives sums of 327 and 767, so CPU1 exceeds its limit. The reverb can also start only after all tracks and their sum, and the time from the first track to the last frame is then about 787. A send that plays one block later would avoid the wait and add 2.9 ms to the effect, but not make the sum on CPU1 fit.
 - A division by voices was rejected, because the cores would have to exchange data within each tick (Section 14.1 of `docs/design/engine.md`).
 
-Division A stays, and the first session on the unit measures how much CPU0 has left (Section 4 of `docs/design/roadmap.md`). The 371 are 40% of a block and an assumption. With 44% (408), A leaves 6 on CPU0 for `song-breaks` and 32 for `song-busy` with every parameter moving. The work of the other core takes 18, so `song-busy` then fits and `song-breaks` does not. It would need a little more than 45%. Division B is not planned, because it fits no load that A does not fit.
+Division A stays, and the first session on the unit measures how much CPU0 has left (Section 4 of `docs/design/roadmap.md`). The 371 are 40% of a block and an assumption. With 44% (408), A lacks 4 on CPU0 for `song-breaks` and leaves 22 for `song-busy` with every parameter moving. The work of the other core takes 18, so `song-busy` then fits and `song-breaks` does not. It would need about 46.5%. Division B is not planned, because it fits no load that A does not fit.
+
+#### Which Inserts Fit
+
+This table answers for `song-busy` with division A which inserts all 4 tracks can have at once. All figures are thousands of cycles in each block, at 3. The cost is for the three slots of one track, by the table in Section 8.1 of `docs/design/engine.md`, with quiet input for the distortion. "Left" is what remains on each core after both of its tracks have these inserts, the 3% of Section 5.5, and the work of the other core. A negative number is over the limit (calculated from separate kernels):
+
+| Inserts of each track | Cost, still | Left on CPU0 | Left on CPU1 | Cost, moving | Left on CPU0 | Left on CPU1 |
+| --- | --- | --- | --- | --- | --- | --- |
+| None | 2 | 131 | 158 | 2 | 91 | 118 |
+| Filter, compressor, gate | 25 | 83 | 110 | 34 | 25 | 52 |
+| Distortion, compressor, gate | 34 | 66 | 93 | 41 | 10 | 37 |
+| Distortion, filter, compressor | 36 | 61 | 88 | 44 | 3 | 30 |
+| Three distortions | 52 | 29 | 56 | 58 | -26 | 1 |
+| EQ, ring modulator, gate | 39 | 55 | 82 | 64 | -37 | -10 |
+| EQ, filter, compressor | 44 | 45 | 72 | 69 | -48 | -21 |
+| EQ, distortion, compressor | 52 | 28 | 55 | 76 | -63 | -36 |
+| EQ and two distortions | 59 | 13 | 40 | 83 | -77 | -50 |
+| Two EQs and a compressor | 60 | 13 | 40 | 101 | -114 | -87 |
+| Two EQs and a distortion | 67 | -3 | 24 | 108 | -129 | -102 |
+| Three EQs | 75 | -19 | 8 | 133 | -180 | -153 |
+
+"Still" is the usual patch, in which no parameter of an insert moves. "Moving" is the case in which every parameter of the synthesizer, the mixer, and all inserts moves in each tick, which no real patch does.
+
+- Inserts at rest: 54 of the 56 mixes fit on both cores. Only three EQs, and two EQs with a distortion, are too much for CPU0.
+- Everything moving: on CPU0, each mix without an EQ and with at most one distortion fits, and no mix with an EQ does.
+- The EQ decides. At rest it costs 1.7 to 4.1 times as much as another insert, and moving 2.7 to 5.2 times.
+- An EQ whose bands move costs 19 to 20 more than one at rest, so each of them takes 20 from the core of its track.
+- The tracks of one core share what is left. A track with fewer inserts leaves its rest to the other one.
+
+What is left also has to pay for the sequencer, the reads from flash, and the cache misses, which are not in these figures (Section 5.5). A mix that leaves little is therefore not safe, and only the unit can show where the limit is. A type that changes adds the cost of the old insert for 2 blocks (Section 8.1 of `docs/design/engine.md`).
 
 ## 6. What Each Level Shows
 
