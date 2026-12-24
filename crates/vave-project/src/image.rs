@@ -150,7 +150,8 @@ impl<'a> StoredCopy<'a> {
 /// bytes, which no project with the modules of a [`Catalogue`] does.
 ///
 /// The result `true` does not mean that the copy loads. A [`Project`] can hold
-/// things that the reader refuses, such as a module outside the catalogue. Only [`StoredCopy::check`] shows whether a copy loads.
+/// things that the reader refuses, such as a module outside the catalogue. Only
+/// [`StoredCopy::check`] shows whether a copy loads.
 ///
 /// # Examples
 ///
