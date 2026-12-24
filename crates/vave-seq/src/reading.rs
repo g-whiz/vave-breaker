@@ -7,6 +7,10 @@ use crate::{
 
 const _: () = assert!(size_of::<Reader>() == 144);
 
+/// The largest number of pulses by which a note can come before its step, so that no
+/// early note of a new clip has passed whatever length its steps get.
+const EARLIEST: u32 = StepLength::Quarter.pulses() as u32 / 2;
+
 /// Reads the notes of a clip that plays, each at its own time.
 ///
 /// The notes of a step lie less than a step apart around it, from half a step
@@ -49,7 +53,7 @@ impl Reader {
         self.settings = playing.settings;
         self.swing = playing.swing;
         self.step = Step::first(playing.origin);
-        self.first = playing.origin.minus(self.half_step());
+        self.first = playing.origin.minus(EARLIEST);
         self.read(clip);
     }
 
@@ -100,8 +104,7 @@ impl Reader {
             self.step = self.step.next(self.settings);
             self.read(clip);
         }
-        let is_replaced = launch
-            .is_some_and(|launch| self.swing.apply(self.step.start).pulses_since(launch) >= 0);
+        let is_replaced = launch.is_some_and(|launch| self.step_time().pulses_since(launch) >= 0);
         (self.next().is_some() && self.is_due(now) && !is_replaced).then_some(self.step)
     }
 
@@ -117,6 +120,11 @@ impl Reader {
             self.set_due();
         }
         Some((note, time))
+    }
+
+    /// Returns the time, with swing, of the step whose notes wait.
+    pub(crate) fn step_time(&self) -> SongTime {
+        self.swing.apply(self.step.start)
     }
 
     /// Returns whether the next note, or else the next step to read, lies exactly at

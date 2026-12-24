@@ -92,9 +92,29 @@ pub(crate) struct Shared<'a> {
     pub(crate) start: SongTime,
     pub(crate) swing: Swing,
     pub(crate) mode: (Key, Mode),
+    /// The key and the mode that wait for their time.
+    pub(crate) waiting_mode: Option<WaitingMode>,
     pub(crate) fill: Fill,
     pub(crate) refresh: LaneRefresh,
     pub(crate) is_running: bool,
+}
+
+impl Shared<'_> {
+    /// Returns the key and the mode for the notes of a step that begins at `time`,
+    /// which may play before it.
+    fn mode_at(&self, time: SongTime) -> (Key, Mode) {
+        self.waiting_mode
+            .filter(|waiting| time.pulses_since(waiting.time) >= 0)
+            .map_or(self.mode, |waiting| waiting.mode)
+    }
+}
+
+/// The key and the mode of a scene that wait for their time.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WaitingMode {
+    pub(crate) time: SongTime,
+    pub(crate) mode: (Key, Mode),
+    pub(crate) scene: SceneIndex,
 }
 
 /// A pulse and its place in the block.
@@ -322,7 +342,8 @@ impl Track {
             }
             &mut self.apart
         };
-        let effects = effects.effects(context.patch, context.shared.mode);
+        let mode = context.shared.mode_at(self.reader.step_time());
+        let effects = effects.effects(context.patch, mode);
         let seed = context.shared.song.seed();
         while let Some((note, time)) = self.reader.take(pulse.time) {
             if !step.plays(note, id, seed, context.shared.fill) {

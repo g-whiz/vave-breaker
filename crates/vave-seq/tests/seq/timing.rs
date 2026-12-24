@@ -3,9 +3,9 @@ use std::collections::{HashMap, HashSet};
 use vave_mod::{Interpolation, Norm, hash};
 use vave_seq::{
     BLOCK_FRAMES, Balance, Chance, ClipId, ClipSettings, ClipStep, ClipSwing, Command, Condition,
-    Edit, FineOffset, LaneSettings, LaunchQuantization, Level, Note, NoteLength, NoteNumber,
-    NoteSource, PassCycle, PhantomStep, Pitch, PreviousNote, RepeatLevel, Repeats, StepCount,
-    StepLength, Swing, SwingGrid, Tempo,
+    Degree, Edit, FineOffset, Key, LaneSettings, LaunchQuantization, Level, Mode, Note, NoteLength,
+    NoteNumber, NoteSource, PassCycle, PhantomStep, Pitch, PreviousNote, RepeatLevel, Repeats,
+    SceneIndex, StepCount, StepLength, Swing, SwingGrid, Tempo,
 };
 
 use crate::{
@@ -452,12 +452,13 @@ fn notes_between(run: &Run<'_>, first: i64, (from, until): (i64, i64)) -> Vec<(i
             let pulse = run.rhythm.swung(time).max(run.origin);
             let is_heard = time >= first && (from..until).contains(&pulse);
             if i64::from(note.step().number()) == place && is_heard {
-                played.push((pulse, number(*note)));
+                played.push((pulse, step, number(*note)));
             }
         }
     }
     played.sort_unstable();
-    played
+    let played = played.into_iter();
+    played.map(|(pulse, _, number)| (pulse, number)).collect()
 }
 
 /// Changes the length of the steps and the swing once, soon after a launch inside a
@@ -540,6 +541,41 @@ fn change_grid(seed: u32) {
 #[test]
 fn a_new_step_length_goes_on_with_the_notes_that_have_not_passed() {
     (0..400).for_each(change_grid);
+}
+
+#[test]
+#[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
+fn many_new_step_lengths_go_on_with_the_notes_that_have_not_passed() {
+    (0..60_000).for_each(change_grid);
+}
+
+#[test]
+fn an_early_note_on_the_first_step_plays_after_a_change_to_longer_steps() {
+    let id = ClipId::new(track(0), clip(0));
+    let settings =
+        |length| ClipSettings::new(StepCount::new(16).unwrap(), length, ClipSwing::Follows);
+    let swing = |share| Command::Swing(Swing::new(SwingGrid::Eighth, share).unwrap());
+    let mut stage = Stage::new();
+    stage.edit(Edit::Settings(
+        id,
+        settings(StepLength::ThirtySecondTriplet),
+    ));
+    stage.add_notes(0, 0, [note(0, 1, 60).with_micro_timing(-32)]);
+    let off = Command::Quantization(LaunchQuantization::Off);
+    for command in [swing(75), off, Command::Start] {
+        stage.sequencer.command(command);
+    }
+    let launched = blocks_until(440);
+    stage.blocks(launched);
+    let origin = next_pulse(launched, Tempo::new(12_000).unwrap());
+    stage.launch(0, 0);
+    let [before, ..] = stage.block();
+    assert_eq!(before.numbers(), []);
+
+    stage.edit(Edit::Settings(id, settings(StepLength::Quarter)));
+    let [after, ..] = stage.blocks(200);
+    let time = (origin - 120) * 3 / 2;
+    assert_eq!(after.notes(), [(frame_of(time), 60)]);
 }
 
 /// Returns the first frame at or after a pulse at 120 BPM.
@@ -859,18 +895,22 @@ fn only_the_first_repeat_glides_and_the_next_note_glides_from_the_last() {
 
 #[test]
 fn a_chord_that_replaces_a_repeat_glides_with_all_its_notes() {
-    let mut stage = four_steps([
-        note(1, 480, 60).with_repeats(repeated(2)),
-        note(2, 60, 40),
-        note(2, 60, 60),
-    ]);
-    stage.play(1);
-    let [played, ..] = stage.blocks(blocks_until(600));
-    let glides = played.starts.iter().map(|(_, start)| {
-        let from = start.glide().map(|glide| glide.from().tenths() / 1_000);
-        (start.number().number(), from)
-    });
-    assert!(glides.eq([(60, None), (40, Some(60)), (60, Some(60))]));
+    for (count, step) in [(2, 2), (3, 3)] {
+        let mut stage = four_steps([
+            note(1, 720, 60).with_repeats(repeated(3)),
+            note(step, 60, 40),
+            note(step, 60, 60),
+        ]);
+        stage.play(1);
+        let [played, ..] = stage.blocks(blocks_until(840));
+        let glides = played.starts.iter().skip(count - 1).map(|(_, start)| {
+            let from = start.glide();
+            let from = from.map(|glide| (glide.from().tenths() / 1_000, glide.previous()));
+            (start.number().number(), from)
+        });
+        let from = Some((60, PreviousNote::Connected));
+        assert!(glides.eq([(40, from), (60, from)]), "step {step}");
+    }
 }
 
 #[test]
@@ -965,7 +1005,7 @@ fn an_edit_moves_a_note_until_its_time_has_come() {
 #[test]
 fn an_early_note_takes_the_key_that_its_step_locks() {
     let mut stage = Stage::new();
-    let degree = Pitch::Degree(vave_seq::Degree::new(0).unwrap());
+    let degree = Pitch::Degree(Degree::new(0).unwrap());
     let early = Note::new(
         ClipStep::new(2).unwrap(),
         NoteLength::new(20).unwrap(),
@@ -995,6 +1035,36 @@ fn an_early_note_takes_the_key_that_its_step_locks() {
     let [played, ..] = stage.blocks(blocks_until(600));
     let expected = [(frame_of(240), 60), (frame_of(420), 65)];
     assert_eq!(played.notes(), expected);
+}
+
+#[test]
+fn an_early_note_takes_the_key_that_a_scene_sets_at_its_step() {
+    let degree = Pitch::Degree(Degree::new(0).unwrap());
+    let on = |step: u8, timing| {
+        let step = ClipStep::new(step).unwrap();
+        Note::new(step, NoteLength::new(20).unwrap(), degree).with_micro_timing(timing)
+    };
+    let play = |takes_back: bool| {
+        let mut stage = four_steps([on(0, -64), on(1, 0), on(2, -64), on(3, 64)]);
+        let scene = SceneIndex::new(0).unwrap();
+        let major = (Key::new(5).unwrap(), Mode::Major);
+        stage.edit(Edit::SceneMode(scene, Some(major)));
+        stage.play(1);
+        let [mut played, ..] = stage.block();
+        stage.press(0, NoteSource::Key(0), 60, 0).unwrap();
+        let quarter = Command::Quantization(LaunchQuantization::Quarter);
+        stage.sequencer.command(quarter);
+        let scene = Command::Scene(scene, *stage.song.scene(scene));
+        stage.sequencer.command(scene);
+        if takes_back {
+            stage.sequencer.command(Command::CancelScene);
+        }
+        let [more, ..] = stage.blocks(blocks_until(1_300) - 1);
+        played.starts.extend(more.starts);
+        played.numbers()
+    };
+    assert_eq!(play(false), [60, 60, 60, 60, 60, 65, 65]);
+    assert_eq!(play(true), [60; 7]);
 }
 
 #[test]

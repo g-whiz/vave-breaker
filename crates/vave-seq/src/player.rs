@@ -8,7 +8,7 @@ use crate::{
     output::TrackOutput,
     playing::Fill,
     status::{Status, TrackStatus},
-    track::{Context, LaneRefresh, Pulse, Shared, Track, Waiting},
+    track::{Context, LaneRefresh, Pulse, Shared, Track, Waiting, WaitingMode},
 };
 
 /// The multiple of a time in the song for which a launch waits.
@@ -334,6 +334,7 @@ impl Sequencer {
                 start: self.time,
                 swing: self.swing,
                 mode: self.mode,
+                waiting_mode: self.waiting_mode,
                 fill: self.fill,
                 refresh: core::mem::replace(&mut self.refresh, LaneRefresh::NONE),
                 is_running: self.is_running,
@@ -582,14 +583,6 @@ impl Sequencer {
             track.play_pulse(&context, pulse, output);
         }
     }
-}
-
-/// The key and the mode of a scene that wait for their time.
-#[derive(Clone, Copy, Debug)]
-struct WaitingMode {
-    time: SongTime,
-    mode: (Key, Mode),
-    scene: SceneIndex,
 }
 
 /// The progress of [`Sequencer::next_block`].

@@ -49,7 +49,7 @@ This keeps the order of all times. It applies to steps, ends of sequenced notes,
 
 A clip that is launched in the middle of a swung pair starts its first step late. Until then, its lanes play the end of a pass that would have come before it, and this design accepts that.
 
-A change of the swing moves only the steps that have not played, so each step still plays exactly once and in its order. A step whose new time has already passed plays at the next pulse. After a change of the step length, the clip goes on with the first step of the new grid that lies neither before the next pulse nor before a step that has played.
+A change of the swing moves only the steps and the notes that have not played, so each still plays exactly once and in its order. One whose new time has already passed plays at the next pulse. After a change of the step length, Section 4.1 says which notes still play, and the steps go on with the first step of the new grid that lies neither before the next pulse nor before a step that has played.
 
 Times relative to an origin are signed, because a segment can begin before position 0. The pairs continue in the same way below 0.
 
@@ -176,8 +176,9 @@ A note has a time without swing, which is the start of its step plus m x L / 256
 - After a start, a jump, or a launch, also with legato, a note plays at the landing if its time lies before the landing and its step begins at or after it. It keeps its length and the distances of its repeats. After a continue, no such note plays (Section 3.3).
 - While a launch waits, an early note of the old clip does not play if its step lies at or after the launch (Section 5). If the launch is taken back or moves to a later time, the note plays at once. That is never after its step, because the launch would have come first.
 - The note effects take the values of the lanes at the step of the note, also for an early one. The lanes of the instrument move at the time of the step. An early note therefore starts with the value of the step before, and the value of its own step arrives while it sounds.
+- If a scene changes the key or the mode, an early note takes the new ones when its step begins at or after the change, so a note on the bar fits the new bar. A late note whose step lies before the change also takes the new ones if it plays after the change, like every note that starts from then on.
 - An edit applies from the next block on. It changes a note whose time has not come and starts no note whose time has passed. If the user moves a note to a later time right after it played, it plays again.
-- After a change of the step length, a note plays only if its time in the new grid lies neither before the next pulse nor before a time that has passed in the old one.
+- After a change of the step length, a note plays only if its time in the new grid lies neither before the next pulse nor before a time that has passed in the old one. An early note on the first step of a new clip counts as not passed until it plays.
 
 A note with n repeats divides its length into n equal parts, and each part is one repeat, of which the note itself is the first. The length is at most that of the clip.
 
@@ -188,7 +189,7 @@ A note with n repeats divides its length into n equal parts, and each part is on
 - The chance and the condition, also with the fill switch, are decided once, when the note starts, for all of its repeats.
 - All repeats keep the number, the pitch, the pan, and the engine value of the first one. A new key, mode, or tuning applies from the next note on. The random values differ between the repeats, because the note count contains the number of the repeat (Section 3.5).
 - Only the first repeat glides (Section 7.4). The next note glides from the last repeat that sounded.
-- A repeat counts as a new note for the 16 starts of a block and for the voices of the engine. In the table of sounding notes, it takes the place of the repeat before it, so a repeat never steals a note, and the track counts it as the latest one. If the block has no start left, the crate counts a refused start, and the repeat before it sounds on until the next one.
+- A repeat counts as a new note for the 16 starts of a block and for the voices of the engine. In the table of sounding notes, it takes the place of the repeat before it, so a repeat never steals a note, and the track counts it as the latest one. If the block has no start left, the crate counts a refused start, and the repeat before it sounds on until the next one. In a frame, repeats start before new notes, so a roll can take the last of the 16 starts from a new note, which then does not play.
 - Everything that ends the note ends its repeats as well: the same number again, also from a key, a launch, a stop, `release_all`, and stealing. A change of the swing or an edit of the clip does not alter repeats that have begun, just as it does not move the end of a note that sounds.
 
 ## 5. Scenes and Launching
@@ -211,7 +212,7 @@ While a launch waits for time t, no note of the old clip plays whose step lies a
 
 1. The new lanes, the clip start, and the new segments apply, as Section 7 of `docs/design/modulation.md` states. They apply to the whole tick, so the old notes can hear the new lanes for less than a tick before they end.
 2. All sequenced notes of the track end, with the notes that effects made from them, and waiting ones are dropped. Held keys and notes latched from keys go on, and an arpeggio over them keeps its place.
-3. The new notes start. The new key and mode apply to notes that start from now on (PROP-16).
+3. The new notes start. The new key and mode apply to notes that start from now on (PROP-16), and to the early notes of Section 4.1.
 
 ## 6. Recording and Controls
 
@@ -536,6 +537,13 @@ The owner decides the next one by ear, once micro-timing and repeats play in the
    - Should each repeat draw its own chance, so that a roll gets holes?
    - Should repeats follow the swing, or always have equal distances?
    - After a launch, should an early note on the first step start with the new clip, or stay silent in the first pass?
+
+The simulation does not let the owner hear all of this. Its editor sets a timing of at most a quarter of a step and the number of repeats, so these need a control first:
+
+- a level of repeats that falls or rises, because its repeats all keep the level of the note
+- a timing of more than a quarter of a step
+- a value locked on a step
+- swing
 
 ## 13. Security Considerations
 
