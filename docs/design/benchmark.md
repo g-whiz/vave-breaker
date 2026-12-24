@@ -604,7 +604,7 @@ The profile of the firmware sets `opt-level = 3` for `vave-dsp`, `vave-mod`, and
 | Kernel `synthesizer`, stage of the synthesizer | 142 | 115 |
 | `vave-dsp-check` | 554,876 bytes | 621,012 bytes |
 | `vave-firmware`, which holds only the test tone | 18,588 bytes | 18,588 bytes |
-| Program of `docs/design/ram-timing.md` | 274,764 bytes | 307,764 bytes |
+| Program of `docs/design/ram-timing.md` | 276,356 bytes | 310,052 bytes |
 
 - Recovery core: its bytes and the core hash stay the same. The dependency hash changes, because it covers the profile. No bootstrap session has taken place yet, so the change costs no extra session.
 - Stack: the largest depths of the release build and the test build stay the same.
