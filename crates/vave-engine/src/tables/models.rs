@@ -140,7 +140,8 @@ impl Model {
 ///
 /// let cymbal = 77;
 /// assert_eq!(model_descriptor(cymbal, 12).map(|tail| tail.name()), Some("Tail decay"));
-/// assert!(model_descriptor(cymbal, 5).is_none());
+/// let clap = 79;
+/// assert!(model_descriptor(clap, 6).is_none());
 /// ```
 #[must_use]
 pub fn model_descriptor(sample: u8, number: u8) -> Option<Descriptor> {
