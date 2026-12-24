@@ -68,9 +68,13 @@ fn settings(sound: &Sound) -> Vec<(u8, f32)> {
             (2, metal.tone.semitones()),
             (3, metal.level.value()),
             (4, metal.low_cut.semitones()),
+            (5, metal.swell.value()),
+            (6, metal.attack_time.seconds()),
             (7, metal.bite.value()),
+            (8, metal.attack.value()),
             (9, metal.decay.seconds()),
             (12, metal.second_decay.seconds()),
+            (13, metal.swell_time.seconds()),
         ],
         Sound::Clap(_, clap) => vec![
             (1, clap.tail.value()),
@@ -158,9 +162,13 @@ fn a_model_names_what_its_numbers_mean() {
         "Tone",
         "Main level",
         "Low cut",
+        "Swell",
+        "Atk decay",
         "Bite",
+        "Attack",
         "Decay",
         "Tail decay",
+        "Swell time",
     ];
     assert_eq!(names(77), metal);
     let clap = [
@@ -272,15 +280,24 @@ fn model(sound: &Sound, values: &[(u8, f32)], frames: usize) -> Vec<f32> {
             metal.tone = parameter!(Shift, 2);
             metal.level = parameter!(Amount, 3);
             metal.low_cut = parameter!(Shift, 4);
+            metal.swell = parameter!(Amount, 5);
+            metal.attack_time = parameter!(FallTime, 6);
             metal.bite = parameter!(Amount, 7);
+            metal.attack = parameter!(Amount, 8);
             metal.decay = parameter!(FallTime, 9);
             metal.second_decay = parameter!(FallTime, 12);
+            metal.swell_time = parameter!(FallTime, 13);
             let mut memory = memory();
             let loops = Loops::new(&mut memory);
             let (mut pair, mut all) = (vec![0.0; frames], vec![0.0; frames]);
-            Oscillators::new(seed).render(loops, &mut pair, &mut all);
+            let mut oscillators = Oscillators::new(seed);
+            if kind == Kind::Cymbal {
+                oscillators.render_wide(loops, &mut all);
+            } else {
+                oscillators.render(loops, &mut pair, &mut all);
+            }
             let squares = if kind == Kind::Cowbell { pair } else { all };
-            Metal::new(kind, metal).render(&squares, &mut output);
+            Metal::new(kind, seed, metal).render(&squares, &mut output);
         }
         Sound::Clap(kind, mut clap) => {
             clap.tail = parameter!(Amount, 1);

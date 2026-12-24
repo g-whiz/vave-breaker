@@ -7,6 +7,7 @@ use super::{PITCH, SHARE, level, time};
 const FIRST: u8 = 66;
 
 pub(crate) const HOLD: Curve = Curve::Square { max: 0.25 };
+pub(crate) const SWELL_TIME: Curve = Curve::Square { max: 1.0 };
 pub(crate) const SPACING: Curve = Curve::Exponential {
     min: 0.002,
     octaves: 4.643_856,
@@ -49,10 +50,10 @@ static MODELS: [(Model, [u16; 11]); 15] = [
     (Model::Snare(snare::Kind::Rim808), [30_840, 16_384, 29_022, 18_743, 6, 4013, 22_673, 24_904, 2506, 2111, 32_768]),
     (Model::Snare(snare::Kind::Rim909), [29_176, 16_384, 30_485, 14_274, 4526, 4970, 18_396, 17_662, 3747, 2425, 32_768]),
     (Model::Snare(snare::Kind::Claves808), [12_685, 16_384, 32_530, 27_779, 1208, 32_768, 17_643, 7504, 4010, 1253, 19_268]),
-    (Model::Metal(metal::Kind::ClosedHat), [0, 16_384, 32_768, 16_384, 0, 0, 10_650, 0, 4096, 0, 0]),
-    (Model::Metal(metal::Kind::OpenHat), [0, 16_384, 32_768, 16_384, 0, 0, 4194, 0, 22_012, 0, 0]),
-    (Model::Metal(metal::Kind::Cymbal), [31_076, 16_384, 32_768, 16_384, 0, 0, 17_138, 0, 12_040, 26_240, 0]),
-    (Model::Metal(metal::Kind::Cowbell), [31_076, 16_384, 32_768, 16_384, 0, 0, 42, 0, 2901, 9939, 0]),
+    (Model::Metal(metal::Kind::ClosedHat), [0, 16_384, 32_768, 16_384, 0, 16_384, 10_650, 0, 4096, 0, 16_384]),
+    (Model::Metal(metal::Kind::OpenHat), [0, 16_384, 32_768, 16_384, 0, 16_384, 4194, 0, 22_012, 0, 16_384]),
+    (Model::Metal(metal::Kind::Cymbal), [31_076, 16_384, 32_768, 16_384, 26_214, 16_384, 5102, 10_928, 19_507, 27_988, 18_274]),
+    (Model::Metal(metal::Kind::Cowbell), [31_076, 16_384, 32_768, 16_384, 0, 16_384, 42, 0, 2901, 9939, 16_384]),
     (Model::Clap(clap::Kind::Clap808), [26_304, 16_384, 32_768, 16_384, 17_538, 0, 0, 0, 6504, 16_789, 0]),
     (Model::Clap(clap::Kind::Clap909), [32_162, 16_384, 32_768, 16_384, 16_485, 0, 0, 0, 6354, 12_293, 0]),
 ];
@@ -100,9 +101,15 @@ impl Model {
             (Self::Metal(_) | Self::Clap(_), 2) => shift("Tone"),
             (Self::Metal(_) | Self::Clap(_), 4) => shift("Low cut"),
             (Self::Metal(_), 3) => level("Main level"),
+            (Self::Metal(_), 5) => share("Swell"),
+            (Self::Metal(_), 6) => time("Atk decay", 1.0),
             (Self::Metal(_), 7) => share("Bite"),
+            (Self::Metal(_), 8) => share("Attack"),
             (Self::Metal(_), 9) => time("Decay", LONGEST_METAL_DECAY),
             (Self::Metal(_), 12) => time("Tail decay", LONGEST_METAL_DECAY),
+            (Self::Metal(_), 13) => {
+                Descriptor::new(number, "Swell time", Unit::Seconds, SWELL_TIME, default)
+            }
             (Self::Clap(_), 3) => level("Bst level"),
             (Self::Clap(_), 5) => {
                 Descriptor::new(number, "Spacing", Unit::Seconds, SPACING, default)

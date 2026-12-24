@@ -6,18 +6,24 @@
 
 use core::f32::consts::FRAC_2_PI;
 
-use super::{Amount, Fall, FallTime, Line, Segment, Shift, cut_off, segment_factor, shifted};
+use super::{Amount, Fall, FallTime, Line, Segment, Shift, WORD, cut_off, segment_factor, shifted};
 use crate::{
-    filter::{Filter, Output, Resonance},
+    filter::{Mono, Resonance},
     noise::Random,
     sine,
 };
 
-/// The number of samples that [`Loops`] take.
-pub const LOOP_SAMPLES: usize = LOOPS[0].samples() + LOOPS[1].samples() + LOOPS[2].samples();
+const TICK: usize = crate::TICK_FRAMES as usize;
 
-/// The part of each cycle in which a square is high, as a phase.
-const WIDTH: u32 = 0x2e14_7ae1;
+/// The number of samples that [`Loops`] take.
+pub const LOOP_SAMPLES: usize = 2 * SET_SAMPLES;
+
+/// The number of samples of the loops for one width.
+const SET_SAMPLES: usize = LOOPS[0].samples() + LOOPS[1].samples() + LOOPS[2].samples();
+
+/// The parts of each cycle in which a square is high, as phases: 18% for the hi-hats and
+/// the cowbell, and 46% for the cymbal.
+const WIDTHS: [u32; 2] = [0x2e14_7ae1, 0x75c2_8f5c];
 
 /// The value of a stored sample for one square that goes from 0 to 1.
 const FULL_SCALE: f32 = 10_000.0;
@@ -51,10 +57,11 @@ const LOOPS: [Loop; 3] = [
     },
 ];
 
-/// The sum of the six oscillators, in three loops of different lengths.
+/// The sum of the six oscillators, in three loops of different lengths, once with narrow
+/// and once with wide squares.
 ///
 /// The squares hold no harmonic above half the [sample rate](crate::SAMPLE_RATE), so
-/// they have no aliases. The caller lends the memory, 7,392 bytes, and one copy serves
+/// they have no aliases. The caller lends the memory, 14,784 bytes, and one copy serves
 /// all kits.
 ///
 /// # Examples
@@ -74,38 +81,60 @@ impl<'a> Loops<'a> {
     /// This takes too long for the audio path. A program calls it once when it starts.
     #[must_use]
     pub fn new(memory: &'a mut [i16; LOOP_SAMPLES]) -> Self {
-        let mut rest = &mut memory[..];
-        for (number, Loop { frames, cycles }) in (0_u32..).zip(&LOOPS) {
-            let (samples, later) = rest.split_at_mut(usize::from(*frames));
-            for (place, sample) in (0_u32..).zip(samples) {
-                let [first, second] = [0, 1].map(|which: usize| {
-                    let start = 0x4f5c_28f6_u32.wrapping_mul(number + u32::from(which == 1));
-                    square(place, (*frames).into(), cycles[which], start)
-                });
-                *sample = to_sample(first + second);
-            }
-            rest = later;
+        for (set, width) in memory
+            .as_chunks_mut::<SET_SAMPLES>()
+            .0
+            .iter_mut()
+            .zip(WIDTHS)
+        {
+            fill(set, width);
         }
         Self(memory)
     }
 
-    fn all(self) -> [&'a [i16]; 3] {
-        let (first, rest) = self.0.split_at(LOOPS[0].samples());
+    /// Returns the three loops with narrow squares.
+    fn narrow(self) -> [&'a [i16]; 3] {
+        Self::split(self.0.split_at(SET_SAMPLES).0)
+    }
+
+    /// Returns the three loops with wide squares.
+    fn wide(self) -> [&'a [i16]; 3] {
+        Self::split(self.0.split_at(SET_SAMPLES).1)
+    }
+
+    fn split(set: &[i16]) -> [&[i16]; 3] {
+        let (first, rest) = set.split_at(LOOPS[0].samples());
         let (second, third) = rest.split_at(LOOPS[1].samples());
         [first, second, third]
     }
 }
 
+/// Computes the three loops for one width, one after another.
+fn fill(set: &mut [i16], width: u32) {
+    let mut rest = set;
+    for (number, Loop { frames, cycles }) in (0_u32..).zip(&LOOPS) {
+        let (samples, later) = rest.split_at_mut(usize::from(*frames));
+        for (place, sample) in (0_u32..).zip(samples) {
+            let [first, second] = [0, 1].map(|which: usize| {
+                let start = 0x4f5c_28f6_u32.wrapping_mul(number + u32::from(which == 1));
+                square(place, (*frames).into(), cycles[which], start, width)
+            });
+            *sample = to_sample(first + second);
+        }
+        rest = later;
+    }
+}
+
 /// Returns the sample at `place` of a square from 0 to 1 without its offset, which has
-/// `cycles` cycles in `frames` frames.
-fn square(place: u32, frames: u32, cycles: u32, start: u32) -> f32 {
+/// `cycles` cycles in `frames` frames and is high for `width` of each.
+fn square(place: u32, frames: u32, cycles: u32, start: u32, width: u32) -> f32 {
     const QUARTER: u32 = 1 << 30;
     let step = u32::MAX / frames;
     let mut sum = 0.0;
     let mut number = 0.0;
     for harmonic in 1..frames.div_ceil(2 * cycles) {
         number += 1.0;
-        let level = sine((WIDTH / 2).wrapping_mul(harmonic)) / number;
+        let level = sine((width / 2).wrapping_mul(harmonic)) / number;
         let phase = (harmonic * cycles * place % frames) * step;
         sum += level
             * sine(
@@ -155,16 +184,28 @@ impl Oscillators {
     }
 
     /// Writes the sum of the first two oscillators over `pair` and that of all six over
-    /// `all`.
+    /// `all`, with the narrow squares.
     ///
     /// The frames that only one of the slices has stay as they are. The function is safe
     /// to call in the audio path.
     pub fn render(&mut self, loops: Loops<'_>, pair: &mut [f32], all: &mut [f32]) {
         let frames = pair.len().min(all.len());
         let (pair, all) = (&mut pair[..frames], &mut all[..frames]);
-        let ([first, second, third], [one, two, three]) = (loops.all(), &mut self.places);
+        let ([first, second, third], [one, two, three]) = (loops.narrow(), &mut self.places);
         play(first, one, pair, |output, sample| *output = sample);
         all.copy_from_slice(pair);
+        play(second, two, all, |output, sample| *output += sample);
+        play(third, three, all, |output, sample| *output += sample);
+    }
+
+    /// Writes the sum of all six oscillators over `all`, with the wide squares.
+    ///
+    /// It moves the oscillators as [`render`](Self::render) does. A caller that needs both
+    /// for the same frames calls one of them on a clone. The function is safe to call in
+    /// the audio path.
+    pub fn render_wide(&mut self, loops: Loops<'_>, all: &mut [f32]) {
+        let ([first, second, third], [one, two, three]) = (loops.wide(), &mut self.places);
+        play(first, one, all, |output, sample| *output = sample);
         play(second, two, all, |output, sample| *output += sample);
         play(third, three, all, |output, sample| *output += sample);
     }
@@ -225,6 +266,15 @@ pub struct Settings {
     /// How strongly the amplifier favours one side of the wave, which adds the sums and
     /// differences of the oscillators.
     pub bite: Amount,
+    /// How much louder the hit starts. At 1, it starts at twice its level.
+    pub attack: Amount,
+    /// The time in which [`attack`](Self::attack) goes away, by 60 dB. It holds for the
+    /// first 12% of it.
+    pub attack_time: FallTime,
+    /// How much of the second band is missing at the start and swells in.
+    pub swell: Amount,
+    /// The time in which [`swell`](Self::swell) falls by 60 dB.
+    pub swell_time: FallTime,
 }
 
 /// What the settings leave out, because it is the same for all sounds of a circuit.
@@ -233,49 +283,100 @@ struct Constants {
     /// The centres of the bands in hertz, their Q, and their full levels. A band without
     /// a level does not exist.
     hertz: [f32; 2],
-    resonance: f32,
+    resonances: [f32; 2],
     levels: [f32; 2],
+    /// The share of the first band that falls [`FAST`] times as fast as the rest.
+    fast: f32,
+    /// How strongly the bite acts on each band.
+    bites: [f32; 2],
     /// The share of the squares that passes beside the bands.
     open: f32,
+    /// The high-pass of both bands, or of the first one if the second has its own.
     low_cut: f32,
+    second_low_cut: Option<f32>,
     /// See [`cut_off`].
-    cut: f32,
+    cuts: [f32; 2],
+    dirt: Option<Dirt>,
 }
+
+/// What the circuit adds to the squares ahead of the bands, which fills the gaps between
+/// their harmonics.
+#[derive(Clone, Copy, Debug)]
+struct Dirt {
+    /// The share of the square of the signal, which adds sums and differences.
+    square: f32,
+    /// The largest sample of a noise.
+    noise: f32,
+}
+
+impl Constants {
+    /// Returns the cutoffs of both high-passes. Without a second one, both are the same.
+    fn low_cuts(&self) -> [f32; 2] {
+        [self.low_cut, self.second_low_cut.unwrap_or(self.low_cut)]
+    }
+
+    /// What the hi-hats have in common with the cowbell.
+    const PLAIN: Self = Self {
+        hertz: [0.0; 2],
+        resonances: [0.0; 2],
+        levels: [0.0; 2],
+        fast: 0.0,
+        bites: [1.0; 2],
+        open: 0.0,
+        low_cut: 0.0,
+        second_low_cut: None,
+        cuts: [0.0; 2],
+        dirt: None,
+    };
+}
+
+/// The length of the fast fall of [`Constants::fast`] as a part of the slow one.
+const FAST: f32 = 0.211_5;
+
+/// The start of the fall of the attack, which counts as 1 above 1, so it holds first.
+const ATTACK_START: f32 = 2.291;
 
 impl Kind {
     const fn constants(self) -> &'static Constants {
         match self {
             Self::ClosedHat => &Constants {
                 hertz: [6731.0, 6731.0],
-                resonance: 2.59,
+                resonances: [2.59; 2],
                 levels: [3.58, 0.0],
-                open: 0.0,
                 low_cut: 10_987.0,
-                cut: 0.007_5,
+                cuts: [0.007_5; 2],
+                ..Constants::PLAIN
             },
             Self::OpenHat => &Constants {
                 hertz: [6695.0, 6695.0],
-                resonance: 3.32,
+                resonances: [3.32; 2],
                 levels: [2.83, 0.0],
-                open: 0.0,
                 low_cut: 8857.0,
-                cut: 0.49,
+                cuts: [0.49; 2],
+                ..Constants::PLAIN
             },
             Self::Cymbal => &Constants {
-                hertz: [6399.0, 1540.0],
-                resonance: 2.92,
-                levels: [1.12, 0.55],
-                open: 0.0,
-                low_cut: 5644.0,
-                cut: 0.075_5,
+                hertz: [6711.8, 3214.7],
+                resonances: [6.145, 3.909],
+                levels: [17.7, 0.167_7],
+                fast: 0.831_6,
+                bites: [0.096_6, 1.0],
+                low_cut: 16_056.0,
+                second_low_cut: Some(1582.7),
+                cuts: [0.063_85, 0.066_27],
+                dirt: Some(Dirt {
+                    square: 0.230_5,
+                    noise: 0.356_4,
+                }),
+                ..Constants::PLAIN
             },
             Self::Cowbell => &Constants {
                 hertz: [874.0, 874.0],
-                resonance: 15.4,
+                resonances: [15.4; 2],
                 levels: [4.64, 1.36],
                 open: 0.033_1,
                 low_cut: 80.1,
-                cut: 0.0,
+                ..Constants::PLAIN
             },
         }
     }
@@ -289,6 +390,9 @@ const FULL_BITE: f32 = 3.0;
 #[derive(Clone, Copy, Debug)]
 struct Rates {
     falls: [f32; 2],
+    fast: f32,
+    attack: f32,
+    swell: f32,
 }
 
 impl Rates {
@@ -296,7 +400,53 @@ impl Rates {
         Self {
             falls: [settings.decay, settings.second_decay]
                 .map(|time| segment_factor(time.seconds())),
+            fast: segment_factor(FAST * settings.decay.seconds()),
+            attack: segment_factor(settings.attack_time.seconds()),
+            swell: segment_factor(settings.swell_time.seconds()),
         }
+    }
+}
+
+/// How far each part of a hit has fallen.
+#[derive(Clone, Copy, Debug)]
+struct Falls {
+    bands: [Fall; 2],
+    fast: Fall,
+    attack: Fall,
+    swell: Fall,
+}
+
+impl Falls {
+    const START: Self = Self {
+        bands: [Fall(1.0); 2],
+        fast: Fall(1.0),
+        attack: Fall(ATTACK_START),
+        swell: Fall(1.0),
+    };
+
+    fn advance(&mut self, rates: &Rates) {
+        for (fall, factor) in self.bands.iter_mut().zip(rates.falls) {
+            fall.advance(factor);
+        }
+        self.fast.advance(rates.fast);
+        self.attack.advance(rates.attack);
+        self.swell.advance(rates.swell);
+    }
+
+    /// Returns the levels of both bands.
+    fn levels(&self, settings: &Settings, constants: &Constants) -> [f32; 2] {
+        let [first, second] = [0, 1].map(|band| {
+            let fallen: Fall = self.bands[band];
+            cut_off(fallen.0, constants.cuts[band])
+        });
+        let first = (1.0 - constants.fast) * first + constants.fast * self.fast.0;
+        let second = second * (1.0 - settings.swell.value() * self.swell.0);
+        let attack = 1.0 + settings.attack.value() * self.attack.0.min(1.0);
+        let [full, second_full] = constants.levels;
+        [
+            full * settings.level.value() * first * attack,
+            second_full * settings.second.value() * second * attack,
+        ]
     }
 }
 
@@ -321,8 +471,12 @@ impl Rates {
 ///     tone: Shift::new(0.0)?,
 ///     low_cut: Shift::new(0.0)?,
 ///     bite: Amount::new(0.3)?,
+///     attack: Amount::MIN,
+///     attack_time: FallTime::MIN,
+///     swell: Amount::MIN,
+///     swell_time: FallTime::MIN,
 /// };
-/// let mut hat = Metal::new(Kind::ClosedHat, settings);
+/// let mut hat = Metal::new(Kind::ClosedHat, 1, settings);
 /// let (mut pair, mut all, mut output) = ([0.0; 32], [0.0; 32], [0.0; 32]);
 /// while !hat.is_finished() {
 ///     oscillators.render(loops, &mut pair, &mut all);
@@ -338,47 +492,50 @@ pub struct Metal {
     has_changed: bool,
     rates: Rates,
     segment: Segment,
+    falls: Falls,
     bands: [Band; 2],
-    bite: Line,
-    high_pass: Filter,
+    high_passes: [Mono; 2],
+    noise: Random,
+    /// Whether no sample has passed yet.
+    is_new: bool,
 }
 
 #[derive(Clone, Debug)]
 struct Band {
-    fall: Fall,
     level: Line,
-    filter: Filter,
+    bite: Line,
+    filter: Mono,
 }
 
 impl Metal {
-    /// Creates a hit at its start.
+    /// Creates a hit at its start, whose noise `seed` selects. Only the
+    /// [cymbal](Kind::Cymbal) has one.
     ///
     /// The function is safe to call in the audio path.
     #[must_use]
-    pub fn new(kind: Kind, settings: Settings) -> Self {
+    pub fn new(kind: Kind, seed: u32, settings: Settings) -> Self {
         let constants = kind.constants();
-        let levels = [settings.level, settings.second];
+        let levels = Falls::START.levels(&settings, constants);
         Self {
             constants,
             settings,
             has_changed: false,
             rates: Rates::new(&settings),
             segment: Segment::NEW,
+            falls: Falls::START,
             bands: [0, 1].map(|band| Band {
-                fall: Fall(1.0),
-                level: Line::new(constants.levels[band] * levels[band].value()),
-                filter: Filter::new(
-                    Output::Band,
+                level: Line::new(levels[band]),
+                bite: Line::new(constants.bites[band] * FULL_BITE * settings.bite.value()),
+                filter: Mono::new(
                     shifted(constants.hertz[band], settings.tone),
-                    resonance(constants.resonance),
+                    resonance(constants.resonances[band]),
                 ),
             }),
-            bite: Line::new(FULL_BITE * settings.bite.value()),
-            high_pass: Filter::new(
-                Output::High,
-                shifted(constants.low_cut, settings.low_cut),
-                resonance(FLAT),
-            ),
+            high_passes: constants
+                .low_cuts()
+                .map(|hertz| Mono::new(shifted(hertz, settings.low_cut), resonance(FLAT))),
+            noise: Random::new(seed),
+            is_new: true,
         }
     }
 
@@ -392,8 +549,9 @@ impl Metal {
 
     /// Writes the next samples over `output`, made from `squares`.
     ///
-    /// `squares` comes from [`Oscillators::render`]. It is `pair` for a
-    /// [cowbell](Kind::Cowbell) and `all` for the others. The frames that only one of the
+    /// `squares` is `pair` of [`Oscillators::render`] for a [cowbell](Kind::Cowbell), `all`
+    /// of [`Oscillators::render_wide`] for a [cymbal](Kind::Cymbal), and `all` of
+    /// [`Oscillators::render`] for the hi-hats. The frames that only one of the
     /// slices has stay as they are. The function is safe to call in the audio path.
     ///
     /// All `squares` are finite, because one that is not stays in the filters.
@@ -417,8 +575,8 @@ impl Metal {
     #[must_use]
     pub fn level(&self) -> f32 {
         let [first, second] = &self.bands;
-        let levels = first.level.value.max(0.0) + second.level.value.max(0.0);
-        levels * (1.0 + self.bite.value)
+        let level = |band: &Band| band.level.value.max(0.0) * (1.0 + band.bite.value);
+        level(first) + level(second)
     }
 
     /// Returns whether the decays of all bands have ended.
@@ -426,28 +584,30 @@ impl Metal {
     /// The levels of the settings have no effect, because they can rise again.
     #[must_use]
     pub fn is_finished(&self) -> bool {
-        let Constants { levels, cut, .. } = self.constants;
-        let mut bands = self.bands.iter().zip(levels);
-        bands.all(|(band, level)| {
-            *level == 0.0 || cut_off(band.fall.0, *cut) == 0.0 && band.level.is_silent()
+        let Constants { levels, cuts, .. } = self.constants;
+        let mut bands = self
+            .bands
+            .iter()
+            .zip(self.falls.bands)
+            .zip(levels.iter().zip(cuts));
+        bands.all(|((band, fall), (level, cut))| {
+            *level == 0.0 || cut_off(fall.0, *cut) == 0.0 && band.level.is_silent()
         })
     }
 
     /// Moves the filters to the settings.
     fn tune(&mut self) {
         let (settings, constants) = (&self.settings, self.constants);
-        for (band, hertz) in self.bands.iter_mut().zip(constants.hertz) {
-            band.filter.set(
-                Output::Band,
-                shifted(hertz, settings.tone),
-                resonance(constants.resonance),
-            );
+        let shapes = constants.hertz.into_iter().zip(constants.resonances);
+        for (band, (hertz, quality)) in self.bands.iter_mut().zip(shapes) {
+            band.filter
+                .set(shifted(hertz, settings.tone), resonance(quality));
         }
-        self.high_pass.set(
-            Output::High,
-            shifted(constants.low_cut, settings.low_cut),
-            resonance(FLAT),
-        );
+        let used = 1 + usize::from(constants.second_low_cut.is_some());
+        let high_passes = self.high_passes.iter_mut().zip(constants.low_cuts());
+        for (filter, hertz) in high_passes.take(used) {
+            filter.set(shifted(hertz, settings.low_cut), resonance(FLAT));
+        }
     }
 
     fn start_segment(&mut self) {
@@ -456,34 +616,85 @@ impl Metal {
             self.rates = Rates::new(&self.settings);
             self.tune();
         }
-        let (settings, constants) = (&self.settings, self.constants);
-        let levels = [settings.level, settings.second];
-        for (number, (band, level)) in self.bands.iter_mut().zip(levels).enumerate() {
-            let level = constants.levels[number] * level.value();
-            let fall = band.fall.advance(self.rates.falls[number]);
-            band.level.start(level * cut_off(fall, constants.cut));
+        self.falls.advance(&self.rates);
+        let levels = self.falls.levels(&self.settings, self.constants);
+        let bite = FULL_BITE * self.settings.bite.value();
+        let strengths = self.constants.bites;
+        for (band, (level, strength)) in
+            self.bands.iter_mut().zip(levels.into_iter().zip(strengths))
+        {
+            band.level.start(level);
+            band.bite.start(strength * bite);
         }
-        self.bite.start(FULL_BITE * settings.bite.value());
     }
 
+    /// Renders a part of a segment.
     fn render_part(&mut self, squares: &[f32], output: &mut [f32]) {
         output.fill(0.0);
-        let mut last_bite = self.bite;
-        for band in &mut self.bands {
-            if band.level.is_silent() {
-                continue;
+        let mut memory;
+        let squares = match self.constants.dirt {
+            Some(dirt) => {
+                memory = [0.0; TICK];
+                self.shape(dirt, squares, &mut memory)
             }
-            let (mut level, mut bite) = (band.level, self.bite);
-            let open = self.constants.open;
-            band.filter
-                .process_band_into(squares, output, |output, square, sample| {
-                    let sample = sample + open * square;
-                    *output += level.advance() * (sample + bite.advance() * sample.abs());
-                });
-            (band.level, last_bite) = (level, bite);
+            None => squares,
+        };
+        let constants = self.constants;
+        let [first, second] = &mut self.bands;
+        let [high_pass, second_high_pass] = &mut self.high_passes;
+        first.render(squares, output, constants.open);
+        if constants.second_low_cut.is_some() {
+            high_pass.high(output);
+            let mut memory = [0.0; TICK];
+            let (part, _) = memory.split_at_mut(output.len().min(TICK));
+            second.render(squares, part, 0.0);
+            second_high_pass.high(part);
+            for (output, sample) in output.iter_mut().zip(part) {
+                *output += *sample;
+            }
+        } else {
+            second.render(squares, output, constants.open);
+            high_pass.high(output);
         }
-        self.bite = last_bite;
-        self.high_pass.process_mono(output);
+    }
+
+    /// Writes `squares` with `dirt` to `memory`, and returns the part that it wrote.
+    ///
+    /// The oscillators run on, so a hit starts in the middle of their squares. The bands
+    /// start as if the first value had lasted for long, because the step would click by
+    /// chance, once louder and once softer.
+    fn shape<'a>(&mut self, dirt: Dirt, squares: &[f32], memory: &'a mut [f32; TICK]) -> &'a [f32] {
+        let (part, _) = memory.split_at_mut(squares.len().min(TICK));
+        self.noise.fill(part, WORD * dirt.noise);
+        for (output, sample) in part.iter_mut().zip(squares) {
+            *output += sample + dirt.square * sample * sample;
+        }
+        if self.is_new
+            && let Some(first) = part.first()
+        {
+            self.is_new = false;
+            for band in &mut self.bands {
+                band.filter.settle(*first);
+            }
+        }
+        part
+    }
+}
+
+impl Band {
+    /// Adds the band of `squares` to `output`, with its level and its bite.
+    #[inline]
+    fn render(&mut self, squares: &[f32], output: &mut [f32], open: f32) {
+        if self.level.is_silent() {
+            return;
+        }
+        let (mut level, mut bite) = (self.level, self.bite);
+        self.filter
+            .band_into(squares, output, |output, square, sample| {
+                let sample = sample + open * square;
+                *output += level.advance() * (sample + bite.advance() * sample.abs());
+            });
+        (self.level, self.bite) = (level, bite);
     }
 }
 

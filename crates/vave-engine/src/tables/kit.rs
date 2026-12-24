@@ -218,6 +218,7 @@ pub(crate) fn stored_value(number: u8, value: f32) -> f32 {
         5 => SWEEP,
         7 => RATIO,
         8 => INDEX,
+        13 => SHARE,
         _ => return 0.0,
     };
     match curve {

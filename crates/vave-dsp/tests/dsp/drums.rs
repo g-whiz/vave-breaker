@@ -52,7 +52,7 @@ impl Hit {
             Sound::Snare(kind, settings) => Self::Snare(Snare::new(kind, seed, settings)),
             Sound::Clap(kind, settings) => Self::Clap(Clap::new(kind, seed, settings)),
             Sound::Metal(kind, settings) => Self::Metal(
-                Metal::new(kind, settings),
+                Metal::new(kind, seed, settings),
                 kind,
                 loops(),
                 Oscillators::new(seed),
@@ -78,11 +78,13 @@ impl Hit {
             Self::Clap(hit) => hit.render(output),
             Self::Metal(hit, kind, loops, oscillators) => {
                 let (mut pair, mut all) = (vec![0.0; output.len()], vec![0.0; output.len()]);
+                let mut wide = vec![0.0; output.len()];
+                oscillators.clone().render_wide(*loops, &mut wide);
                 oscillators.render(*loops, &mut pair, &mut all);
-                let squares = if *kind == metal::Kind::Cowbell {
-                    pair
-                } else {
-                    all
+                let squares = match kind {
+                    metal::Kind::Cowbell => pair,
+                    metal::Kind::Cymbal => wide,
+                    _ => all,
                 };
                 hit.render(&squares, output);
             }
@@ -156,6 +158,10 @@ fn plain_hat() -> metal::Settings {
         tone: Shift::new(0.0).unwrap(),
         low_cut: Shift::new(0.0).unwrap(),
         bite: Amount::MIN,
+        attack: Amount::MIN,
+        attack_time: FallTime::MIN,
+        swell: Amount::MIN,
+        swell_time: FallTime::MIN,
     }
 }
 
@@ -213,6 +219,10 @@ fn any_settings(random: &mut Random, sound: Sound) -> Sound {
                 tone,
                 low_cut,
                 bite: third,
+                attack: fourth,
+                attack_time: sweep_time,
+                swell: second,
+                swell_time: decay,
             },
         ),
         Sound::Clap(kind, _) => Sound::Clap(
@@ -449,14 +459,26 @@ fn a_snare_holds_both_of_its_sines_at_their_levels() {
 fn the_loops_hold_the_six_oscillators_and_no_aliases() {
     let (mut pair, mut all) = (vec![0.0; 65_536], vec![0.0; 65_536]);
     Oscillators::new(3).render(loops(), &mut pair, &mut all);
+    let expected = assert_oscillators(&all, 0.18);
+    let other = decibels(Spectrum::new(&pair).peak(340.0..350.0, &[]) / expected);
+    assert!(other < -65.0, "the pair holds {other} dB of the third");
+
+    let mut wide = vec![0.0; 65_536];
+    Oscillators::new(3).render_wide(loops(), &mut wide);
+    assert_oscillators(&wide, 0.46);
+}
+
+/// Checks that `all` holds the six oscillators and nothing else, and returns the level that
+/// a square of this `width` gives them.
+fn assert_oscillators(all: &[f32], width: f64) -> f64 {
     let fundamentals = [558.46, 823.86, 345.44, 486.2, 630.56, 851.98];
-    let expected = 2.0 / core::f64::consts::PI * (0.18 * TAU / 2.0).sin();
+    let expected = 2.0 / core::f64::consts::PI * (width * TAU / 2.0).sin();
     let mut found = Vec::new();
     for hertz in fundamentals {
         let kept = exact(hertz);
         let cents = 1200.0 * (kept / hertz).log2();
         assert!(cents.abs() < 5.0, "{hertz} Hz is off by {cents} cents");
-        let error = decibels(amplitude(&all, kept) / expected);
+        let error = decibels(amplitude(all, kept) / expected);
         assert!(error.abs() < 0.1, "{hertz} Hz has {error} dB");
         found.push(kept);
     }
@@ -464,11 +486,85 @@ fn the_loops_hold_the_six_oscillators_and_no_aliases() {
         .iter()
         .flat_map(|hertz| (0..80).map(move |number| f64::from(number) * hertz))
         .collect();
-    let rest = decibels(Spectrum::new(&all).peak(0.0..20_000.0, &harmonics) / expected);
+    let rest = decibels(Spectrum::new(all).peak(0.0..20_000.0, &harmonics) / expected);
     assert!(rest < -65.0, "{rest} dB lie beside the harmonics");
+    expected
+}
 
-    let other = decibels(Spectrum::new(&pair).peak(340.0..350.0, &[]) / expected);
-    assert!(other < -65.0, "the pair holds {other} dB of the third");
+#[test]
+fn both_widths_move_the_oscillators_alike() {
+    let mut narrow = Oscillators::new(3);
+    let mut wide = narrow.clone();
+    let (mut pair, mut block) = (vec![0.0; 5000], vec![0.0; 5000]);
+    narrow.render(loops(), &mut pair, &mut block);
+    wide.render_wide(loops(), &mut block);
+    let next = |oscillators: &mut Oscillators| {
+        let mut output = [0.0; TICK];
+        oscillators.render(loops(), &mut [0.0; TICK], &mut output);
+        bits(&output)
+    };
+    assert_eq!(next(&mut narrow), next(&mut wide));
+}
+
+#[test]
+fn a_cymbal_starts_evenly_wherever_the_oscillators_stand() {
+    let peaks = |frames: core::ops::Range<usize>| {
+        let hits = (0..200).map(|seed| samples(CYMBAL_808.sound, seed, frames.end));
+        let mut peaks: Vec<f32> = hits.map(|hit| peak(&hit[frames.clone()])).collect();
+        peaks.sort_by(f32::total_cmp);
+        peaks
+    };
+    let (start, rest) = (peaks(0..4)[190], peaks(44..88)[100]);
+    assert!(start < 0.8 * rest, "{start} at the start, then {rest}");
+}
+
+/// Returns the power of a cymbal with some settings changed, between two times in
+/// milliseconds and as a mean over several places of the oscillators.
+fn cymbal_power(range: core::ops::Range<usize>, change: impl Fn(&mut metal::Settings)) -> f64 {
+    let mut settings = metal_settings(&CYMBAL_808);
+    change(&mut settings);
+    let sound = Sound::Metal(metal::Kind::Cymbal, settings);
+    (0..24)
+        .flat_map(|seed| samples(sound, seed, 44 * range.end)[44 * range.start..].to_vec())
+        .map(|sample| f64::from(sample).powi(2))
+        .sum()
+}
+
+#[test]
+fn the_attack_of_a_metal_hit_is_louder_and_goes_away() {
+    let gain = |range: core::ops::Range<usize>, time| {
+        let power = |attack| {
+            cymbal_power(range.clone(), |settings| {
+                (settings.attack, settings.attack_time) = (attack, seconds(time));
+            })
+        };
+        decibels((power(Amount::MAX) / power(Amount::MIN)).sqrt())
+    };
+    let first = gain(0..20, 0.25);
+    assert!((first - 6.02).abs() < 0.1, "{first} dB at the start");
+    let middle = gain(74..76, 0.25);
+    let left = 2.291 * 10_f64.powf(-3.0 * 0.075 / 0.25);
+    let expected = decibels(1.0 + left);
+    assert!((middle - expected).abs() < 0.3, "{middle}, not {expected}");
+    let late = gain(400..420, 0.25);
+    assert!(late.abs() < 0.01, "{late} dB later");
+}
+
+#[test]
+fn the_second_band_of_a_cymbal_swells_in() {
+    let gain = |range: core::ops::Range<usize>| {
+        let power = |swell| {
+            cymbal_power(range.clone(), |settings| {
+                settings.level = Amount::MIN;
+                (settings.swell, settings.swell_time) = (swell, seconds(0.3));
+            })
+        };
+        decibels((power(Amount::new(0.8).unwrap()) / power(Amount::MIN)).sqrt())
+    };
+    let first = gain(1..3);
+    let expected = decibels(1.0 - 0.8 * 10_f64.powf(-3.0 * 0.002 / 0.3));
+    assert!((first - expected).abs() < 1.0, "{first}, not {expected}");
+    assert!(gain(500..520).abs() < 0.01);
 }
 
 /// Returns the frequency that the loops keep for one of `fundamentals`.
@@ -493,7 +589,7 @@ fn slices_of_different_lengths_keep_the_frames_that_only_one_has() {
     assert_eq!(all[20..], [9.0; 20]);
 
     let mut output = [9.0; 40];
-    Metal::new(metal::Kind::ClosedHat, plain_hat()).render(&pair, &mut output);
+    Metal::new(metal::Kind::ClosedHat, 1, plain_hat()).render(&pair, &mut output);
     assert_eq!(output[20..], [9.0; 20]);
 }
 
@@ -936,7 +1032,7 @@ fn the_bands_of_a_metal_hit_fall_on_their_own_and_are_cut_off() {
     for (kind, cut) in [
         (metal::Kind::ClosedHat, 42.5),
         (metal::Kind::OpenHat, 6.2),
-        (metal::Kind::Cymbal, 22.44),
+        (metal::Kind::Cymbal, 23.9),
     ] {
         let length = length(with(kind, 1.0, 0.0));
         assert!(
@@ -945,7 +1041,7 @@ fn the_bands_of_a_metal_hit_fall_on_their_own_and_are_cut_off() {
         );
     }
     let long = length(with(metal::Kind::Cymbal, 0.1, 1.0));
-    assert!((long - 22.44 / 60.0).abs() < 0.01, "{long} s");
+    assert!((long - 23.57 / 60.0).abs() < 0.01, "{long} s");
     let bell = length(with(metal::Kind::Cowbell, 0.1, 0.3));
     assert!((bell - 0.4).abs() < 0.01, "{bell} s");
 }

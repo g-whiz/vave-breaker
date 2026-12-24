@@ -59,7 +59,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
         |_, _, drive| {
             play(&presets::CYMBAL_808, 0.0, drive);
         },
-        (24, 0x2de4_914e_675c_b18d),
+        (24, 0x55f1_629d_5c8c_549d),
     ),
     hit(
         "hit-clap",
@@ -94,7 +94,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
         |_, _, drive| {
             play(&presets::CYMBAL_808, 1.0, drive);
         },
-        (24, 0x2f3b_14d7_8511_ac1d),
+        (24, 0x799a_9348_f66f_3486),
     ),
     hit(
         "hit-clap-moving",
@@ -153,7 +153,7 @@ fn play(preset: &Preset, semitones: f32, drive: &mut dyn FnMut(&mut StagedProces
             (moved.tone, moved.low_cut) = (tone, tone);
             let steps = [settings, if semitones > 0.0 { moved } else { settings }];
             let squares: [f32; TICK] = array::from_fn(|place| if place < 16 { 1.0 } else { 0.0 });
-            let mut metal = Metal::new(kind, settings);
+            let mut metal = Metal::new(kind, 1, settings);
             render(drive, |output, step| {
                 metal.set(steps[step]);
                 metal.render(black_box(&squares), output);

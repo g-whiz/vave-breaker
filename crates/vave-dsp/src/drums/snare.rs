@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     Frequency, TICK_FRAMES,
-    filter::{Filter, Output, Resonance},
+    filter::{Mono, Resonance},
     fm::Ratio,
     noise::Random,
     sine,
@@ -230,7 +230,7 @@ pub struct Snare {
     offset: f32,
     noise_fall: Fall,
     noise_level: Line,
-    noise_filter: Filter,
+    noise_filter: Mono,
     noise_low: f32,
     random: Random,
 }
@@ -260,8 +260,7 @@ impl Snare {
             offset: 0.0,
             noise_fall: Fall(1.0),
             noise_level: Line::new(constants.noise * settings.noise.value()),
-            noise_filter: Filter::new(
-                Output::Band,
+            noise_filter: Mono::new(
                 shifted(constants.noise_hertz, settings.noise_tone),
                 resonance(constants),
             ),
@@ -325,7 +324,6 @@ impl Snare {
             self.has_changed = false;
             self.rates = Rates::new(self.constants, &self.settings);
             self.noise_filter.set(
-                Output::Band,
                 shifted(self.constants.noise_hertz, self.settings.noise_tone),
                 resonance(self.constants),
             );
@@ -374,7 +372,7 @@ impl Snare {
         let [_, smoothing] = self.rates.smoothing;
         let (mut level, mut low) = (self.noise_level, self.noise_low);
         self.noise_filter
-            .process_band_into(noise, output, |output, _, sample| {
+            .band_into(noise, output, |output, _, sample| {
                 low += smoothing * (sample - low);
                 *output += level.advance() * (sample - low);
             });

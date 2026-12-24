@@ -205,7 +205,10 @@ impl Kit {
         for voice in voices.oldest_first() {
             self.start(voice, context, &parameters);
         }
-        let mut squares = None;
+        let mut squares = Squares {
+            narrow: None,
+            wide: None,
+        };
         self.render_squares(context, &mut squares);
         for (voice, slot) in VoiceIndex::all().zip(&mut self.slots) {
             let State::Sounding(hit) = &mut slot.state else {
@@ -227,7 +230,7 @@ impl Kit {
                 hit.set(&parameters, context.recordings());
             }
             let start = start.map_or(0, usize::from).min(TICK);
-            has_failed |= hit.render(start, context.recordings(), squares.as_ref(), samples);
+            has_failed |= hit.render(start, context.recordings(), &squares, samples);
             if has_failed {
                 report.record(Fault::SilentRecording);
             }
@@ -269,23 +272,38 @@ impl Kit {
         }
     }
 
-    /// Computes the square waves of the tick, from the frame at which the first metal hit
-    /// needs them. Without such a hit or the loops, `squares` stays empty.
-    fn render_squares(&mut self, context: &TickContext<'_>, squares: &mut Option<Squares>) {
-        let sounding = VoiceIndex::all().zip(&self.slots);
-        let metal = sounding.filter(|(_, slot)| slot.hit().is_some_and(Hit::is_metal));
-        let starts = metal.map(|(voice, _)| self.voices.frames(voice).start());
-        if let Some(start) = starts.map(|start| start.map_or(0, usize::from)).min()
-            && let (Some(loops), Some(oscillators)) = (context.loops(), &mut self.oscillators)
-        {
-            let start = start.min(TICK);
-            let squares = squares.insert(Squares {
-                pair: [0.0; TICK],
-                all: [0.0; TICK],
+    /// Computes the square waves of the tick, from the frame at which the first hit needs
+    /// them. Each width stays empty without a hit that plays from it, and both do without
+    /// the loops.
+    fn render_squares(&mut self, context: &TickContext<'_>, squares: &mut Squares) {
+        let start_of = |is_cymbal: bool| {
+            let sounding = VoiceIndex::all().zip(&self.slots);
+            let metal = sounding.filter(|(_, slot)| {
+                slot.hit()
+                    .is_some_and(|hit| hit.is_metal() && hit.is_cymbal() == is_cymbal)
             });
-            let (_, pair) = squares.pair.split_at_mut(start);
-            let (_, all) = squares.all.split_at_mut(start);
-            oscillators.render(loops, pair, all);
+            let starts = metal.map(|(voice, _)| self.voices.frames(voice).start());
+            starts.map(|start| start.map_or(0, usize::from)).min()
+        };
+        let [narrow, wide] = [false, true].map(start_of);
+        let (Some(loops), Some(oscillators)) = (context.loops(), &mut self.oscillators) else {
+            return;
+        };
+        let Some(start) = narrow.into_iter().chain(wide).min() else {
+            return;
+        };
+        let start = start.min(TICK);
+        let mut others = oscillators.clone();
+        if wide.is_some() {
+            let all = squares.wide.insert([0.0; TICK]);
+            let (_, all) = all.split_at_mut(start);
+            oscillators.render_wide(loops, all);
+        }
+        if narrow.is_some() {
+            let [pair, all] = squares.narrow.insert([[0.0; TICK]; 2]);
+            let ((_, pair), (_, all)) = (pair.split_at_mut(start), all.split_at_mut(start));
+            others.render(loops, pair, all);
+            *oscillators = others;
         }
     }
 

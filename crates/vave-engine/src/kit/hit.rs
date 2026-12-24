@@ -54,8 +54,11 @@ pub(super) fn seed(seed: u32, count: u32) -> u32 {
 /// The square waves of a tick, from which the hits of [`Metal`] play.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Squares {
-    pub(super) pair: TickBuffer,
-    pub(super) all: TickBuffer,
+    /// The narrow squares of the first two oscillators and of all, for the hi-hats and the
+    /// cowbell.
+    pub(super) narrow: Option<[TickBuffer; 2]>,
+    /// The wide squares of all oscillators, for the cymbal.
+    pub(super) wide: Option<TickBuffer>,
 }
 
 /// A sounding hit.
@@ -78,7 +81,10 @@ enum Sound {
     Parts(Parts),
     Kick(Kick),
     Snare(Snare),
+    /// A hi-hat, which plays from the narrow squares of all oscillators.
     Metal(Metal),
+    /// The cymbal, which plays from the wide squares.
+    Cymbal(Metal),
     /// The cowbell, which plays from the pair of oscillators.
     Cowbell(Metal),
     Clap(Clap),
@@ -135,9 +141,14 @@ impl Hit {
                 Sound::Snare(Snare::new(kind, seed, parameters.snare(pitch)))
             }
             Some(Model::Metal(Kind::Cowbell)) => {
-                Sound::Cowbell(Metal::new(Kind::Cowbell, parameters.metal(pitch)))
+                Sound::Cowbell(Metal::new(Kind::Cowbell, seed, parameters.metal(pitch)))
             }
-            Some(Model::Metal(kind)) => Sound::Metal(Metal::new(kind, parameters.metal(pitch))),
+            Some(Model::Metal(Kind::Cymbal)) => {
+                Sound::Cymbal(Metal::new(Kind::Cymbal, seed, parameters.metal(pitch)))
+            }
+            Some(Model::Metal(kind)) => {
+                Sound::Metal(Metal::new(kind, seed, parameters.metal(pitch)))
+            }
             Some(Model::Clap(kind)) => Sound::Clap(Clap::new(kind, seed, parameters.clap(pitch))),
         };
         let (level, [left, right]) = gains(&note, parameters);
@@ -167,7 +178,9 @@ impl Hit {
             Sound::Parts(parts) => parts.set(self.entry, &parameters.parts(pitch), recordings),
             Sound::Kick(kick) => kick.set(parameters.kick(pitch)),
             Sound::Snare(snare) => snare.set(parameters.snare(pitch)),
-            Sound::Metal(metal) | Sound::Cowbell(metal) => metal.set(parameters.metal(pitch)),
+            Sound::Metal(metal) | Sound::Cymbal(metal) | Sound::Cowbell(metal) => {
+                metal.set(parameters.metal(pitch));
+            }
             Sound::Clap(clap) => clap.set(parameters.clap(pitch)),
         }
     }
@@ -178,7 +191,7 @@ impl Hit {
         &mut self,
         start: usize,
         recordings: &[Recording<'_>],
-        squares: Option<&Squares>,
+        squares: &Squares,
         output: &mut TickBuffer,
     ) -> bool {
         let (before, output) = output.split_at_mut(start);
@@ -191,9 +204,12 @@ impl Hit {
             }
             Sound::Kick(kick) => kick.render(output),
             Sound::Snare(snare) => snare.render(output),
-            Sound::Metal(metal) => render_metal(metal, squares.map(|squares| &squares.all), output),
+            Sound::Metal(metal) => {
+                render_metal(metal, squares.narrow.as_ref().map(|[_, all]| all), output);
+            }
+            Sound::Cymbal(metal) => render_metal(metal, squares.wide.as_ref(), output),
             Sound::Cowbell(metal) => {
-                render_metal(metal, squares.map(|squares| &squares.pair), output);
+                render_metal(metal, squares.narrow.as_ref().map(|[pair, _]| pair), output);
             }
             Sound::Clap(clap) => clap.render(output),
         }
@@ -218,7 +234,14 @@ impl Hit {
     }
 
     pub(super) const fn is_metal(&self) -> bool {
-        matches!(self.sound, Sound::Metal(_) | Sound::Cowbell(_))
+        matches!(
+            self.sound,
+            Sound::Metal(_) | Sound::Cymbal(_) | Sound::Cowbell(_)
+        )
+    }
+
+    pub(super) const fn is_cymbal(&self) -> bool {
+        matches!(self.sound, Sound::Cymbal(_))
     }
 
     /// Returns the present level with all gains but that of the pan.
@@ -227,7 +250,7 @@ impl Hit {
             Sound::Parts(parts) => parts.level(),
             Sound::Kick(kick) => kick.level(),
             Sound::Snare(snare) => snare.level(),
-            Sound::Metal(metal) | Sound::Cowbell(metal) => metal.level(),
+            Sound::Metal(metal) | Sound::Cymbal(metal) | Sound::Cowbell(metal) => metal.level(),
             Sound::Clap(clap) => clap.level(),
         };
         level * self.level
@@ -238,7 +261,9 @@ impl Hit {
             Sound::Parts(parts) => parts.is_finished(),
             Sound::Kick(kick) => kick.is_finished(),
             Sound::Snare(snare) => snare.is_finished(),
-            Sound::Metal(metal) | Sound::Cowbell(metal) => metal.is_finished(),
+            Sound::Metal(metal) | Sound::Cymbal(metal) | Sound::Cowbell(metal) => {
+                metal.is_finished()
+            }
             Sound::Clap(clap) => clap.is_finished(),
         }
     }
@@ -246,9 +271,13 @@ impl Hit {
 
 /// Renders the frames at the end of a tick. Without the square waves, the hit is silent.
 fn render_metal(metal: &mut Metal, squares: Option<&TickBuffer>, output: &mut [f32]) {
+    let has_squares = squares.is_some();
     let squares = squares.unwrap_or(const { &[0.0; TICK_FRAMES as usize] });
     let (_, squares) = squares.split_at(squares.len().saturating_sub(output.len()));
     metal.render(squares, output);
+    if !has_squares {
+        output.fill(0.0);
+    }
 }
 
 /// Returns the level of a hit and its gains for both channels.

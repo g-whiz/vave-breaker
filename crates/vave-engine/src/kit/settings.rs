@@ -9,7 +9,7 @@ use vave_mod::{Curve, ParameterIndex, Place, Sum, TrackModulation, VoiceIndex};
 use crate::tables::{
     PITCH, SHARE,
     kit::{HIT_PARAMETERS, HITS, stored_value},
-    models::{BURST_DECAY, HOLD, METAL_DECAY, SPACING},
+    models::{BURST_DECAY, HOLD, METAL_DECAY, SPACING, SWELL_TIME},
 };
 
 /// The numbers of the parameters of a hit. A drum model gives most of them another meaning.
@@ -202,6 +202,14 @@ impl HitParameters<'_> {
             tone: self.tone(pitch),
             low_cut: self.low_cut(pitch),
             bite: self.share(number::RATIO),
+            attack: self.share(number::INDEX),
+            attack_time: self.fall(number::SWEEP_TIME),
+            swell: self.share(number::SWEEP),
+            swell_time: limited!(
+                FallTime,
+                seconds,
+                self.through(number::FEEDBACK, SWELL_TIME)
+            ),
         }
     }
 
