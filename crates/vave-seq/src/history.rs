@@ -224,7 +224,6 @@ impl History {
     /// A step whose changes have cancelled each other out is forgotten. What it has
     /// taken from the redo and from the oldest steps does not come back.
     pub fn end_step(&mut self, song: &Song) {
-        self.follow(song);
         let mut step = self.present_step();
         let has_changed = step.any(|offset| {
             self.entry(offset)

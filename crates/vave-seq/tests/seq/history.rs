@@ -807,6 +807,18 @@ fn every_call_notices_a_change_without_the_history() {
 }
 
 #[test]
+fn a_value_recorded_after_a_change_without_the_history_stays() {
+    let (mut song, mut history) = (Song::new(), History::new());
+    history.apply(&mut song, &Edit::Seed(1)).unwrap();
+    song.apply(&Edit::Seed(2)).unwrap();
+    history.record(&song, Other::new(6, [0; 12])).unwrap();
+    let undone = history.undo(&mut song, Other::value);
+    assert_eq!(undone, Some(Changed::Other(6)));
+    assert_eq!(history.undo(&mut song, Other::value), None);
+    assert_eq!(song.seed(), 2);
+}
+
+#[test]
 fn a_direct_clear_counts_only_if_the_clip_has_content() {
     let clip = id(0, 0);
     let steps = StepCount::new(5).unwrap();
