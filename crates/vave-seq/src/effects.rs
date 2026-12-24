@@ -93,77 +93,71 @@ fn has_effects(patch: &Patch) -> bool {
 }
 
 /// What happens to a fixed note that the mode does not have.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OutsideMode {
     Nearest,
     Up,
     Drop,
 }
 
+/// The key and the mode of a track, as they apply to the notes that start now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Scale {
+    pub(crate) key: Key,
+    pub(crate) mode: Mode,
+    outside_mode: OutsideMode,
+}
+
 /// The note effects of a track, as they apply to the notes that start now.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Effects<'a> {
-    key: Key,
-    mode: Mode,
-    outside_mode: OutsideMode,
+    scale: Scale,
     tuning: &'a Tuning,
 }
 
-impl<'a> Effects<'a> {
+/// Returns the entry of a choice, which a lane or else the patch selects.
+fn entry(patch: &Patch, automation: &Automation, number: u8, choices: &[&str]) -> u8 {
+    let automated = automation.0.get(usize::from(number)).copied().flatten();
+    let base = || {
+        patch
+            .parameter(Place::NoteEffects, number)
+            .map_or(Norm::ZERO, |parameter| patch.base(parameter))
+    };
+    let count = u8::try_from(choices.len()).unwrap_or(u8::MAX);
+    automated.unwrap_or_else(base).choice(count)
+}
+
+impl Scale {
+    pub(crate) const CHROMATIC: Self = Self {
+        key: Key::C,
+        mode: Mode::Chromatic,
+        outside_mode: OutsideMode::Nearest,
+    };
+
     /// Reads the parameters of a track, which `project` completes.
-    pub(crate) fn new(
-        song: &'a Song,
-        patch: &Patch,
-        automation: &Automation,
-        project: (Key, Mode),
-    ) -> Self {
+    pub(crate) fn new(patch: &Patch, automation: &Automation, project: (Key, Mode)) -> Self {
         if !has_effects(patch) {
-            return Self {
-                key: Key::C,
-                mode: Mode::Chromatic,
-                outside_mode: OutsideMode::Nearest,
-                tuning: &Tuning::EQUAL,
-            };
+            return Self::CHROMATIC;
         }
-        let entry = |number: u8, choices: &[&str]| {
-            let automated = automation.0.get(usize::from(number)).copied().flatten();
-            let base = || {
-                patch
-                    .parameter(Place::NoteEffects, number)
-                    .map_or(Norm::ZERO, |parameter| patch.base(parameter))
-            };
-            let count = u8::try_from(choices.len()).unwrap_or(u8::MAX);
-            automated.unwrap_or_else(base).choice(count)
-        };
-        let key = entry(KEY, KEYS)
+        let key = entry(patch, automation, KEY, KEYS)
             .checked_sub(1)
             .and_then(|key| Key::new(key).ok());
-        let mode = entry(MODE, Mode::CHOICES)
+        let mode = entry(patch, automation, MODE, Mode::CHOICES)
             .checked_sub(1)
             .and_then(|mode| Mode::ALL.get(usize::from(mode)).copied());
-        let tuning = entry(TUNING, TUNINGS).checked_sub(1).map(|tuning| {
-            let built_in = BuiltInTuning::ALL.get(usize::from(tuning));
-            let user = || tuning.checked_sub(BuiltInTuning::COUNT);
-            let user = || UserTuningIndex::new(user()?).ok();
-            built_in
-                .map(|tuning| tuning.table())
-                .or_else(|| user().map(|index| song.tuning(index)))
-                .unwrap_or(&Tuning::EQUAL)
-        });
         Self {
             key: key.unwrap_or(project.0),
             mode: mode.unwrap_or(project.1),
-            outside_mode: match entry(RULE, RULES) {
+            outside_mode: match entry(patch, automation, RULE, RULES) {
                 0 => OutsideMode::Nearest,
                 1 => OutsideMode::Up,
                 _ => OutsideMode::Drop,
             },
-            tuning: tuning.unwrap_or(&Tuning::EQUAL),
         }
     }
 
     /// Returns the note that a pitch plays, or `None` when it does not play.
-    pub(crate) fn note(&self, pitch: Pitch) -> Option<NoteNumber> {
+    pub(crate) fn note(self, pitch: Pitch) -> Option<NoteNumber> {
         let note = match pitch {
             Pitch::Degree(degree) => return Some(self.mode.note(degree, self.key)),
             Pitch::Note(note) => i32::from(note.number()),
@@ -182,9 +176,43 @@ impl<'a> Effects<'a> {
         };
         note.map(NoteNumber::folded)
     }
+}
+
+impl<'a> Effects<'a> {
+    /// Reads the parameters of a track, which `project` completes.
+    pub(crate) fn new(
+        song: &'a Song,
+        patch: &Patch,
+        automation: &Automation,
+        project: (Key, Mode),
+    ) -> Self {
+        let choice = if has_effects(patch) {
+            entry(patch, automation, TUNING, TUNINGS)
+        } else {
+            0
+        };
+        let tuning = choice.checked_sub(1).map(|tuning| {
+            let built_in = BuiltInTuning::ALL.get(usize::from(tuning));
+            let user = || tuning.checked_sub(BuiltInTuning::COUNT);
+            let user = || UserTuningIndex::new(user()?).ok();
+            built_in
+                .map(|tuning| tuning.table())
+                .or_else(|| user().map(|index| song.tuning(index)))
+                .unwrap_or(&Tuning::EQUAL)
+        });
+        Self {
+            scale: Scale::new(patch, automation, project),
+            tuning: tuning.unwrap_or(&Tuning::EQUAL),
+        }
+    }
+
+    /// Returns the note that a pitch plays, or `None` when it does not play.
+    pub(crate) fn note(&self, pitch: Pitch) -> Option<NoteNumber> {
+        self.scale.note(pitch)
+    }
 
     /// Returns the pitch of a note after tuning.
     pub(crate) fn pitch(&self, note: NoteNumber, fine_offset: FineOffset) -> TunedPitch {
-        self.tuning.pitch(note, fine_offset, self.key)
+        self.tuning.pitch(note, fine_offset, self.scale.key)
     }
 }

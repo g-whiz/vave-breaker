@@ -146,9 +146,9 @@ pub struct Store<F> {
     copies: [Option<Copy>; PLACES],
     /// The places in which a write has failed since the start.
     failed: [bool; PLACES],
-    /// The slot of the copy that the store has tried to erase in a place, as long as that
-    /// copy can still come back.
-    left_over: [Option<ProjectSlot>; PLACES],
+    /// The slot and the sequence number of the copy that the store has tried to erase in a
+    /// place, as long as that copy can still come back.
+    left_over: [Option<(ProjectSlot, u32)>; PLACES],
     /// Whether no place without a valid header can hold one that comes back.
     pub(crate) is_clean: bool,
     /// The place that the store has written to the end, until the next write
@@ -325,9 +325,10 @@ impl<F: ProjectFlash> Store<F> {
     /// Remembers which copy the erase of a place is about to remove. A copy whose
     /// header reads as invalid does not replace what is known from before.
     pub(crate) fn begin_erase(&mut self, place: FlashPlace) {
-        let owner = self.copy(place).map(|copy| copy.header.slot);
+        let copy = self.copy(place);
+        let copy = copy.map(|copy| (copy.header.slot, copy.header.sequence));
         if let Some(entry) = self.left_over.get_mut(usize::from(place.number())) {
-            *entry = owner.or(*entry);
+            *entry = copy.or(*entry);
         }
     }
 
@@ -342,12 +343,16 @@ impl<F: ProjectFlash> Store<F> {
     /// one.
     pub(crate) fn has_left_over(&self, slot: ProjectSlot, except: FlashPlace) -> bool {
         let mut places = FlashPlace::all().zip(self.left_over);
-        places.any(|(place, owner)| place != except && owner == Some(slot))
+        places.any(|(place, copy)| place != except && copy.is_some_and(|(owner, _)| owner == slot))
     }
 
-    /// Returns the highest sequence number in the headers of a slot.
+    /// Returns the highest sequence number in the headers of a slot and in what is known
+    /// of its old copies.
     pub(crate) fn highest_sequence(&self, slot: ProjectSlot) -> u32 {
         let numbers = self.copies_of(slot).map(|(_, copy)| copy.header.sequence);
+        let left_over = self.left_over.iter().flatten();
+        let left_over = left_over.filter(|(owner, _)| *owner == slot);
+        let numbers = numbers.chain(left_over.map(|(_, sequence)| *sequence));
         numbers.max().unwrap_or(0)
     }
 

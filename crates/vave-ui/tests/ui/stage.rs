@@ -36,7 +36,7 @@ pub(crate) struct Stage {
     pub(crate) now: u32,
     picture: Picture,
     pub(crate) display: Vec<[u8; 2]>,
-    patches: [Patch; TRACKS],
+    pub(crate) patches: [Patch; TRACKS],
     /// The track and the number of each start of a note.
     pub(crate) starts: Vec<(u8, u8)>,
     /// The notes that started and did not end.

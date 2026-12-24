@@ -9,11 +9,10 @@
 //! or a drum. A [`TrackReport`] counts what went wrong in the audio path, which returns no
 //! errors.
 //!
-//! [`sampler`] and [`synthesizer`] hold the first two instruments. [`chops`] says which part
+//! [`sampler`], [`kit`], and [`synthesizer`] hold the instruments. [`chops`] says which part
 //! of which recording each note of the sampler plays, and [`waveform`] turns a part of a
-//! recording into the columns of a picture. The module [`kit`] is the place for the third
-//! instrument and is empty. [`slot`] holds an insert effect of a track and changes it
-//! without a click.
+//! recording into the columns of a picture. [`slot`] holds an insert effect of a track and
+//! changes it without a click.
 //!
 //! [`channel`] sets the level, the pan, and the sends of a track, and [`mixer`] adds the
 //! tracks. A [`TrackAudio`] goes from the one to the other.

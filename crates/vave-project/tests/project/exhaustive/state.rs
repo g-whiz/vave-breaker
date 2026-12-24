@@ -1,6 +1,6 @@
 use vave_project::{PLACES, PROJECTS};
 
-use super::memory::slots_of;
+use super::memory::notes_of;
 
 /// What a copy is worth to the user. The label of a deletion mark says nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,7 +147,7 @@ impl State {
     pub(super) fn key(&self) -> u128 {
         let mut key = 0;
         let option = |value: Option<u8>| value.map_or(7, u128::from);
-        put(&mut key, 11, self.memory.try_into().unwrap());
+        put(&mut key, 16, self.memory.try_into().unwrap());
         put(&mut key, 1, self.is_spent.into());
         put(&mut key, 3, option(self.damaged));
         put(&mut key, 3, option(self.bad_place));
@@ -211,7 +211,8 @@ impl State {
     }
 
     /// Returns the state in which slots, sequence numbers, and marks that behave
-    /// alike are the same. A slot that the store remembers keeps its number.
+    /// alike are the same. A slot that the store remembers keeps its number, and so do the
+    /// sequence numbers in its notes.
     pub(super) fn normal(mut self, slots: u8) -> Self {
         for entry in &mut self.contents {
             *entry = entry.filter(|copy| copy.header != Part::Absent);
@@ -221,14 +222,19 @@ impl State {
                 copy.label = Label::Kept;
             }
         }
+        let notes = notes_of(self.memory);
         for slot in 0..slots {
-            self.lower_sequences(slot);
+            let own = notes.iter().filter(|(owner, _)| *owner == slot);
+            let fixed: Vec<u8> = own.map(|(_, sequence)| *sequence).collect();
+            self.lower_sequences(slot, &fixed, slots <= 2);
         }
         let first_place = |slot: u8| {
             let mut copies = self.contents.iter();
             copies.position(|copy| copy.is_some_and(|copy| copy.slot == slot))
         };
-        let remembered = slots_of(self.memory);
+        let mut remembered: Vec<u8> = notes.iter().map(|(owner, _)| *owner).collect();
+        remembered.sort_unstable();
+        remembered.dedup();
         let mut order: Vec<u8> = (0..slots)
             .filter(|slot| !remembered.contains(slot))
             .collect();
@@ -261,8 +267,17 @@ impl State {
 
     /// Lowers the sequence numbers of a slot and keeps what the store can see of
     /// them. New numbers follow the highest one that can be read, which is never
-    /// below the highest solid one. Up to there only the order matters.
-    pub(super) fn lower_sequences(&mut self, slot: u8) {
+    /// below the highest solid one, as long as that one stays solid.
+    ///
+    /// The distances between numbers stay up to 3 if `is_fine`. Otherwise only the order
+    /// stays up to the highest solid number. That is an approximation, because a solid
+    /// header can become weak later, and the distance to the next lower number then
+    /// decides about the new one. It keeps a search with 3 or 4 slots small enough.
+    ///
+    /// The numbers in `fixed` stay as they are, because the memory of the store has them.
+    /// Those between the highest solid one and a fixed one stay too, because their
+    /// distances matter after a start, which removes the memory.
+    pub(super) fn lower_sequences(&mut self, slot: u8, fixed: &[u8], is_fine: bool) {
         const LARGEST_GAP: u8 = 3;
         let copies = || {
             self.contents
@@ -272,14 +287,19 @@ impl State {
         };
         let solid = copies().filter(|copy| copy.header == Part::Solid);
         let highest_solid = solid.map(|copy| copy.sequence).max().unwrap_or(0);
+        let highest_fixed = fixed.iter().copied().max().unwrap_or(0);
         let mut numbers = [0; HIGHEST as usize + 1];
         let (mut last, mut lowered) = (0, 0);
         for number in 1..=HIGHEST {
-            if copies().any(|copy| copy.sequence == number) {
-                lowered += if number <= highest_solid {
-                    1
+            let is_fixed =
+                fixed.contains(&number) || (highest_solid..=highest_fixed).contains(&number);
+            if is_fixed || copies().any(|copy| copy.sequence == number) {
+                lowered = if is_fixed {
+                    number
+                } else if number <= highest_solid && !is_fine {
+                    lowered + 1
                 } else {
-                    (number - last).min(LARGEST_GAP)
+                    lowered + (number - last).min(LARGEST_GAP)
                 };
                 last = number;
             }

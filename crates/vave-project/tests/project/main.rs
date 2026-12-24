@@ -21,6 +21,8 @@ mod flash;
 #[cfg(test)]
 mod headers;
 #[cfg(test)]
+mod histories;
+#[cfg(test)]
 mod interruptions;
 #[cfg(test)]
 mod limits;

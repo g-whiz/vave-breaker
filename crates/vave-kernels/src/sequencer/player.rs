@@ -35,7 +35,7 @@ const QUANTIZATIONS: [LaunchQuantization; 3] = [
 
 #[inline(never)]
 fn status(state: &State) -> Status {
-    state.sequencer.status()
+    state.sequencer.status(&state.patches)
 }
 
 /// Splits the note of a clip that comes at `place`, on a later step.
@@ -92,6 +92,9 @@ fn play_block(state: &mut State) -> u32 {
     let status = status(state);
     for status in TrackIndex::all().map(|track| status.track(track)) {
         digest.add(status.pulses_until_launch().unwrap_or(u32::MAX));
+        let degree = Degree::new(-9).ok().map(Pitch::Degree);
+        let note = degree.and_then(|degree| status.note(degree));
+        digest.add(note.map_or(u32::MAX, |note| note.number().into()));
         if let Some(position) = status.position() {
             digest.add(position.step().number().into());
             digest.add(position.progress().steps().into());
@@ -267,7 +270,10 @@ fn random_command(song: &Song, random: &mut Random) -> Option<Command> {
         }
         20 => Command::CancelLaunch(track),
         21 => Command::CancelScene,
-        22 | 23 => Command::Scene(*song.scene(SceneIndex::new(random.below(4)).ok()?)),
+        22 | 23 => {
+            let scene = SceneIndex::new(random.below(4)).ok()?;
+            Command::Scene(scene, *song.scene(scene))
+        }
         _ => return None,
     })
 }

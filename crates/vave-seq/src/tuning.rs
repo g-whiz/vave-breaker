@@ -92,6 +92,10 @@ impl Tuning {
         &self.0
     }
 
+    pub(crate) const fn offsets_mut(&mut self) -> &mut [TuningOffset; OCTAVE] {
+        &mut self.0
+    }
+
     /// Returns the pitch of a note with its own offset, in the key of the track.
     ///
     /// The function is safe to call in the audio path.

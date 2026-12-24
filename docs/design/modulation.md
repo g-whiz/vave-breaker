@@ -290,6 +290,7 @@ impl TrackModulation {
     pub fn set_segment(&mut self, lane: LaneIndex, segment: Option<Segment>);
     pub fn tick(&mut self, position: SongPosition);
     pub fn track_value(&self, parameter: ParameterIndex) -> f32;
+    pub fn track_values<const COUNT: usize>(&self, first: ParameterIndex) -> Option<&[f32; COUNT]>;
     pub fn modulation(&self, parameter: ParameterIndex) -> f32;
     pub fn voice_value(&self, parameter: ParameterIndex, voice: VoiceIndex) -> f32;
     pub fn next_choice(&self, parameter: ParameterIndex) -> Option<u8>;

@@ -293,6 +293,67 @@ fn failed_erase_of_the_newest_copy_is_repeated() {
     assert!(is_empty(&unit, 0));
 }
 
+/// A newest copy that can come back after a write that has succeeded. Its header cannot
+/// be read, so only the store knows its number.
+#[test]
+fn unreadable_newest_copy_loses_to_a_later_write() {
+    let projects = [
+        (0, "A1"),
+        (1, "B"),
+        (2, "C"),
+        (3, "D"),
+        (0, "A2"),
+        (1, "B2"),
+    ];
+    let mut unit = with_projects(&projects);
+    let old = unit.place(4).clone();
+    unit.break_places(vec![1, 4]);
+    unit.refuse_programs(vec![1, 4]);
+    assert_eq!(unit.delete(0), Err(DeleteError::NotErased));
+    assert_eq!(unit.delete(2), Err(DeleteError::NotErased));
+    assert!(StoredCopy::read(unit.place(4)).is_none());
+
+    let mut deleted = unit.clone();
+    deleted.delete(0).unwrap();
+    deleted.start_as(&[(4, &old)]);
+    assert!(StoredCopy::read(deleted.place(4)).is_some());
+    assert!(is_empty(&deleted, 0));
+
+    unit.save(0, &named("New")).unwrap();
+    unit.start_as(&[(4, &old)]);
+    assert!(StoredCopy::read(unit.place(4)).is_some());
+    assert_eq!(name(&unit, 0), "New");
+}
+
+/// An unconfirmed newest copy that can come back confirmed. An older copy of the same project
+/// can still be read, with a number that is 1 lower.
+#[test]
+fn unreadable_unconfirmed_copy_loses_to_a_later_save() {
+    let projects = [(1, "B"), (0, "A1"), (2, "C"), (3, "D"), (1, "B2")];
+    let mut unit = with_projects(&projects);
+    let mut image = Image::of(&named("A2"));
+    image.sequence = 2;
+    image.name[..2].copy_from_slice(b"A2");
+    let second = image.bytes();
+    unit.fail_after(CONFIRMATION, Fault::Error);
+    unit.save(0, &named("A2")).unwrap_err();
+    unit.read_as(0, &without_page(&second, 1));
+    unit.break_places(vec![0]);
+    unit.refuse_programs(vec![0]);
+    let result = unit.save(3, &named("New D"));
+    assert_eq!(result, Err(SaveError::NoGoodPlace));
+    assert!(StoredCopy::read(unit.place(0)).is_none());
+    assert_eq!(unit.delete(2), Err(DeleteError::NotErased));
+    assert!(is_empty(&unit, 2));
+
+    unit.save(0, &named("A3")).unwrap();
+    unit.start_as(&[(0, &second)]);
+    let copies = [0, 2].map(|place| StoredCopy::read(unit.place(place)).unwrap());
+    assert_eq!(copies.map(|copy| copy.sequence()), [2, 3]);
+    assert!(copies.iter().all(StoredCopy::is_confirmed));
+    assert_eq!(name(&unit, 0), "A3");
+}
+
 /// The same with programs in the bad place that report a success and change nothing.
 #[test]
 fn old_copy_under_ignored_programs() {

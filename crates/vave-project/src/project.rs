@@ -1,8 +1,8 @@
 use vave_engine::chops::{Chop, Chops};
 use vave_mod::{Curve, Descriptor, ModuleDescriptor, Norm, Patch, PatchChange, PatchError, Place};
 use vave_seq::{
-    Edit, EditError, Key, LaunchQuantization, Mode, Song, Swing, SwingGrid, TRACKS, Tempo,
-    TrackIndex,
+    Changed, Edit, EditError, History, HistoryError, Key, LaunchQuantization, Mode, OTHER_BYTES,
+    Other, Song, Swing, SwingGrid, TRACKS, Tempo, TrackIndex,
 };
 
 use crate::{
@@ -429,17 +429,78 @@ impl Project {
         &self.shared
     }
 
-    /// Changes the clips, the scenes, the tunings, or the seed.
-    ///
-    /// The song does not know the sound, so it accepts a lane for a parameter that no
-    /// module of the track has. Only a save refuses such a project.
+    /// Changes the clips, the scenes, the tunings, or the seed, without an undo. A
+    /// [`History`] of the project then forgets its steps at its next call.
     ///
     /// # Errors
     ///
-    /// Returns the reason why the song refuses the edit, which leaves the project as it
-    /// was.
+    /// Returns [`EditError::NoParameter`] for a lane whose parameter no module of the
+    /// track has, or the reason why the song refuses the edit. Either leaves the project
+    /// as it was.
     pub fn edit_song(&mut self, edit: &Edit) -> Result<(), EditError> {
+        self.check_parameter(edit)?;
         self.song.apply(edit)
+    }
+
+    fn check_parameter(&self, edit: &Edit) -> Result<(), EditError> {
+        if let Edit::Lane(clip, _, Some(settings)) = *edit {
+            let patch = self.patches.get(usize::from(clip.track().number()));
+            patch
+                .and_then(|patch| patch.descriptor(settings.parameter()))
+                .ok_or(EditError::NoParameter)?;
+        }
+        Ok(())
+    }
+
+    /// Changes the clips, the scenes, the tunings, or the seed, and adds the change to
+    /// the present step of `history`.
+    ///
+    /// A history belongs to one value of this type. A load into it empties the history,
+    /// but a program that puts another value in its place calls [`History::clear`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_project::Project;
+    /// use vave_seq::{Changed, Edit, History};
+    ///
+    /// let (mut project, mut history) = (Project::new(), History::new());
+    /// project.edit_song_in(&mut history, &Edit::Seed(7))?;
+    /// history.end_step(project.song());
+    ///
+    /// let changed = project.undo(&mut history, |other| other.value());
+    /// assert_eq!((changed, project.song().seed()), (Some(Changed::Seed), 0));
+    /// project.redo(&mut history, |other| other.value());
+    /// assert_eq!(project.song().seed(), 7);
+    /// # Ok::<(), vave_seq::HistoryError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns the same reasons as [`edit_song`](Self::edit_song), or that the step has no
+    /// room for the change. Each leaves the project as it was.
+    pub fn edit_song_in(&mut self, history: &mut History, edit: &Edit) -> Result<(), HistoryError> {
+        self.check_parameter(edit).map_err(HistoryError::Edit)?;
+        history.apply(&mut self.song, edit)
+    }
+
+    /// Takes back the last step of `history`, as [`History::undo`] describes it.
+    pub fn undo(
+        &mut self,
+        history: &mut History,
+        exchange: impl FnMut(Other) -> [u8; OTHER_BYTES],
+    ) -> Option<Changed> {
+        history.undo(&mut self.song, exchange)
+    }
+
+    /// Does the step of `history` again that was undone last, as [`History::redo`]
+    /// describes it.
+    pub fn redo(
+        &mut self,
+        history: &mut History,
+        exchange: impl FnMut(Other) -> [u8; OTHER_BYTES],
+    ) -> Option<Changed> {
+        history.redo(&mut self.song, exchange)
     }
 
     /// Changes the sound of a track, and removes the automation lanes whose parameter

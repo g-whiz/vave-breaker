@@ -130,7 +130,7 @@ const GENERAL: &[Kernel] = &[
     Kernel::new("tan", filters::tan_sweep, (1005, 0x18f0_1c44_7574_0434)),
     Kernel::new("log2", filters::log2_sweep, (1005, 0x838c_3938_1dfa_9786)),
     Kernel::from_state("modulation", modulation::run, (435, 0x540c_5222_d844_f3c6)),
-    Kernel::from_state("sequencer", sequencer::run, (1241, 0x79fe_5d05_d851_6f72)),
+    Kernel::from_state("sequencer", sequencer::run, (1279, 0xae18_ec96_311b_3193)),
     Kernel::from_state("project", project::run, (107, 0x241d_6c2f_885b_2067)),
     Kernel::new(
         "saturating",

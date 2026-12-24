@@ -202,7 +202,8 @@ fn edit_with_a_held_sound_stays_on_the_track() {
     stage.press(white(2));
     stage.tap(button(Button::Edit));
     assert_eq!(stage.interface.screen(), Screen::Track);
-    assert_eq!(stage.session.status().track(track(0)).clip(), None);
+    let status = stage.session.status(&stage.patches);
+    assert_eq!(status.track(track(0)).clip(), None);
 }
 
 #[test]

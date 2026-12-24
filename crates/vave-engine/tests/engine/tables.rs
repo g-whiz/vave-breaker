@@ -282,7 +282,25 @@ fn the_index_of_a_recording_is_its_number() {
         assert_eq!(*name, number.to_string());
     }
     assert_choice(&KIT, 0, "Off");
-    assert_eq!(choices(&KIT, 0)[65..], ["Noise"]);
+    let sounds = [
+        "Noise",
+        "808 kick",
+        "909 kick",
+        "808 tom",
+        "909 tom",
+        "808 snare",
+        "909 snare",
+        "808 rim",
+        "909 rim",
+        "808 claves",
+        "808 hat cl",
+        "808 hat op",
+        "808 cymbal",
+        "808 cowbell",
+        "808 clap",
+        "909 clap",
+    ];
+    assert_eq!(choices(&KIT, 0)[65..], sounds);
 }
 
 #[test]

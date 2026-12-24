@@ -399,6 +399,17 @@ impl TrackModulation {
             .unwrap_or_default()
     }
 
+    /// Returns what [`track_value`](Self::track_value) gives for `COUNT` parameters that
+    /// follow one another in the patch, or `None` if the patch has no room for so many.
+    ///
+    /// The parameters of a module follow one another in the order of its table. An
+    /// instrument that reads many of them in each tick finds its place once.
+    #[must_use]
+    #[inline]
+    pub fn track_values<const COUNT: usize>(&self, first: ParameterIndex) -> Option<&[f32; COUNT]> {
+        self.values.get(first.position()..)?.first_chunk()
+    }
+
     /// Returns what the connections add to a parameter for the whole track, before
     /// the curve and without a limit, or 0 if nothing moves it.
     ///
