@@ -2,9 +2,9 @@ use vave_mod::{Access, Curve, LANES, Lane, LaneIndex, Patch};
 
 use crate::{
     BlockTime, ClipId, ClipIndex, ClipStart, ClipView, FineOffset, Frame, Key, LaneSegment,
-    LaneSpan, Launch, LiveNote, Mode, NoteId, NoteStart, Song, SongTime, Swing, TickIndex,
-    TickTime, TrackIndex,
-    effects::{Automation, Effects},
+    LaneSpan, Launch, LiveNote, Mode, NoteId, NoteStart, SceneIndex, Song, SongTime, Swing,
+    TickIndex, TickTime, TrackIndex,
+    effects::{Automation, Effects, Scale},
     output::TrackOutput,
     playing::{Fill, Playing, Step},
     sounding::{SoundingNotes, Until},
@@ -17,6 +17,9 @@ pub(crate) struct Track {
     pub(crate) notes: SoundingNotes,
     pub(crate) playing: Option<Playing>,
     pub(crate) waiting: Option<Waiting>,
+    /// The scene whose launch took effect last, unless the track got a later one
+    /// by itself.
+    pub(crate) scene: Option<SceneIndex>,
     automation: Automation,
     /// The movements of the lanes that the engine makes now.
     spans: [Option<LaneSpan>; LANES],
@@ -32,14 +35,8 @@ pub(crate) struct Waiting {
     pub(crate) time: SongTime,
     /// The clip to start, or `None` to stop the track.
     pub(crate) clip: Option<ClipIndex>,
-    pub(crate) by: LaunchedBy,
-}
-
-/// What a launch belongs to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LaunchedBy {
-    Track,
-    Scene,
+    /// The scene that the launch belongs to, if it is not one of the track alone.
+    pub(crate) scene: Option<SceneIndex>,
 }
 
 impl Waiting {
@@ -97,6 +94,7 @@ impl Track {
             notes: SoundingNotes::new(),
             playing: None,
             waiting: None,
+            scene: None,
             automation: Automation::NONE,
             spans: [None; LANES],
             revision: 0,
@@ -111,9 +109,14 @@ impl Track {
             self.playing.map(|playing| Waiting {
                 time: SongTime::START,
                 clip: Some(playing.clip),
-                by: LaunchedBy::Track,
+                scene: self.scene,
             })
         });
+    }
+
+    /// Returns the key and the mode for the notes that start now.
+    pub(crate) fn scale(&self, patch: &Patch, project: (Key, Mode)) -> Scale {
+        Scale::new(patch, &self.automation, project)
     }
 
     /// Returns what the waiting launch will do.
@@ -214,6 +217,7 @@ impl Track {
         if let Some(launch) = launch {
             self.notes.end_sequenced(pulse.frame, output);
             self.playing = launch.playing(context);
+            self.scene = launch.scene;
             self.automation = self.playing.map_or(Automation::NONE, |playing| {
                 let clip = context.clip(playing.clip);
                 Automation::new(context.patch, clip, playing.current_step())

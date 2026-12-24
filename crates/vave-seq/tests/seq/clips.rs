@@ -158,7 +158,7 @@ fn a_scene_starts_stops_and_leaves_clips_and_sets_the_mode() {
     stage.edit(Edit::SceneMode(scene, Some((key, Mode::NaturalMinor))));
     stage.play(4);
     stage.blocks(100);
-    let command = Command::Scene(*stage.song.scene(scene));
+    let command = Command::Scene(scene, *stage.song.scene(scene));
     stage.sequencer.command(command);
     let [first, second, third, ..] = stage.blocks(blocks_until(BAR));
     assert_eq!(first.notes(), [(frame(BAR), 40)]);
@@ -350,7 +350,7 @@ fn a_reset_keeps_the_settings_and_forgets_the_fill_and_the_scene() {
         stage.sequencer.command(command);
     }
     stage.block();
-    let waiting = Command::Scene(*stage.song.scene(scene));
+    let waiting = Command::Scene(scene, *stage.song.scene(scene));
     stage.sequencer.command(waiting);
     stage.sequencer.reset();
     stage.block();
@@ -379,7 +379,7 @@ fn a_scene_that_waits_for_a_start_brings_its_mode() {
     stage.edit(Edit::Launch(scene, track(0), Launch::Start(clip(1))));
     stage.edit(Edit::SceneMode(scene, Some((Key::C, Mode::NaturalMinor))));
     stage.blocks(20);
-    let scene = Command::Scene(*stage.song.scene(scene));
+    let scene = Command::Scene(scene, *stage.song.scene(scene));
     stage.sequencer.command(scene);
     stage.blocks(20);
     stage.sequencer.command(Command::Start);

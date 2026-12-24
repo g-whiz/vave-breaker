@@ -1,8 +1,11 @@
 use vave_mod::Norm;
 
-use crate::{ClipIndex, ClipStep, Launch, TRACKS, TrackIndex};
+use crate::{
+    ClipIndex, ClipStep, Key, Launch, LaunchQuantization, Mode, NoteNumber, Pitch, SceneIndex,
+    Swing, TRACKS, Tempo, TrackIndex, effects::Scale,
+};
 
-const _: () = assert!(size_of::<Status>() == 84);
+const _: () = assert!(size_of::<Status>() == 124);
 
 /// What a [`Sequencer`](crate::Sequencer) plays and what waits, at the start of
 /// a block.
@@ -13,6 +16,11 @@ const _: () = assert!(size_of::<Status>() == 84);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Status {
     pub(crate) tracks: [TrackStatus; TRACKS],
+    /// The scene whose key and mode wait.
+    pub(crate) waiting_mode: Option<SceneIndex>,
+    pub(crate) tempo: Tempo,
+    pub(crate) swing: Swing,
+    pub(crate) quantization: LaunchQuantization,
     pub(crate) is_running: bool,
 }
 
@@ -21,6 +29,42 @@ impl Status {
     #[must_use]
     pub const fn is_running(&self) -> bool {
         self.is_running
+    }
+
+    /// Returns the tempo.
+    #[must_use]
+    pub const fn tempo(&self) -> Tempo {
+        self.tempo
+    }
+
+    /// Returns the swing of the project.
+    #[must_use]
+    pub const fn swing(&self) -> Swing {
+        self.swing
+    }
+
+    /// Returns the time for which the next launch would wait.
+    #[must_use]
+    pub const fn quantization(&self) -> LaunchQuantization {
+        self.quantization
+    }
+
+    /// Returns whether a scene plays, which means that at least one track still
+    /// does what the scene launched there.
+    ///
+    /// Two scenes can play at once, each on some of the tracks. A scene that
+    /// launches nothing never plays. The scenes stay while the song is stopped,
+    /// because the next start goes on with their clips.
+    #[must_use]
+    pub fn is_scene_playing(&self, scene: SceneIndex) -> bool {
+        self.tracks.iter().any(|track| track.scene == Some(scene))
+    }
+
+    /// Returns whether a launch of a scene, or its key and mode, still wait.
+    #[must_use]
+    pub fn is_scene_waiting(&self, scene: SceneIndex) -> bool {
+        let mut tracks = self.tracks.iter();
+        self.waiting_mode == Some(scene) || tracks.any(|track| track.waiting_scene == Some(scene))
     }
 
     /// Returns what a track plays and what waits there.
@@ -36,7 +80,10 @@ impl Status {
 pub struct TrackStatus {
     pub(crate) clip: Option<ClipIndex>,
     pub(crate) position: Option<ClipPosition>,
+    pub(crate) scene: Option<SceneIndex>,
+    pub(crate) scale: Scale,
     pub(crate) waiting: Launch,
+    pub(crate) waiting_scene: Option<SceneIndex>,
     pub(crate) pulses_until_launch: Option<u32>,
 }
 
@@ -44,7 +91,10 @@ impl TrackStatus {
     pub(crate) const EMPTY: Self = Self {
         clip: None,
         position: None,
+        scene: None,
+        scale: Scale::CHROMATIC,
         waiting: Launch::Keep,
+        waiting_scene: None,
         pulses_until_launch: None,
     };
 
@@ -61,11 +111,51 @@ impl TrackStatus {
         self.position
     }
 
+    /// Returns the scene that launched what the track does, or `None` when the
+    /// track got its launch by itself.
+    #[must_use]
+    pub const fn scene(&self) -> Option<SceneIndex> {
+        self.scene
+    }
+
+    /// Returns the key in force on the track.
+    ///
+    /// It comes from a lane of the clip, or else from the patch of the track, or
+    /// else from the last scene or command that set one. A track without melodic
+    /// note effects has the key of C in the chromatic mode.
+    #[must_use]
+    pub const fn key(&self) -> Key {
+        self.scale.key
+    }
+
+    /// Returns the mode in force on the track, which comes from the same places as
+    /// the [`key`](Self::key).
+    #[must_use]
+    pub const fn mode(&self) -> Mode {
+        self.scale.mode
+    }
+
+    /// Returns the note that a pitch would play now, or `None` when the track
+    /// drops it, because its mode does not have the note.
+    ///
+    /// A screen finds the piano key of a stored degree with it. The tuning and the
+    /// fine offset do not change the note.
+    #[must_use]
+    pub fn note(&self, pitch: Pitch) -> Option<NoteNumber> {
+        self.scale.note(pitch)
+    }
+
     /// Returns what the waiting launch will do, or [`Launch::Keep`] when none
     /// waits.
     #[must_use]
     pub const fn waiting(&self) -> Launch {
         self.waiting
+    }
+
+    /// Returns the scene of the waiting launch, if it has one.
+    #[must_use]
+    pub const fn waiting_scene(&self) -> Option<SceneIndex> {
+        self.waiting_scene
     }
 
     /// Returns the pulses until the waiting launch, of which a quarter note has

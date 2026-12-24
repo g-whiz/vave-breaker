@@ -203,6 +203,10 @@ The firmware decides what the 27 keys, 14 buttons, and 7 encoders do. The crate 
 - A stopped song has no position, because the next start begins at step 0, and no time until the launch, because the launch waits for that start.
 - The position is the step and the part of the clip that has passed, from 0 to 1. Both come from the time without swing, so the step changes exactly when its notes play. The part therefore moves unevenly with swing. For a clip that starts late inside a swung pair (Section 3.2), it stays at 0 until the first step plays.
 - The use of each pool comes from `Song`, which the screen reads anyway.
+- The tempo, the swing, and the launch quantization are those of the last commands, also before a block has used them.
+- For each track, the status gives the key and mode in force, which come from a lane, the patch, a scene, or the project (PROP-15). It also gives the note that a pitch would play now, so that the screen finds the piano key of a stored degree, or none if the track drops the note. The tuning does not change that note. `status` takes the patches for this reason.
+- `Command::Scene` carries the index of the scene, and each track remembers which scene its launch came from. A scene plays while at least one track still does what it launched there, so two scenes can play at once. A launch on one track takes only that track out of its scene. A scene that launches nothing never plays.
+- A scene waits while one of its launches or its key and mode wait. The scenes stay over a stop, because the next start goes on with their clips, and `reset` forgets them.
 
 ### 6.2. Splitting a Note
 
@@ -311,7 +315,7 @@ impl Sequencer {
     pub fn resend_lanes(&mut self, track: TrackIndex);
     pub fn reset(&mut self);
     pub fn next_block(&mut self, song: &Song, patches: &[Patch; TRACKS], output: &mut BlockOutput);
-    pub fn status(&self) -> Status;
+    pub fn status(&self, patches: &[Patch; TRACKS]) -> Status;
 }
 ```
 
@@ -337,7 +341,7 @@ impl Sequencer {
 - Phantom step: for each setting and interpolation, every pass gives the same values, and an own value is reached at the end of the clip, both to within one tick. Passes are compared without swing, or for clips that are a whole number of swing pairs long. Cases are one automated step, a first automated step after step 1, a jump, and legato into the middle of a segment.
 - Glide: single notes, chords of different sizes with and without strum, an arpeggio, and a ratchet get the pitches of Section 7.4. A change of tuning moves no sounding note.
 - Launches and landings: no note of the old clip whose step lies at or after the launch plays early. A jump moves a waiting launch. After a start, a jump, and a launch with legato, a note whose early time lies before the landing and whose step does not plays once, at the landing. After a stop and a continue between its early time and its step, it does not play again.
-- Status: in every block of clips with different lengths, step lengths, and swings, the step is the one whose notes played last, and the part of the clip that has passed agrees with exact arithmetic. The pulses until a launch lead to the frame in which the clip starts.
+- Status: in every block of clips with different lengths, step lengths, and swings, the step is the one whose notes played last, and the part of the clip that has passed agrees with exact arithmetic. The pulses until a launch lead to the frame in which the clip starts. With random keys, modes, patches, lanes, and launches, a pitch plays the note that the status named before.
 - Launches that are taken back: the track plays on as if there had been no launch, also after a start, between a scene and a launch on one track, and while playback is stopped.
 - Split notes: the two parts sound from the first frame of the note to its last one, for each pair of steps, across the end of the clip, with swing, and while the note sounds. A refused split changes nothing.
 - Seed: with a frozen seed, two runs give the same events, also with live notes in one of them. Equal clips on two tracks, or in two places of a track, give different values, also for the modulators. A seed that is not frozen changes at each start, and freezing it repeats the last run.
@@ -360,10 +364,10 @@ The functions for the screen run outside `next_block`. They were counted in the 
 
 | Function | Largest number of instructions | Cycles | Share of a block |
 | --- | --- | --- | --- |
-| `status`, with 4 clips | 1,318 | 3,340 | 0.4% |
+| `status`, with 4 clips | 2,566 | 6,825 | 0.7% |
 | `Edit::Split`, in a clip that has 126 notes afterwards | 39,100 | 97,900 | 11% |
 
-The stack frame of `status` has 188 bytes. Those of `Song::apply` and `set_note`, through which a split goes, have 460 together, and the frame of `next_block` has 816 (read from the code of the same image).
+The stack frame of `status` has 248 bytes. Those of `Song::apply` and `set_note`, through which a split goes, have 460 together, and the frame of `next_block` has 816 (read from the code of the same image).
 
 ## 13. Security Considerations
 

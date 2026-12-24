@@ -1,5 +1,5 @@
 use vave_seq::{
-    ClipStep, Command, Degree, Edit, Key, Launch, Mode, Note, NoteLength, Pitch, Scene, SceneIndex,
+    ClipStep, Command, Degree, Edit, Key, Launch, Mode, Note, NoteLength, Pitch, SceneIndex,
 };
 
 use crate::stage::{Stage, clip, note, track};
@@ -25,20 +25,20 @@ fn stage() -> Stage {
     stage
 }
 
-fn scene(stage: &mut Stage, launches: [Launch; 4], mode: Option<(Key, Mode)>) -> Scene {
+fn scene(stage: &mut Stage, launches: [Launch; 4], mode: Option<(Key, Mode)>) -> Command {
     let index = SceneIndex::new(0).unwrap();
     for (on, launch) in (0..).zip(launches) {
         stage.edit(Edit::Launch(index, track(on), launch));
     }
     stage.edit(Edit::SceneMode(index, mode));
-    *stage.song.scene(index)
+    Command::Scene(index, *stage.song.scene(index))
 }
 
 /// Checks that two stages play the same for some time.
 fn assert_plays_equal(first: &mut Stage, second: &mut Stage) {
     for block in 0..3 * BAR_BLOCKS {
         assert_eq!(first.block(), second.block(), "block {block}");
-        assert_eq!(first.sequencer.status(), second.sequencer.status());
+        assert_eq!(first.status(), second.status());
     }
 }
 
@@ -92,7 +92,7 @@ fn nothing_is_taken_back_once_the_launch_has_taken_effect() {
     let (mut first, mut second) = (stage(), stage());
     let scene = scene(&mut first, [Launch::Start(clip(1)); 4], None);
     for stage in [&mut first, &mut second] {
-        stage.sequencer.command(Command::Scene(scene));
+        stage.sequencer.command(scene);
         stage.sequencer.command(Command::Start);
         stage.block();
     }
@@ -155,7 +155,7 @@ fn a_launch_on_a_stopped_song_can_be_taken_back() {
         stage.sequencer.command(Command::Stop);
         stage.blocks(50);
     }
-    first.sequencer.command(Command::Scene(scene));
+    first.sequencer.command(scene);
     first.blocks(10);
     second.blocks(10);
     first.sequencer.command(Command::CancelScene);
@@ -176,7 +176,7 @@ fn a_scene_is_taken_back_with_its_mode_and_without_the_launch_of_a_track() {
         stage.blocks(100);
     }
     first.launch(3, 2);
-    first.sequencer.command(Command::Scene(scene));
+    first.sequencer.command(scene);
     first.launch(2, 1);
     second.launch(3, 2);
     second.launch(2, 1);
@@ -199,7 +199,7 @@ fn two_scenes_that_wait_on_different_tracks_are_taken_back_together() {
         ([keep, one, one, keep], None),
     ] {
         let scene = scene(&mut first, launches, mode);
-        first.sequencer.command(Command::Scene(scene));
+        first.sequencer.command(scene);
     }
     first.sequencer.command(Command::CancelScene);
     assert_plays_equal(&mut first, &mut second);
@@ -212,7 +212,7 @@ fn taking_back_a_launch_of_a_scene_leaves_the_rest_and_the_mode() {
     let scene = scene(&mut stage, [Launch::Start(clip(1)); 4], minor);
     stage.play(2);
     stage.blocks(10);
-    stage.sequencer.command(Command::Scene(scene));
+    stage.sequencer.command(scene);
     stage.sequencer.command(cancel(0));
     let [first, second, ..] = stage.blocks(BAR_BLOCKS + 200);
     assert_eq!(first.numbers()[..], [62, 39, 63]);

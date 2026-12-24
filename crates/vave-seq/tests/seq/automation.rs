@@ -430,7 +430,7 @@ fn a_reset_ends_the_automation_whatever_command_follows() {
         Command::Quantization(LaunchQuantization::Off),
         Command::Launch(track(0), Launch::Start(clip(1))),
         Command::Launch(track(0), Launch::Stop),
-        Command::Scene(scene),
+        Command::Scene(SceneIndex::new(0).unwrap(), scene),
     ];
     for command in commands {
         for then_starts in [false, true] {

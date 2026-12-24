@@ -51,7 +51,7 @@ The type `Project` holds everything that a save writes and a load fills:
 | Settings | `Settings`, new | Tempo, swing grid and share, key and mode of the project, and launch quantization |
 | Shared modules | 8 x `SharedModule`, new | The mixer with the send effects, and later the master chain, as modules with up to 12 parameters each |
 
-`Settings` is needed because `Sequencer` takes these values as commands and has no functions that return them, and `Song` does not hold them. It keeps the share of the swing as a number from 50 to 75, because `Swing` keeps only the delay that follows from it. After a load, the firmware calls `Sequencer::reset` and then sends the settings as commands.
+`Settings` is needed because `Song` does not hold these values. `Sequencer` takes them as commands, and its status returns the tempo, the swing, and the launch quantization, but the key and mode only as they apply to a track. After a load, the firmware calls `Sequencer::reset` and then sends the settings as commands.
 
 `Patch` describes one track and has no place for a send effect or the master chain. `SharedModule` therefore holds a `ModuleDescriptor` and 12 values. It moves to `vave-engine` if that crate needs the same type.
 

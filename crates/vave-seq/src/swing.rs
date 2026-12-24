@@ -68,6 +68,19 @@ impl Swing {
         Ok(Self { grid, delay })
     }
 
+    /// Returns the interval.
+    #[must_use]
+    pub const fn grid(self) -> SwingGrid {
+        self.grid
+    }
+
+    /// Returns the share of the first intervals in percent, from 50 to 75.
+    #[must_use]
+    pub const fn share(self) -> u8 {
+        let grid = self.grid.pulses();
+        50 + ((self.delay * 100 + grid) / (2 * grid)).to_le_bytes()[0]
+    }
+
     /// Returns the time at which something at `time` in a clip happens.
     ///
     /// The function is safe to call in the audio path.

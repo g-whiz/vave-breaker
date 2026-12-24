@@ -51,7 +51,7 @@ fn every_kernel_emits_its_known_results() {
         ("tan", 1005, 0x18f0_1c44_7574_0434),
         ("log2", 1005, 0x838c_3938_1dfa_9786),
         ("modulation", 435, 0x540c_5222_d844_f3c6),
-        ("sequencer", 1241, 0x1514_5f60_7869_f7aa),
+        ("sequencer", 1241, 0xc9aa_b96f_c046_541b),
         ("saturating", 12000, 0x935e_1fa1_7a69_70a6),
         ("wide", 14000, 0x05ca_3db1_5608_cc3d),
         ("float", 16000, 0x35a0_280c_c713_6b5f),
