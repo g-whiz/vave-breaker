@@ -218,8 +218,7 @@ fn a_jump_of_the_gain_sets_in_without_a_click() {
 }
 
 /// Moves one band back and forth by 1/128 of its range, 32 times in 0.4 s, while a loud
-/// tone of 40 Hz plays. The limit is 10 dB above the loudest band. A state that stayed as it
-/// is would give up to -45 dB.
+/// tone of 40 Hz plays.
 ///
 /// The gain of the low shelf is left out, because its step changes the level of the tone,
 /// which is no fault of the filter.
@@ -258,6 +257,116 @@ fn a_small_step_of_any_band_stays_quiet_under_a_low_tone() {
         }
     }
     assert!(loudest < -62.0, "the clicks have {loudest} dB");
+}
+
+/// Sends an impulse through both channels while the bands go back and forth between two
+/// settings for 2 s. Each setting lasts for its number of ticks. Returns the largest sample
+/// of all, and that of the last tenth.
+fn ring_of(settings: [[Band; 4]; 2], ticks: [usize; 2]) -> [f32; 2] {
+    const TOTAL: usize = 2756;
+    let mut kernel = eq(settings[0]);
+    let mut largest = [0.0_f32; 2];
+    for tick in 0..TOTAL {
+        let is_second = tick % (ticks[0] + ticks[1]) >= ticks[0];
+        set(&mut kernel, settings[usize::from(is_second)]);
+        let (mut left, mut right) = ([0.0; TICK], [0.0; TICK]);
+        if tick == 0 {
+            (left[0], right[0]) = (1.0, -1.0);
+        }
+        kernel.process(&mut left, &mut right);
+        let peak = left
+            .iter()
+            .chain(&right)
+            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+        assert!(!left.iter().chain(&right).any(|sample| sample.is_nan()));
+        largest[0] = largest[0].max(peak);
+        if tick >= TOTAL * 9 / 10 {
+            largest[1] = largest[1].max(peak);
+        }
+    }
+    largest
+}
+
+/// A filter whose states hold a part of its output grows by 453 dB here.
+#[test]
+fn a_peak_that_jumps_between_two_frequencies_falls_silent() {
+    let peak = |frequency| [FLAT, [frequency, 12.0, 2.61], FLAT, FLAT];
+    let [loudest, last] = ring_of([peak(1802.61), peak(55.45)], [1, 34]);
+    println!("the loudest sample is {loudest}, and the last ones reach {last}");
+    assert!(loudest < 8.0 && last < 1e-4);
+}
+
+#[test]
+fn an_equalizer_falls_silent_under_every_periodic_movement() {
+    let mut random = Random::new(0x5eed);
+    let mut largest = [0.0_f32; 2];
+    for pattern in 0..400 {
+        let mut settings = [random_bands(&mut random), random_bands(&mut random)];
+        if pattern % 2 == 0 {
+            let place = (random.word() % 4) as usize;
+            for bands in &mut settings {
+                for (_, band) in bands.iter_mut().enumerate().filter(|(at, _)| *at != place) {
+                    *band = FLAT;
+                }
+            }
+        }
+        let ticks = [(); 2].map(|()| 1 + (random.word() % 40) as usize);
+        let [loudest, last] = ring_of(settings, ticks);
+        assert!(
+            loudest < 1000.0 && last < 1e-3,
+            "{settings:?} for {ticks:?} ticks give {loudest} and at last {last}"
+        );
+        largest = [largest[0].max(loudest), largest[1].max(last)];
+    }
+    println!("the largest samples are {largest:?}");
+}
+
+#[test]
+fn an_equalizer_starts_again_after_a_sample_that_is_not_finite() {
+    let bands = [[500.0, 12.0, 1.0]; 4];
+    for (place, bad) in [(0, f32::NAN), (31, f32::INFINITY), (31, f32::NAN)] {
+        for is_left in [true, false] {
+            let mut kernel = eq(bands);
+            let (mut hit, mut other) = ([0.5; TICK], [0.5; TICK]);
+            hit[place] = bad;
+            if is_left {
+                kernel.process(&mut hit, &mut other);
+            } else {
+                kernel.process(&mut other, &mut hit);
+            }
+            let mut fresh = eq(bands);
+            let [mut output, mut expected] = [[[0.5; TICK]; 2]; 2];
+            for (kernel, [left, right]) in [(&mut kernel, &mut output), (&mut fresh, &mut expected)]
+            {
+                kernel.process(left, right);
+            }
+            assert_eq!(output, expected);
+        }
+    }
+}
+
+#[test]
+fn a_change_of_one_value_of_one_band_moves_the_response() {
+    let first = [
+        [120.0, 6.0, 1.0],
+        [500.0, -9.0, 1.5],
+        [2500.0, 4.5, 0.7],
+        [8000.0, -3.0, 1.0],
+    ];
+    for place in 0..4 {
+        for (value, factor) in [(0, 1.5), (1, -1.0), (2, 2.0)] {
+            if value == 2 && !(1..3).contains(&place) {
+                continue;
+            }
+            let mut second = first;
+            second[place][value] *= factor;
+            let mut kernel = eq(first);
+            set(&mut kernel, second);
+            kernel.process(&mut [0.0; TICK], &mut [0.0; TICK]);
+            Response::of(1000, |left, right| kernel.process(left, right))
+                .assert_matches(|hertz| expected(second, hertz), 0.1);
+        }
+    }
 }
 
 fn random_bands(random: &mut Random) -> [Band; 4] {
@@ -326,5 +435,5 @@ fn an_equalizer_stays_finite_and_falls_silent() {
 
 #[test]
 fn the_state_of_an_equalizer_is_small() {
-    assert!(size_of::<Eq>() <= 200);
+    assert!(size_of::<Eq>() <= 204);
 }

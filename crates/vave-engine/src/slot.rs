@@ -15,9 +15,10 @@ use crate::{
 ///
 /// The slot follows the patch of the track. When the patch gets another kind of effect, or
 /// `On` changes, the old and the new effect process the same signal, and the output moves
-/// from one to the other over [`Crossfade::FRAMES`] frames. The old effect keeps the
-/// parameters that it had. A change during this time waits until it is over, and then only
-/// the newest one counts. An effect that is off costs nothing.
+/// from one to the other over [`Crossfade::FRAMES`] frames. A new equalizer first processes
+/// the signal for as many frames without being heard. The old effect keeps the parameters
+/// that it had. A change during this time waits until it is over, and then only the newest
+/// one counts. An effect that is off costs nothing.
 ///
 /// # Examples
 ///
@@ -53,6 +54,8 @@ pub struct InsertSlot {
 #[derive(Clone, Debug)]
 struct Leaving {
     insert: Insert,
+    /// The ticks until the fade begins.
+    waiting: u8,
     fade: Crossfade,
 }
 
@@ -96,11 +99,17 @@ impl InsertSlot {
         } else if self.leaving.is_none() {
             let next = Insert::new(wanted, context, Place::Insert(self.index));
             self.leaving = Some(Leaving {
+                waiting: next.warm_up_ticks(),
                 insert: mem::replace(&mut self.present, next),
                 fade: Crossfade::new(),
             });
         }
-        let Some(Leaving { insert, fade }) = &mut self.leaving else {
+        let Some(Leaving {
+            insert,
+            waiting,
+            fade,
+        }) = &mut self.leaving
+        else {
             self.present.process(left, right);
             return;
         };
@@ -108,6 +117,11 @@ impl InsertSlot {
         let [old_left, old_right] = &mut old;
         insert.process(old_left, old_right);
         self.present.process(left, right);
+        if *waiting > 0 {
+            *waiting -= 1;
+            [*left, *right] = old;
+            return;
+        }
         fade.process(&old, left, right);
         if fade.is_over() {
             self.leaving = None;

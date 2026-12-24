@@ -20,8 +20,8 @@ fn shuffle(rack: &mut Rack, module: &ModuleDescriptor, random: &mut Random) {
     }
 }
 
-/// Plays a tone of two levels and compares each tick with that of `kernel`, which gets the rack to read
-/// its parameters. They change every 30 ticks.
+/// Plays a tone of two levels and compares each tick with that of `kernel`, which gets the
+/// rack to read its parameters. They change every 30 ticks.
 fn assert_bits(module: &'static ModuleDescriptor, mut kernel: impl FnMut(&Rack, &mut Tick)) {
     let mut random = Random::new(17);
     let mut rack = Rack::new(Some(module));

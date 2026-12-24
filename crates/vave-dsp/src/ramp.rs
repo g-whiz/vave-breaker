@@ -205,13 +205,6 @@ impl<const COUNT: usize, const FRAMES: u16> Ramps<COUNT, FRAMES> {
             .saturating_sub(u16::try_from(frames).unwrap_or(u16::MAX));
     }
 
-    /// Returns whether the next frame moves and is the first one of a group of
-    /// [`advance_group`](Self::advance_group).
-    #[inline]
-    pub(crate) fn starts_group(&self) -> bool {
-        self.remaining > 0 && self.remaining.is_multiple_of(GROUP_FRAMES)
-    }
-
     /// Moves to the end of the current group of 8 frames, but at most `limit`
     /// frames ahead. Returns the number of frames and the values for them, which
     /// are those at the end of the group.

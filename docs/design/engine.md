@@ -1023,11 +1023,11 @@ A slot takes 464 bytes with both states and the crossfade (measured on the host)
 
 The costs add up: distortion, compressor, and EQ need 49,607 still and 65,846 moving, and three EQs 74,842 and 119,728. Section 5.6 of `docs/design/benchmark.md` says which mixes fit into a song.
 
-- EQ: a moving parameter of any band makes the kernel compute all four bands again, five times in each tick. A filter that follows an envelope is therefore cheaper as a `Filter` than as a band of the EQ.
+- EQ: a moving parameter of any band makes the kernel compute all four bands again, four times in each tick. A filter that follows an envelope is therefore cheaper as a `Filter` than as a band of the EQ.
 - Compressor and gate: a moving parameter costs nothing in the kernel, because both compute their settings in each tick in any case.
 - Quiet input: a distortion takes 2,400 more, because it uses another path when the driven input changes by less than 0.01 from one frame to the next. A gate takes 400 more, and the others the same.
 
-A change of the insert runs the old and the new one for 256 frames. These figures are for the block in which the change begins, with the creation of the new kernel:
+A change of the insert runs the old and the new one for 256 frames, and a change to the EQ for 512. The new EQ hears the input for the first 256 of them without being heard, because it starts at rest and rings at the frequencies that it raises. This makes the change longer and no block dearer. These figures are for the block in which the change begins, with the creation of the new kernel:
 
 | Change | Slots | Slots and modulation |
 | --- | --- | --- |

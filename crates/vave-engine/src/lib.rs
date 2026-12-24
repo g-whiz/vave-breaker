@@ -3,8 +3,8 @@
 //! The crate holds what the instruments and effects of a track share. [`SAMPLER`],
 //! [`KIT`], and [`SYNTHESIZER`] describe the parameters of the instruments, [`FILTER`],
 //! [`DISTORTION`], [`EQ`], [`COMPRESSOR`], [`GATE`], and [`RING_MODULATOR`] those of the
-//! insert effects, and [`CHANNEL`] and [`MIXER`] those of the mixer. [`voices`] finds a voice for each note and lets a replaced chop of a
-//! sampler fade out. [`note`] holds the values and the pan of a note, and [`context`] what an
+//! insert effects, and [`CHANNEL`] and [`MIXER`] those of the mixer. [`voices`] finds a
+//! voice for each note and lets a replaced chop of a sampler fade out. [`note`] holds the values and the pan of a note, and [`context`] what an
 //! instrument or an insert reads in a tick. A [`Recording`] is a checked sample of a break
 //! or a drum. A [`TrackReport`] counts what went wrong in the audio path, which returns no
 //! errors.

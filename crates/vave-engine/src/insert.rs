@@ -88,6 +88,17 @@ impl Insert {
         }
     }
 
+    /// Returns for how many ticks a new effect hears the signal before it is heard itself.
+    ///
+    /// An equalizer that starts at rest rings at the frequencies that it raises, and this
+    /// has died away when the change begins.
+    pub(crate) const fn warm_up_ticks(&self) -> u8 {
+        match self {
+            Self::Eq(_) => 8,
+            _ => 0,
+        }
+    }
+
     pub(crate) fn set(&mut self, context: &TickContext<'_>) {
         match self {
             Self::Empty => {}

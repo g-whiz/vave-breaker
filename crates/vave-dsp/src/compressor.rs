@@ -112,9 +112,9 @@ impl Compressor {
 
     /// Changes the parameters and goes on from the current gain.
     ///
-    /// The makeup gain moves to its new value over [`TICK_FRAMES`](crate::TICK_FRAMES) frames. All other changes
-    /// act through the attack and the release, so none of them makes the gain
-    /// jump. The function is safe to call in the audio path. It costs four
+    /// The makeup gain moves to its new value over [`TICK_FRAMES`](crate::TICK_FRAMES)
+    /// frames. All other changes act through the attack and the release, so none of them
+    /// makes the gain jump. The function is safe to call in the audio path. It costs four
     /// divisions and no other function.
     pub fn set(
         &mut self,
