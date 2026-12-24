@@ -156,7 +156,7 @@ The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (
 | Output of a block | Section 3.5 | 3,728 |
 | Total in RAM, 25.8 KiB | | 26,384 |
 
-The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. Of the 48 KiB for the open project (Section 7.1 of `docs/design/architecture.md`), 22.2 KiB stay free. Names, undo, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
+The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. Of the 48 KiB for the open project (Section 7.1 of `docs/design/architecture.md`), 22.2 KiB stay free. Section 6.3 proposes 4 KiB of them for the undo. Names, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
 
 These are sizes in RAM and not in flash, where a project is stored in another form. `docs/design/project-format.md` specifies that form, its size, and how a save survives a power cut.
 
@@ -222,6 +222,51 @@ It is one edit, because the two edits `Edit::Note` for the second part and `Edit
 - Each part draws its own chance. With a chance of 50%, both parts play in a quarter of the passes.
 - Each part follows the condition in the pass in which it begins. If a note lasts across the end of the clip, its second part lies at the start of the clip and so belongs to the next pass.
 - A note that already sounds goes on as it started. If the second part plays in the same pass, the older note ends in the frame in which the second one starts, because they have the same pitch. If the second part does not play, or if its step has passed, the older note keeps its old end until the next pass.
+
+### 6.3. Undo
+
+A change to a clip applies at once and without a question, so the user needs a way back. This section is a proposal, and Section 12 asks the owner three questions about it.
+
+One step is what the user did in one gesture, and not one `Edit`:
+
+- A step begins with the first change after all keys were released. It ends when all keys are released again. A held note whose knob passes 40 values is therefore one step, and so are a chord that is entered together and a note whose key is still held while its values change.
+- If no key is held, turning one knob is one step, until the user turns another one, presses a key, or pauses for 1 s.
+- What the firmware changes as a consequence belongs to the step, such as a clip that becomes longer because of a new note.
+- A step that leaves everything as it was, such as a knob turned up and back, is skipped by the undo.
+- Launches, scenes that are started, transport, mutes, and fills are playing and not editing. The undo leaves them alone.
+
+Three ways to go back were compared. The RAM is calculated. The cycles come from the emulator with the calibrated costs of `just device-cost` on 2026-12-24, and those marked as estimates are calculated from them. A block has 928,000 cycles.
+
+| | Old values in a ring | Copy of the affected clip | Copy of the song |
+| --- | --- | --- | --- |
+| RAM for one step | 16 bytes for each changed note or value | 372 bytes for a clip with 16 notes and 2 lanes of 8 values, 2,676 for the largest | 10,240 bytes, and 14,016 with the patches |
+| Steps in 4 KiB | 256 with one change each | 11 of the smaller clips, 1 of the largest | None |
+| Time to record | Below one `Edit::Note`, 12,800 cycles in a full clip (estimate) | About 7,000 cycles at the start of a step (estimate) | 25,700 cycles at the start of a step |
+| Time to go back | 12,800 cycles for each change in a full clip | About 7,000 cycles (estimate) | 25,700 cycles |
+| Changes in several clips | One step | A copy of each clip | One step |
+| Scenes, tunings, and the seed | The same ring | Need a second way | Included |
+
+The recommendation is the ring of old values. It gives by far the most steps, and most steps change one or two things. The copy of the song is the simplest, but two steps would take 20 of the 22.2 KiB that Section 4 leaves free. The copy of a clip is a good second choice if the ring turns out too complex.
+
+A type `History` of 4 KiB holds 256 entries. The firmware keeps it beside the `Song` and makes every edit through it:
+
+- An entry names a place and holds what was there before: a note or its absence, 6 neighbouring values of a lane, the settings of a lane or a clip, or an item of a scene, a tuning, or the seed.
+- Within a step, only the first change of a place makes an entry. The 40 values of a knob therefore take one entry.
+- Undo exchanges each entry with the present content of its place. Afterwards, the entries of the step hold what redo needs, so redo takes no more RAM. A new edit after an undo drops the steps that redo could still bring back.
+- Undo first removes what the step added and then puts back what it removed. The song had room for the result before, so no limit and no full pool can refuse it. This holds only if no edit bypasses the history.
+- `Edit::Clear` is a step of its own and stores the whole clip, at most 128 + 8 x 11 + 8 + 1 = 225 entries. Because the clip is empty when the undo reaches it, the notes go back without a search. A search for each of 128 notes would take 576,000 cycles.
+- Any other step holds at most 16 entries, so undo stays below 210,000 cycles, or 22% of a block (estimate). A gesture with more changes becomes several steps.
+- If the ring is full, the oldest steps are lost. `Edit::Reset` empties the history, because it comes before a load. Saving keeps it.
+
+While the clip plays, an undo is an edit like any other. The whole step changes between two blocks, so the sequencer never plays half of it. A sounding note keeps its end. A note that comes back plays when its step is next reached, and a lane has its old value in the next block. After an undo of the length of a clip, the position follows from the origin of the clip, as after any change of the length. Undo returns the clip or the scene that changed, so the screen can show it, because the user may have moved on to another one.
+
+Edits outside the sequencer are the values and modules of a `Patch`, the chops, and the mixer:
+
+- The user expects the undo to take back the last change, whatever it was. The aim is therefore one history in the order of time, and not one for each screen.
+- The first version covers clips, scenes, tunings, and the seed, because these changes stay inside `vave-seq`. If the last change was a knob of a filter, the undo then takes back an older change of a clip. The screen has to say what was undone.
+- Values of a patch come next. The channel of a track is part of its patch, so this includes the mixer. An entry has room for a parameter and its value, and `vave-seq` already knows `Patch`. The firmware also has to send the old value to CPU1.
+- Chops come after that, because `Chops` belongs to `vave-engine`.
+- A change of a module or of the kind of a modulator removes lanes from up to 4 clips, and an undone lane could move a parameter of the wrong module. The history is therefore emptied by such a change until it can store modules, too.
 
 ## 7. Note Effects
 
@@ -368,6 +413,12 @@ The functions for the screen run outside `next_block`. They were counted in the 
 | `Edit::Split`, in a clip that has 126 notes afterwards | 39,100 | 97,900 | 11% |
 
 The stack frame of `status` has 248 bytes. Those of `Song::apply` and `set_note`, through which a split goes, have 460 together, and the frame of `next_block` has 816 (read from the code of the same image).
+
+The owner answers the other questions, which concern the undo of Section 6.3:
+
+2. Is it acceptable that the first undo covers only clips, scenes, tunings, and the seed, or does it have to include the knobs of the sound from the start?
+3. Is one gesture one step, as Section 6.3 describes it, with a pause of 1 s between two turns of the same knob?
+4. Is a redo wanted? It costs no RAM, but it needs a control, as the undo does.
 
 ## 13. Security Considerations
 
