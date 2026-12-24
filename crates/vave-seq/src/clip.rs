@@ -263,18 +263,24 @@ impl Page {
     /// Returns the values of a part. The last part has fewer steps than the others.
     pub(crate) fn part(&self, position: usize) -> PagePart {
         let mut part = PagePart::EMPTY;
-        let values = self.0.iter().skip(position * STEPS_PER_PART);
-        for (to, value) in part.0.iter_mut().zip(values) {
-            *to = *value;
+        if let Some(values) = self.0.chunks(STEPS_PER_PART).nth(position) {
+            for (to, value) in part.0.iter_mut().zip(values) {
+                *to = *value;
+            }
         }
         part
     }
 
-    pub(crate) fn set_part(&mut self, position: usize, part: PagePart) {
-        let values = self.0.iter_mut().skip(position * STEPS_PER_PART);
-        for (value, from) in values.zip(part.0) {
-            *value = from;
+    /// Exchanges the values of a part, and returns whether it has none afterwards.
+    pub(crate) fn exchange_part(&mut self, position: usize, part: &mut PagePart) -> bool {
+        let mut is_empty = true;
+        if let Some(values) = self.0.chunks_mut(STEPS_PER_PART).nth(position) {
+            for (value, other) in values.iter_mut().zip(&mut part.0) {
+                is_empty &= *other == Self::NO_VALUE;
+                core::mem::swap(value, other);
+            }
         }
+        is_empty
     }
 }
 

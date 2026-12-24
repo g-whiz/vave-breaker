@@ -1,8 +1,10 @@
 use core::ops::Range;
 
+use vave_mod::LaneIndex;
+
 use crate::{
     ClipId, Edit, EditError, OTHER_BYTES, Other, SceneIndex, Song, UserTuningIndex,
-    song::{Cell, Entry, Location, NoteCounts, Touched},
+    song::{Entry, Exchanged, Location, NoteCounts, Room, Touched},
 };
 
 /// The number of entries. A position in the ring is a byte, which wraps around.
@@ -133,7 +135,8 @@ impl History {
         self.follow(song);
         match song.touched(edit) {
             Touched::Few(places) => {
-                if self.open + 2 > ENTRIES {
+                let count = places.iter().flatten().fold(0, |count, _| count + 1);
+                if self.open + count > ENTRIES {
                     self.end_step(song);
                 }
                 let entries = places.map(|place| song.entry(place?));
@@ -145,7 +148,7 @@ impl History {
                 }
             }
             Touched::Cells(clip, lane) => {
-                self.keep_cells(song, clip, |cell| lane.is_none() || cell.lane() == lane);
+                self.keep_content(song, clip, lane);
                 song.apply(edit)?;
             }
             Touched::Everything => {
@@ -258,36 +261,28 @@ impl History {
             .present_step()
             .any(|offset| self.entry(offset).map(Entry::place) == Some(place));
         if !is_kept {
-            self.make_room(1);
             self.push(entry);
         }
     }
 
-    /// Adds what a clip has in the cells that an edit empties.
-    fn keep_cells(&mut self, song: &Song, clip: ClipId, is_emptied: impl Fn(Cell) -> bool) {
-        let entries = |kept: Bits| {
-            let is_emptied = &is_emptied;
-            Cell::all()
-                .filter(move |cell| {
-                    is_emptied(*cell) && !kept.contains(cell.number().to_le_bytes()[0])
-                })
-                .filter_map(|cell| song.entry(Location::Cell(clip, cell)))
-                .filter(|entry| !entry.is_blank())
-        };
-        let count = |kept| entries(kept).fold(0_u16, |count, _| count + 1);
+    /// Adds what an edit removes from a clip, which is all or what belongs to a lane.
+    fn keep_content(&mut self, song: &Song, clip: ClipId, lane: Option<LaneIndex>) {
         let mut kept = self.kept_cells(clip);
-        let mut missing = count(kept);
-        if self.open + missing > ENTRIES {
-            self.end_step(song);
-            kept = Bits::NONE;
-            missing = count(kept);
+        if self.open > 0 {
+            let mut missing = 0;
+            song.visit_content(clip, lane, |cell, _| {
+                missing += u16::from(!kept.contains(cell.byte()));
+            });
+            if self.open + missing > ENTRIES {
+                self.end_step(song);
+                kept = Bits::NONE;
+            }
         }
-        if missing > 0 {
-            self.make_room(missing);
-        }
-        for entry in entries(kept) {
-            self.push(entry);
-        }
+        song.visit_content(clip, lane, |cell, entry| {
+            if !kept.contains(cell.byte()) {
+                self.push(entry);
+            }
+        });
     }
 
     /// Returns the numbers of the cells of a clip that the present step holds.
@@ -297,25 +292,22 @@ impl History {
             if let Some(Location::Cell(id, cell)) = self.entry(offset).map(Entry::place)
                 && id == clip
             {
-                cells.insert(cell.number().to_le_bytes()[0]);
+                cells.insert(cell.byte());
             }
         }
         cells
     }
 
-    /// Forgets the undone steps, and the oldest ones until `count` entries fit
-    /// beside the present step.
-    fn make_room(&mut self, count: u16) {
+    /// Adds an entry to the present step, which must have room for it. Forgets the
+    /// undone steps, and the oldest one if the ring is full.
+    fn push(&mut self, entry: Entry) {
         self.undone = 0;
-        while self.done + count > ENTRIES {
+        if self.done == ENTRIES {
             let next = (1..self.done).find(|offset| self.is_start(*offset));
             let length = next.unwrap_or(self.done);
             self.oldest = self.position(length);
             self.done -= length;
         }
-    }
-
-    fn push(&mut self, entry: Entry) {
         let position = self.position(self.done);
         if let Some(place) = self.entries.get_mut(usize::from(position)) {
             *place = entry;
@@ -358,33 +350,32 @@ impl History {
     /// The song has held the result before, so there is always enough. A lane
     /// changes after the values that go and before those that come.
     fn exchange_entries(&mut self, song: &mut Song, step: Range<u16>) {
-        let mut needs_room = Bits::NONE;
+        let (mut lanes, mut emptied, mut late) = (Bits::NONE, Bits::NONE, Bits::NONE);
         let mut counts = NoteCounts::default();
-        for offset in step.clone() {
+        for offset in step {
             let position = self.position(offset);
-            if let Some(entry) = self.entries.get_mut(usize::from(position)) {
-                if song.needs_room(entry) {
-                    needs_room.insert(position);
-                } else if !matches!(entry, Entry::Lane(..)) {
-                    song.exchange(entry, &mut counts);
-                }
+            let Some(entry) = self.entries.get_mut(usize::from(position)) else {
+                continue;
+            };
+            if matches!(entry, Entry::Lane(..)) {
+                lanes.insert(position);
+                continue;
+            }
+            match song.exchange(entry, Room::Leave, &mut counts) {
+                Exchanged::Done => {}
+                Exchanged::Emptied => emptied.insert(position),
+                Exchanged::NeedsRoom => late.insert(position),
             }
         }
         song.settle(&mut counts);
-        for offset in step.clone() {
-            if let Some(entry) = self.entry(offset) {
+        for position in emptied.iter() {
+            if let Some(entry) = self.entries.get(position) {
                 song.release_unused(entry);
             }
         }
-        for is_lane in [true, false] {
-            for offset in step.clone() {
-                let position = self.position(offset);
-                if let Some(entry) = self.entries.get_mut(usize::from(position))
-                    && matches!(entry, Entry::Lane(..)) == is_lane
-                    && (is_lane || needs_room.contains(position))
-                {
-                    song.exchange(entry, &mut counts);
-                }
+        for position in lanes.iter().chain(late.iter()) {
+            if let Some(entry) = self.entries.get_mut(position) {
+                song.exchange(entry, Room::Take, &mut counts);
             }
         }
         song.settle(&mut counts);
@@ -404,6 +395,16 @@ struct Bits([u32; 8]);
 
 impl Bits {
     const NONE: Self = Self([0; 8]);
+
+    /// Returns the numbers in ascending order.
+    fn iter(self) -> impl Iterator<Item = usize> {
+        (0..256).step_by(32).zip(self.0).flat_map(|(first, word)| {
+            let next = |rest: &u32| Some(rest & rest.wrapping_sub(1));
+            core::iter::successors(Some(word), next)
+                .take_while(|rest| *rest != 0)
+                .filter_map(move |rest| Some(first + usize::try_from(rest.trailing_zeros()).ok()?))
+        })
+    }
 
     fn contains(self, number: u8) -> bool {
         let word = self.0.get(usize::from(number / 32));

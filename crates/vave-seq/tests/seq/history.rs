@@ -613,6 +613,45 @@ fn the_caller_gets_its_own_values_back() {
 }
 
 #[test]
+fn a_value_of_the_caller_finds_room_when_the_step_is_full() {
+    let (mut song, mut history) = (Song::new(), History::new());
+    let keys = |history: &mut History, song: &mut Song| {
+        let mut keys = Vec::new();
+        history.undo(song, |other| {
+            keys.push(other.key());
+            other.value()
+        });
+        keys.sort_unstable();
+        keys
+    };
+    for key in 0..256 {
+        history.record(&song, Other::new(key, [1; 12]));
+    }
+    assert!(keys(&mut history, &mut song).into_iter().eq(0..256));
+    assert_eq!(keys(&mut history, &mut song), []);
+
+    for key in 0..=256 {
+        history.record(&song, Other::new(key, [1; 12]));
+    }
+    history.record(&song, Other::new(256, [2; 12]));
+    assert_eq!(keys(&mut history, &mut song), [256]);
+    assert_eq!(keys(&mut history, &mut song), []);
+}
+
+#[test]
+fn a_step_holds_256_notes() {
+    let (mut song, mut history) = (full_song(), History::new());
+    let before = Snapshot::new(&song);
+    for number in 0..=255 {
+        let louder = note(number % 64, 100, (number / 64) % 2).with_level(Level::new(9).unwrap());
+        let edit = Edit::Note(id(number / 128, 0), louder);
+        history.apply(&mut song, &edit).unwrap();
+    }
+    assert!(history.undo(&mut song, Other::value).is_some());
+    assert_eq!(Snapshot::new(&song), before);
+}
+
+#[test]
 fn an_undo_names_what_the_step_changed_first() {
     let (scene, tuning) = (
         SceneIndex::new(2).unwrap(),

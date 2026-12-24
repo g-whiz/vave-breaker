@@ -12,7 +12,7 @@ use crate::{
 
 mod location;
 
-pub(crate) use location::{Cell, Entry, Location, NoteCounts, Touched};
+pub(crate) use location::{Entry, Exchanged, Location, NoteCounts, Room, Touched};
 pub use location::{OTHER_BYTES, Other};
 
 type Chunk = [Note; NOTES_PER_CHUNK];

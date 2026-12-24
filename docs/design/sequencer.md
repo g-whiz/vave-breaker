@@ -229,9 +229,9 @@ It is one edit, because the two edits `Edit::Note` for the second part and `Edit
 
 ### 6.3. Undo
 
-A change to a clip applies at once and without a question, so the user needs a way back. This section is a proposal, and Section 12 asks the owner three questions about it. No answer changes the part that `vave-seq` holds.
+A change to a clip applies at once and without a question, so the user needs a way back. `vave-seq` keeps the history, and the interface decides what one step is and which controls undo and redo. Section 12 asks the owner three questions about this. No answer to them changes the crate.
 
-One step is what the user did in one gesture, and not one `Edit`:
+One step is what the user did in one gesture, and not one `Edit`. These rules for the interface are a proposal:
 
 - A step begins with the first change after all keys were released. It ends when all keys are released again. A held note whose knob passes 40 values is therefore one step, and so are a chord that is entered together and a note whose key is still held while its values change.
 - If no key is held, turning one knob is one step, until the user turns another one, presses a key, or pauses for 1 s.
@@ -245,8 +245,8 @@ Three ways to go back were compared. The RAM is calculated. The cycles come from
 | --- | --- | --- | --- |
 | RAM for one step | 16 bytes for each changed note or value | 372 bytes for a clip with 16 notes and 2 lanes of 8 values, 2,676 for the largest | 10,240 bytes, and 14,016 with the patches |
 | Steps in 4 KiB | 256 with one change each | 11 of the smaller clips, 1 of the largest | None |
-| Time to record | Below one `Edit::Note`, 12,800 cycles in a full clip (estimate) | About 7,000 cycles at the start of a step (estimate) | 25,700 cycles at the start of a step |
-| Time to go back | 12,800 cycles for each change in a full clip | About 7,000 cycles (estimate) | 25,700 cycles |
+| Time to record | 23,000 cycles for a note in a full clip | About 7,000 cycles at the start of a step (estimate) | 25,700 cycles at the start of a step |
+| Time to go back | 4,600 cycles for one note, and 211,000 for the fullest clip | About 7,000 cycles (estimate) | 25,700 cycles |
 | Changes in several clips | One step | A copy of each clip | One step |
 | Scenes, tunings, and the seed | The same ring | Need a second way | Included |
 
@@ -262,6 +262,23 @@ The crate uses the ring of old values. It gives by far the most steps, and most 
 - A cleared clip takes at most 128 + 8 x 4 x 3 + 8 + 1 = 233 entries, so it always fits into one step.
 - If the ring is full, the oldest steps are lost, each as a whole. A gesture that needs more than 256 entries becomes several steps.
 - `end_step` forgets a step that has left everything as it was. `undo` calls it first.
+
+These are the slowest calls, measured as in Section 12. The stack is that of the deepest path from the call, and `next_block` needs 1,708 bytes on its own:
+
+| Call | Instructions | Cycles | Share of a block | Stack in bytes |
+| --- | --- | --- | --- | --- |
+| `apply`, for one note while the step holds 255 others | 17,800 | 48,800 | 5% | 930 |
+| `apply`, to clear the fullest clip as the first change of a step | 48,800 | 155,000 | 17% | 930 |
+| The same after another change in the step | 77,900 | 249,000 | 27% | 930 |
+| `undo` of a step with 256 notes in full clips | 27,700 | 70,900 | 8% | 760 |
+| `undo` of the cleared clip | 78,300 | 211,000 | 23% | 760 |
+| `redo`, which clears it again | 85,600 | 225,000 | 24% | 760 |
+| `undo` of a step that removed 48 notes and all lanes of two clips, with every page of the pool | 93,500 | 243,000 | 26% | 760 |
+| `redo` of the same step | 102,400 | 256,000 | 28% | 760 |
+
+The slowest calls take about a quarter of a block and happen once for a press of a control. They are therefore not spread over several blocks, which would let the player hear half a step.
+
+`next_block` takes 73,000 cycles in the median of the device check and 797,000 in its slowest block, where the tempo, the swing, and a lane of every track change and 32 live notes arrive. The slowest calls do not fit beside that block. Whether this can be heard depends on how far CPU0 works ahead, which M5 has to show. The firmware can then hold such a call back until a block without other commands.
 
 While the clip plays, an undo is an edit like any other. The whole step changes between two blocks, so the sequencer never plays half of it. A sounding note keeps its end. A note that comes back plays when its step is next reached, and a lane has its old value in the next block. After an undo of the length of a clip, the position follows from the origin of the clip, as after any change of the length. Undo returns what the first change of the step belonged to, such as the clip or the scene, so the screen can show it, because the user may have moved on to another one.
 
@@ -427,11 +444,11 @@ impl Sequencer {
 | Call | Largest number of instructions | Cycles | Share of a block |
 | --- | --- | --- | --- |
 | `status`, with 4 clips | 2,566 | 6,825 | 0.7% |
-| `Edit::Split`, in a clip that has 126 notes afterwards | 39,100 | 97,900 | 11% |
+| `Edit::Split`, in a clip that has 126 notes afterwards | 47,700 | 136,000 | 15% |
 
-The stack frame of `status` has 248 bytes. Those of `Song::apply` and `set_note`, through which a split goes, have 460 together, and the frame of `next_block` has 816 (read from the code of the same image).
+The stack frame of `status` has 248 bytes. The deepest path of a split takes 600 bytes, and the frame of `next_block` has 816 (read from the code of the same image).
 
-The owner answers the other questions, which concern the undo of Section 6.3:
+The owner answers the other questions, which concern the undo of Section 6.3. The crate allows either answer to each of them:
 
 2. Is it acceptable that the first undo covers only clips, scenes, tunings, and the seed, or does it have to include the knobs of the sound from the start?
 3. Is one gesture one step, as Section 6.3 describes it, with a pause of 1 s between two turns of the same knob?

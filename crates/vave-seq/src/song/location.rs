@@ -2,7 +2,7 @@
 
 use vave_mod::{LANES, LaneIndex};
 
-use super::{LaneView, Song, clip_mut, note_mut, release_page};
+use super::{LaneView, Song, clip_mut, release_page};
 use crate::{
     CLIP_NOTES, CLIPS, ClipId, ClipSettings, ClipStep, Edit, Key, LaneSettings, Launch, Mode,
     NOTES_PER_CHUNK, Note, PAGES_PER_LANE, Pitch, SceneIndex, TRACKS, TrackIndex, TuningOffset,
@@ -37,10 +37,6 @@ impl Cell {
         (number < CLIP_CELLS).then_some(Self(number.to_le_bytes()[0]))
     }
 
-    pub(crate) fn all() -> impl Iterator<Item = Self> {
-        (0..CLIP_CELLS).filter_map(Self::new)
-    }
-
     fn note(place: usize) -> Option<Self> {
         Self::new(place).filter(|_| place < CLIP_NOTES)
     }
@@ -50,16 +46,24 @@ impl Cell {
     }
 
     fn value(lane: LaneIndex, step: ClipStep) -> Option<Self> {
-        let part = Lane::page_position(step) * PARTS_PER_PAGE + Page::part_position(step);
+        Self::page_part(lane, Lane::page_position(step), Page::part_position(step))
+    }
+
+    fn page_part(lane: LaneIndex, page: usize, part: usize) -> Option<Self> {
+        let part = page * PARTS_PER_PAGE + part;
         Self::new(FIRST_PART + usize::from(lane.number()) * LANE_PARTS + part)
     }
 
-    pub(crate) fn number(self) -> usize {
+    pub(crate) const fn byte(self) -> u8 {
+        self.0
+    }
+
+    fn number(self) -> usize {
         usize::from(self.0)
     }
 
     /// Returns the lane whose settings or values the cell holds.
-    pub(crate) fn lane(self) -> Option<LaneIndex> {
+    fn lane(self) -> Option<LaneIndex> {
         let number = self.number();
         let lane = if number >= FIRST_LANE {
             number - FIRST_LANE
@@ -156,17 +160,6 @@ impl Entry {
             Self::Other(other) => Location::Other(other.key()),
         }
     }
-
-    /// Returns whether a cleared clip has the same content.
-    pub(crate) fn is_blank(&self) -> bool {
-        match self {
-            Self::NoNote(..) => true,
-            Self::Values(_, _, values) => *values == PagePart::EMPTY,
-            Self::Lane(_, _, settings) => settings.is_none(),
-            Self::Settings(_, settings) => *settings == Clip::EMPTY.settings,
-            _ => false,
-        }
-    }
 }
 
 /// What an edit can change.
@@ -179,6 +172,30 @@ pub(crate) enum Touched {
     Cells(ClipId, Option<LaneIndex>),
     /// The whole song.
     Everything,
+}
+
+/// Whether an exchange may take a chunk or a page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Room {
+    Take,
+    Leave,
+}
+
+/// What an exchange has done.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Exchanged {
+    Done,
+    /// The place is empty now, so its chunk or page may be unused.
+    Emptied,
+    /// Nothing, because the entry needs a chunk or a page.
+    NeedsRoom,
+}
+
+/// Whether a place for a note held one.
+#[derive(Clone, Copy, Debug)]
+enum NoteBefore {
+    Present,
+    Absent,
 }
 
 /// How many notes each clip gets and loses while entries are exchanged.
@@ -272,36 +289,91 @@ impl Song {
         })
     }
 
-    /// Returns whether putting an entry back may take a chunk or a page.
-    pub(crate) fn needs_room(&self, entry: &Entry) -> bool {
-        match entry {
-            Entry::Note(..) => true,
-            Entry::Values(clip, cell, _) => self.page(*clip, *cell).is_none(),
-            _ => false,
+    /// Calls `visit` with everything in a clip that a cleared one does not have, or
+    /// only with what belongs to a lane.
+    pub(crate) fn visit_content(
+        &self,
+        id: ClipId,
+        lane: Option<LaneIndex>,
+        mut visit: impl FnMut(Cell, Entry),
+    ) {
+        let view = self.clip(id);
+        if lane.is_none() {
+            for (place, note) in view.notes().enumerate() {
+                if let Some(cell) = Cell::note(place) {
+                    visit(cell, Entry::Note(id, cell, note));
+                }
+            }
+            if view.settings() != Clip::EMPTY.settings {
+                visit(Cell::SETTINGS, Entry::Settings(id, view.settings()));
+            }
+        }
+        for index in LaneIndex::all().filter(|index| lane.is_none_or(|lane| lane == *index)) {
+            let Some(lane) = view.clip.lane(index) else {
+                continue;
+            };
+            if let Some(cell) = Cell::lane_settings(index) {
+                visit(cell, Entry::Lane(id, cell, Some(lane.settings)));
+            }
+            for (number, page) in lane.pages.iter().enumerate() {
+                let Some(page) = page.and_then(|page| self.pages.get(page)) else {
+                    continue;
+                };
+                for part in 0..PARTS_PER_PAGE {
+                    let values = page.part(part);
+                    if values != PagePart::EMPTY
+                        && let Some(cell) = Cell::page_part(index, number, part)
+                    {
+                        visit(cell, Entry::Values(id, cell, values));
+                    }
+                }
+            }
         }
     }
 
     /// Puts an entry back, which then holds what was there before.
-    pub(crate) fn exchange(&mut self, entry: &mut Entry, counts: &mut NoteCounts) {
+    pub(crate) fn exchange(
+        &mut self,
+        entry: &mut Entry,
+        room: Room,
+        counts: &mut NoteCounts,
+    ) -> Exchanged {
+        match entry {
+            Entry::NoNote(id, cell) => {
+                let (id, cell) = (*id, *cell);
+                let Some(note) = self.note_in(id, cell) else {
+                    return Exchanged::Done;
+                };
+                count(&mut counts.removed, id);
+                *entry = Entry::Note(id, cell, note);
+                Exchanged::Emptied
+            }
+            Entry::Note(id, cell, note) => {
+                let (id, cell) = (*id, *cell);
+                match self.exchange_note(id, cell, note, room) {
+                    Some(NoteBefore::Present) => Exchanged::Done,
+                    Some(NoteBefore::Absent) => {
+                        count(&mut counts.added, id);
+                        *entry = Entry::NoNote(id, cell);
+                        Exchanged::Done
+                    }
+                    None => Exchanged::NeedsRoom,
+                }
+            }
+            Entry::Values(id, cell, values) => self.exchange_values(*id, *cell, values, room),
+            _ => {
+                self.exchange_item(entry);
+                Exchanged::Done
+            }
+        }
+    }
+
+    /// Exchanges an entry that takes and leaves no room.
+    fn exchange_item(&mut self, entry: &mut Entry) {
         let Some(present) = self.entry(entry.place()) else {
             return;
         };
         match core::mem::replace(entry, present) {
-            Entry::NoNote(id, _) => {
-                if matches!(present, Entry::Note(..)) {
-                    count(&mut counts.removed, id);
-                }
-            }
-            Entry::Note(id, cell, note) => {
-                if matches!(present, Entry::NoNote(..)) {
-                    count(&mut counts.added, id);
-                }
-                self.put_note(id, cell, note);
-            }
-            Entry::Values(id, cell, values) => {
-                self.put_values(id, cell, values);
-                self.revise(id);
-            }
             Entry::Lane(id, cell, settings) => {
                 self.put_lane(id, cell, settings);
                 self.revise(id);
@@ -345,7 +417,66 @@ impl Song {
                 }
             }
             Entry::Seed(seed) => self.seed = seed,
-            Entry::Other(_) => {}
+            Entry::NoNote(..) | Entry::Note(..) | Entry::Values(..) | Entry::Other(_) => {}
+        }
+    }
+
+    /// Exchanges a note with the one in its place, or returns `None` when its
+    /// chunk is missing.
+    fn exchange_note(
+        &mut self,
+        id: ClipId,
+        cell: Cell,
+        note: &mut Note,
+        room: Room,
+    ) -> Option<NoteBefore> {
+        let place = cell.number();
+        let clip = clip_mut(&mut self.clips, id)?;
+        let chunk = clip.chunks.get_mut(place / NOTES_PER_CHUNK)?;
+        if chunk.is_none() && room == Room::Take {
+            *chunk = self.chunks.take([Note::UNUSED; NOTES_PER_CHUNK]);
+        }
+        let notes = self.chunks.get_mut((*chunk)?)?;
+        core::mem::swap(notes.get_mut(place % NOTES_PER_CHUNK)?, note);
+        Some(if place < usize::from(clip.note_count) {
+            NoteBefore::Present
+        } else {
+            NoteBefore::Absent
+        })
+    }
+
+    fn exchange_values(
+        &mut self,
+        id: ClipId,
+        cell: Cell,
+        values: &mut PagePart,
+        room: Room,
+    ) -> Exchanged {
+        let (page, part) = cell.part();
+        let entry = clip_mut(&mut self.clips, id)
+            .and_then(|clip| clip.lane_mut(cell.lane()?)?.as_mut())
+            .and_then(|lane| lane.pages.get_mut(page));
+        let mut index = entry.as_ref().and_then(|entry| **entry);
+        if index.is_none() {
+            if *values == PagePart::EMPTY {
+                return Exchanged::Done;
+            }
+            if let Some(entry) = entry
+                && room == Room::Take
+            {
+                index = self.pages.take(Page::EMPTY);
+                *entry = index;
+            }
+        }
+        let Some(page) = index.and_then(|index| self.pages.get_mut(index)) else {
+            return Exchanged::NeedsRoom;
+        };
+        let is_empty = page.exchange_part(part, values);
+        self.revise(id);
+        if is_empty {
+            Exchanged::Emptied
+        } else {
+            Exchanged::Done
         }
     }
 
@@ -425,37 +556,6 @@ impl Song {
         let (page, _) = cell.part();
         let lane = self.clip(id).clip.lane(cell.lane()?)?;
         self.pages.get((*lane.pages.get(page)?)?)
-    }
-
-    fn put_note(&mut self, id: ClipId, cell: Cell, note: Note) {
-        let Some(clip) = clip_mut(&mut self.clips, id) else {
-            return;
-        };
-        if let Some(chunk) = clip.chunks.get_mut(cell.number() / NOTES_PER_CHUNK)
-            && chunk.is_none()
-        {
-            *chunk = self.chunks.take([Note::UNUSED; NOTES_PER_CHUNK]);
-        }
-        if let Some(entry) = note_mut(&mut self.chunks, clip, cell.number()) {
-            *entry = note;
-        }
-    }
-
-    fn put_values(&mut self, id: ClipId, cell: Cell, values: PagePart) {
-        let (page, part) = cell.part();
-        let Some(entry) = cell
-            .lane()
-            .and_then(|lane| clip_mut(&mut self.clips, id)?.lane_mut(lane)?.as_mut())
-            .and_then(|lane| lane.pages.get_mut(page))
-        else {
-            return;
-        };
-        if entry.is_none() && values != PagePart::EMPTY {
-            *entry = self.pages.take(Page::EMPTY);
-        }
-        if let Some(page) = entry.and_then(|index| self.pages.get_mut(index)) {
-            page.set_part(part, values);
-        }
     }
 
     /// Sets the settings of a lane, which keeps its pages, or removes a lane whose

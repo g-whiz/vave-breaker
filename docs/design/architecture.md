@@ -283,6 +283,8 @@ The design uses the lower figure of 464 KiB. This split is a proposal for the be
 | Stacks and system | 32 |
 | Reserve | 32 |
 
+Of the 48 KiB for the open project, 30,524 bytes have a use so far, with 4,140 bytes for the history of the undo (Section 4 of `docs/design/sequencer.md`).
+
 The main code has a stack of 16 KiB, and the interrupts have one of 4 KiB directly below it. `crates/vave-firmware/stacks.ld` sets both sizes and fails the build if the static data reaches the stacks. The kernels already fill three quarters of a stack of 8 KiB, and rendering on CPU0 (PROP-4) comes on top of the main loop. The interrupts use little, because none of them renders (Section 6.1). `just check-device-stack-depth` reports the use of both stacks (Section 5 of `docs/design/device-toolchain.md`). CPU1 needs a stack of its own, which has to fit into the other 12 KiB of the row.
 
 ### 7.2. Flash
