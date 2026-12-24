@@ -8,9 +8,9 @@ use vave_mod::{
 };
 use vave_seq::{
     CLIP_NOTES, Changed, ClipId, ClipIndex, ClipSettings, ClipStep, ClipSwing, Edit, EditError,
-    History, Key, LaneSettings, Launch, Level, MELODIC_EFFECTS, Mode, Note, NoteLength, NoteNumber,
-    Other, PhantomStep, Pitch, SceneIndex, Song, StepCount, StepLength, TrackIndex, Tuning,
-    TuningOffset, UserTuningIndex,
+    History, HistoryError, Key, LaneSettings, Launch, Level, MELODIC_EFFECTS, Mode, Note,
+    NoteLength, NoteNumber, Other, PhantomStep, Pitch, SceneIndex, Song, StepCount, StepLength,
+    TrackIndex, Tuning, TuningOffset, UserTuningIndex,
 };
 
 use crate::{
@@ -111,6 +111,7 @@ struct Model {
     /// The largest number of entries that the history can have held.
     largest: usize,
     losses: u32,
+    too_large: u32,
 }
 
 impl Model {
@@ -124,6 +125,7 @@ impl Model {
             undone: Vec::new(),
             largest: 0,
             losses: 0,
+            too_large: 0,
         }
     }
 
@@ -142,10 +144,18 @@ impl Model {
             Edit::Lane(_, _, None) => 13,
             _ => 2,
         };
-        self.make_room(size);
         let before = self.snapshot();
         let mut plain = self.song.clone();
-        let result = self.history.apply(&mut self.song, edit);
+        let mut result = self.history.apply(&mut self.song, edit);
+        if result == Err(HistoryError::StepTooLarge) {
+            assert_eq!(self.snapshot(), before);
+            self.end_large_step(size);
+            result = self.history.apply(&mut self.song, edit);
+        }
+        let result = result.map_err(|error| match error {
+            HistoryError::Edit(error) => error,
+            other => panic!("{other}"),
+        });
         assert_eq!(result, plain.apply(edit));
         let after = self.snapshot();
         plain_equals(&plain, &after);
@@ -159,20 +169,21 @@ impl Model {
     }
 
     fn change_other(&mut self, key: u16, value: u8) {
-        self.make_room(1);
         let before = self.snapshot();
-        let previous = set_other(&mut self.others, key, value);
-        self.history
-            .record(&self.song, Other::new(key, [previous; 12]));
+        let previous = Other::new(key, [set_other(&mut self.others, key, value); 12]);
+        if self.history.record(&self.song, previous).is_err() {
+            self.end_large_step(1);
+            self.history.record(&self.song, previous).unwrap();
+        }
         self.grow(before, 1, true);
     }
 
-    /// Ends a step that could become too large for the history.
-    fn make_room(&mut self, size: usize) {
+    /// Ends a step that has no room for a change of at most `size` entries.
+    fn end_large_step(&mut self, size: usize) {
         let open = self.open.as_ref().map_or(0, |open| open.size);
-        if open + size + 2 > ENTRIES {
-            self.end_step();
-        }
+        assert!(open + size > ENTRIES, "{open} + {size}");
+        self.too_large += 1;
+        self.end_step();
     }
 
     fn grow(&mut self, before: Snapshot, size: usize, has_other: bool) {
@@ -342,15 +353,17 @@ fn random_edit(random: &mut Random) -> Edit {
 fn random_steps_are_undone_and_redone_exactly() {
     let mut random = Random::new(0x5eed_0101);
     let (mut undone, mut redone, mut losses, mut refused) = (0, 0, 0, Vec::new());
-    for run in 0..32 {
+    let mut too_large = 0;
+    for run in 0..40 {
         let is_full = run % 2 == 0;
+        let is_long = run % 5 == 0;
         let mut model = Model::new(if is_full { full_song() } else { Song::new() });
         for _ in 0..600 {
             match random.below(40) {
-                0..6 => model.end_step(),
-                6..12 => undone += u32::from(model.undo()),
+                0..6 if !is_long || random.below(40) == 0 => model.end_step(),
+                6..12 if !is_long || random.below(20) == 0 => undone += u32::from(model.undo()),
                 12..16 => redone += u32::from(model.redo()),
-                16 => {
+                16 if !is_long => {
                     for _ in 0..random.below(60) {
                         undone += u32::from(model.undo());
                     }
@@ -367,9 +380,11 @@ fn random_steps_are_undone_and_redone_exactly() {
         while model.undo() {}
         while model.redo() {}
         losses += model.losses;
+        too_large += model.too_large;
     }
     assert!(undone > 2_000 && redone > 500, "{undone} {redone}");
     assert!(losses > 3, "{losses}");
+    assert!(too_large > 3, "{too_large}");
     for error in [
         EditError::NotePoolFull,
         EditError::LanePoolFull,
@@ -482,37 +497,201 @@ fn the_fullest_clip_is_cleared_and_comes_back_in_one_step() {
     assert!(model.undo());
 }
 
-#[test]
-fn a_gesture_that_is_too_large_becomes_several_steps() {
-    let mut song = full_song();
-    let mut history = History::new();
-    let full = Snapshot::new(&song);
-    history.apply(&mut song, &Edit::Seed(1)).unwrap();
-    history.apply(&mut song, &Edit::Clear(id(0, 0))).unwrap();
-    let first = Snapshot::new(&song);
-    history.apply(&mut song, &Edit::Clear(id(1, 0))).unwrap();
-    history.end_step(&song);
-    assert!(history.undo(&mut song, Other::value).is_some());
-    assert_eq!(Snapshot::new(&song), first);
-    assert_eq!(history.undo(&mut song, Other::value), None);
+/// Changes 256 notes of a full song in one step, and returns the song before it.
+fn full_step(song: &mut Song, history: &mut History) -> Snapshot {
+    let before = Snapshot::new(song);
+    for number in 0..=255 {
+        let edit = Edit::Note(id(number / 128, 0), louder(number % 128, 9));
+        history.apply(song, &edit).unwrap();
+    }
+    before
+}
 
+fn louder(place: u8, level: u8) -> Note {
+    note(place % 64, 100, place / 64).with_level(Level::new(level).unwrap())
+}
+
+#[test]
+fn a_full_step_refuses_another_change_and_comes_back_whole() {
+    let settings = ClipSettings::new(
+        StepCount::new(7).unwrap(),
+        StepLength::Eighth,
+        ClipSwing::Follows,
+    );
+    let first = louder(0, 1);
+    let split = Edit::Split(id(2, 0), step(1), first.pitch());
+    let edits = [
+        Edit::Note(id(2, 0), first),
+        Edit::Note(id(3, 1), first),
+        Edit::RemoveNote(id(2, 0), first.step(), first.pitch()),
+        split,
+        Edit::Settings(id(0, 0), settings),
+        Edit::Clear(id(2, 0)),
+        Edit::Clear(id(0, 0)),
+        Edit::Lane(id(0, 0), lane(3), None),
+        Edit::Lane(id(0, 0), lane(3), Some(lane_settings(50))),
+        Edit::Value(id(0, 0), lane(3), step(5), None),
+        Edit::Value(id(3, 1), lane(0), step(5), Some(value(1))),
+        Edit::Launch(
+            SceneIndex::new(0).unwrap(),
+            track(0),
+            Launch::Start(clip(0)),
+        ),
+        Edit::Tuning(
+            UserTuningIndex::new(0).unwrap(),
+            Tuning::new([TuningOffset::new(3).unwrap(); 12]),
+        ),
+        Edit::Seed(5),
+    ];
+    for edit in edits {
+        let mut song = full_song();
+        let room = [
+            Edit::Clear(id(3, 0)),
+            Edit::Lane(id(1, 0), lane(7), None),
+            Edit::Lane(id(3, 1), lane(0), Some(lane_settings(3))),
+        ];
+        let is_split = edit == split;
+        if is_split {
+            song.apply(&Edit::Clear(id(2, 0))).unwrap();
+            let long = first.with_length(NoteLength::new(1_000).unwrap());
+            song.apply(&Edit::Note(id(2, 0), long)).unwrap();
+        }
+        for edit in room {
+            song.apply(&edit).unwrap();
+        }
+        let mut history = History::new();
+        let before = full_step(&mut song, &mut history);
+        let full = Snapshot::new(&song);
+        let result = history.apply(&mut song, &edit);
+        assert_eq!(result, Err(HistoryError::StepTooLarge), "{edit:?}");
+        assert_eq!(Snapshot::new(&song), full, "{edit:?}");
+        assert!(history.undo(&mut song, Other::value).is_some());
+        assert_eq!(Snapshot::new(&song), before);
+        assert!(history.redo(&mut song, Other::value).is_some());
+        assert_eq!(Snapshot::new(&song), full);
+        history.apply(&mut song, &edit).unwrap();
+        history.undo(&mut song, Other::value).unwrap();
+        assert_eq!(Snapshot::new(&song), full);
+    }
+}
+
+#[test]
+fn a_full_step_takes_what_needs_no_further_entry() {
     let (mut song, mut history) = (full_song(), History::new());
-    let mut states = vec![full];
-    for number in 0..300_u16 {
-        let on = u8::try_from(number / 128).unwrap();
-        let place = u8::try_from(number % 128).unwrap();
-        let louder = note(place % 64, 100, place / 64).with_level(Level::new(9).unwrap());
-        history
-            .apply(&mut song, &Edit::Note(id(on, 0), louder))
-            .unwrap();
-        states.push(Snapshot::new(&song));
+    let before = full_step(&mut song, &mut history);
+    let no_lane = Edit::Value(id(2, 0), lane(0), step(0), None);
+    let refused = [
+        (no_lane, EditError::NoLane),
+        (
+            Edit::Note(id(2, 1), note(0, 100, 0)),
+            EditError::NotePoolFull,
+        ),
+        (
+            Edit::Split(id(2, 0), step(0), note(0, 100, 90).pitch()),
+            EditError::NoNote,
+        ),
+    ];
+    for (edit, error) in refused {
+        let result = history.apply(&mut song, &edit);
+        assert_eq!(result, Err(HistoryError::Edit(error)));
     }
-    let mut steps = 0;
-    while history.undo(&mut song, Other::value).is_some() {
-        assert!(states.contains(&Snapshot::new(&song)));
-        steps += 1;
+    let neutral = [
+        Edit::Note(id(0, 0), louder(0, 9)),
+        Edit::Note(id(0, 0), louder(0, 7)),
+        Edit::Note(id(2, 0), note(0, 100, 0)),
+        Edit::RemoveNote(id(0, 0), step(0), note(0, 1, 90).pitch()),
+        Edit::RemoveNote(id(0, 0), step(0), louder(0, 1).pitch()),
+        Edit::Clear(id(3, 3)),
+        Edit::RemoveNote(id(1, 0), step(0), louder(0, 1).pitch()),
+        Edit::Seed(0),
+    ];
+    for edit in neutral {
+        history.apply(&mut song, &edit).unwrap();
     }
-    assert!(steps >= 1, "{steps}");
+    assert!(history.undo(&mut song, Other::value).is_some());
+    assert_eq!(Snapshot::new(&song), before);
+    assert_eq!(history.undo(&mut song, Other::value), None);
+}
+
+#[test]
+fn clearing_a_track_is_one_step_up_to_256_values() {
+    for (notes, fits) in [(64, 4), (100, 2)] {
+        let mut song = Song::new();
+        for place in 0..4 {
+            for number in 0..notes {
+                let note = note(number % 64, 100, number / 64);
+                song.apply(&Edit::Note(id(0, place), note)).unwrap();
+            }
+        }
+        let mut history = History::new();
+        let before = Snapshot::new(&song);
+        for place in 0..4 {
+            let cleared = history.apply(&mut song, &Edit::Clear(id(0, place)));
+            assert_eq!(cleared.is_ok(), place < fits);
+        }
+        assert!(history.undo(&mut song, Other::value).is_some());
+        assert_eq!(Snapshot::new(&song), before);
+        assert_eq!(history.undo(&mut song, Other::value), None);
+    }
+}
+
+#[test]
+fn the_fullest_clip_fits_beside_23_entries_and_no_more() {
+    let settings = ClipSettings::new(
+        StepCount::new(64).unwrap(),
+        StepLength::Eighth,
+        ClipSwing::Follows,
+    );
+    for (others, held) in [(23, 0), (24, 0), (0, 23), (23, 100), (24, 100)] {
+        let mut song = full_song();
+        song.apply(&Edit::Settings(id(0, 0), settings)).unwrap();
+        let mut history = History::new();
+        let before = Snapshot::new(&song);
+        for place in 0..others {
+            let edit = Edit::Note(id(2, 0), louder(place, 9));
+            history.apply(&mut song, &edit).unwrap();
+        }
+        for place in 0..held {
+            let edit = Edit::Note(id(0, 0), louder(place, 9));
+            history.apply(&mut song, &edit).unwrap();
+        }
+        let changed = Snapshot::new(&song);
+        let result = history.apply(&mut song, &Edit::Clear(id(0, 0)));
+        assert_eq!(result.is_ok(), others <= 23, "{others} {held}");
+        if result.is_err() {
+            assert_eq!(result, Err(HistoryError::StepTooLarge));
+            assert_eq!(Snapshot::new(&song), changed);
+        }
+        assert!(history.undo(&mut song, Other::value).is_some());
+        assert_eq!(Snapshot::new(&song), before);
+    }
+}
+
+#[test]
+fn an_undo_passes_an_open_step_that_has_cancelled_itself_out() {
+    let (mut song, mut history) = (full_song(), History::new());
+    let before = Snapshot::new(&song);
+    for place in 0..100 {
+        let edit = Edit::Note(id(2, 0), louder(place, 9));
+        history.apply(&mut song, &edit).unwrap();
+    }
+    history.end_step(&song);
+    let after = Snapshot::new(&song);
+    for level in [9, 100] {
+        for place in 0..100 {
+            let note = louder(place, 1).with_level(note(0, 1, 0).level());
+            let note = if level == 9 { louder(place, 9) } else { note };
+            history
+                .apply(&mut song, &Edit::Note(id(3, 0), note))
+                .unwrap();
+        }
+    }
+    assert_eq!(Snapshot::new(&song), after);
+    assert!(history.undo(&mut song, Other::value).is_some());
+    assert_eq!(Snapshot::new(&song), before);
+    assert!(history.redo(&mut song, Other::value).is_some());
+    assert_eq!(Snapshot::new(&song), after);
+    assert_eq!(history.redo(&mut song, Other::value), None);
 }
 
 #[test]
@@ -549,7 +728,7 @@ fn a_change_without_the_history_empties_it() {
         patch.parameter(Place::NoteEffects, 0).unwrap(),
         value(3_000),
     );
-    let cases: [(bool, Change<'_>); 7] = [
+    let cases: [(bool, Change<'_>); 8] = [
         (true, &|_, _, _| {}),
         (true, &|song, _, patch| {
             song.change_patch(track(0), patch, &base).unwrap();
@@ -558,8 +737,12 @@ fn a_change_without_the_history_empties_it() {
             let no_lane = Edit::Value(id(0, 0), lane(0), step(0), None);
             song.apply(&no_lane).unwrap_err();
         }),
-        (false, &|song, _, patch| {
+        (true, &|song, _, patch| {
             song.change_patch(track(0), patch, &effects).unwrap();
+        }),
+        (true, &|song, _, _| {
+            let seed = song.seed();
+            song.apply(&Edit::Seed(seed)).unwrap();
         }),
         (false, &|song, _, _| song.apply(&Edit::Seed(9)).unwrap()),
         (false, &|song, history, _| {
@@ -568,7 +751,8 @@ fn a_change_without_the_history_empties_it() {
         (false, &|_, history, _| history.clear()),
     ];
     for (case, (is_kept, change)) in cases.iter().enumerate() {
-        for ends in [false, true] {
+        for (ends, begins_with_redo) in [(false, false), (false, true), (true, false), (true, true)]
+        {
             let (mut song, mut history) = (Song::new(), History::new());
             history.apply(&mut song, &Edit::Seed(1)).unwrap();
             history.end_step(&song);
@@ -579,14 +763,116 @@ fn a_change_without_the_history_empties_it() {
             }
             change(&mut song, &mut history, &mut patch.clone());
             let before = Snapshot::new(&song);
-            let redo = history.redo(&mut song, Other::value);
-            assert_eq!(redo.is_some(), *is_kept && ends, "{case}");
+            if begins_with_redo {
+                let redo = history.redo(&mut song, Other::value);
+                assert_eq!(redo.is_some(), *is_kept && ends, "{case}");
+            }
             let undo = history.undo(&mut song, Other::value);
             assert_eq!(undo.is_some(), *is_kept, "{case}");
             if !is_kept {
                 assert_eq!(Snapshot::new(&song), before);
             }
         }
+    }
+}
+
+#[test]
+fn every_call_notices_a_change_without_the_history() {
+    let calls: [Change<'_>; 6] = [
+        &|song, history, _| history.end_step(song),
+        &|song, history, _| assert_eq!(history.undo(song, Other::value), None),
+        &|song, history, _| assert_eq!(history.redo(song, Other::value), None),
+        &|song, history, _| history.apply(song, &Edit::Seed(7)).unwrap(),
+        &|song, history, _| history.record(song, Other::new(0, [0; 12])).unwrap(),
+        &|song, history, _| {
+            history.apply(song, &Edit::Seed(8)).unwrap();
+            history.undo(song, Other::value).unwrap();
+        },
+    ];
+    for call in calls {
+        let (mut song, mut history) = (Song::new(), History::new());
+        for number in 0..4 {
+            let edit = Edit::Note(id(0, 0), note(number, 240, 60));
+            history.apply(&mut song, &edit).unwrap();
+            history.end_step(&song);
+        }
+        history.undo(&mut song, Other::value).unwrap();
+        song.apply(&Edit::Seed(9)).unwrap();
+        call(&mut song, &mut history, &mut Patch::new());
+        while history.undo(&mut song, Other::value).is_some() {}
+        assert_eq!(song.clip(id(0, 0)).notes().count(), 3);
+        while history.redo(&mut song, Other::value).is_some() {}
+        assert_eq!(song.clip(id(0, 0)).notes().count(), 3);
+    }
+}
+
+#[test]
+fn a_direct_clear_counts_only_if_the_clip_has_content() {
+    let clip = id(0, 0);
+    let steps = StepCount::new(5).unwrap();
+    let contents = [
+        None,
+        Some(Edit::Note(clip, note(0, 1, 1))),
+        Some(Edit::Lane(clip, lane(0), Some(lane_settings(3)))),
+        Some(Edit::Settings(
+            clip,
+            ClipSettings::new(steps, StepLength::Sixteenth, ClipSwing::Follows),
+        )),
+    ];
+    for content in contents {
+        let (mut song, mut history) = (Song::new(), History::new());
+        if let Some(content) = content {
+            history.apply(&mut song, &content).unwrap();
+        }
+        history.apply(&mut song, &Edit::Seed(1)).unwrap();
+        song.apply(&Edit::Clear(clip)).unwrap();
+        let undone = history.undo(&mut song, Other::value);
+        assert_eq!(undone.is_some(), content.is_none(), "{content:?}");
+    }
+}
+
+#[test]
+fn a_new_module_empties_the_history_only_if_a_lane_depends_on_it() {
+    let slot = SlotIndex::new(0).unwrap();
+    let lfo = PatchChange::Slot(slot, Some(Modulator::new(ModulatorKind::Lfo, Scope::Track)));
+    let run = |lane_on: u8, is_removed: bool, is_undone: bool, changed: u8| {
+        let (mut song, mut history) = (Song::new(), History::new());
+        let mut patch = Patch::new();
+        patch.apply(&lfo).unwrap();
+        let rate = patch.parameter(Place::Slot(slot), 1).unwrap();
+        let settings = LaneSettings::new(rate, Interpolation::Linear, PhantomStep::Wrap);
+        let clip = id(lane_on, 0);
+        history.apply(&mut song, &Edit::Seed(1)).unwrap();
+        history.end_step(&song);
+        let add = Edit::Lane(clip, lane(0), Some(settings));
+        history.apply(&mut song, &add).unwrap();
+        history.end_step(&song);
+        if is_removed {
+            let remove = Edit::Lane(clip, lane(0), None);
+            history.apply(&mut song, &remove).unwrap();
+        } else if is_undone {
+            history.undo(&mut song, Other::value).unwrap();
+        }
+        let none = PatchChange::Slot(slot, None);
+        song.change_patch(track(changed), &mut patch, &none)
+            .unwrap();
+        assert!(changed != lane_on || song.clip(clip).lane(lane(0)).is_none());
+        let before = Snapshot::new(&song);
+        let is_kept = history.undo(&mut song, Other::value).is_some();
+        assert!(is_kept || Snapshot::new(&song) == before);
+        is_kept
+    };
+    let (mut song, mut history) = (Song::new(), History::new());
+    song.change_patch(track(1), &mut Patch::new(), &lfo)
+        .unwrap();
+    let later = Edit::Lane(id(1, 0), lane(0), Some(lane_settings(3)));
+    history.apply(&mut song, &later).unwrap();
+    history.end_step(&song);
+    assert!(history.undo(&mut song, Other::value).is_some());
+
+    for (is_removed, is_undone) in [(false, false), (true, false), (false, true)] {
+        assert!(!run(1, is_removed, is_undone, 1));
+        assert!(run(1, is_removed, is_undone, 0));
     }
 }
 
@@ -616,7 +902,7 @@ fn the_caller_gets_its_own_values_back() {
 }
 
 #[test]
-fn a_value_of_the_caller_finds_room_when_the_step_is_full() {
+fn a_full_step_takes_only_the_values_of_the_caller_that_it_holds() {
     let (mut song, mut history) = (Song::new(), History::new());
     let keys = |history: &mut History, song: &mut Song| {
         let mut keys = Vec::new();
@@ -628,50 +914,13 @@ fn a_value_of_the_caller_finds_room_when_the_step_is_full() {
         keys
     };
     for key in 0..256 {
-        history.record(&song, Other::new(key, [1; 12]));
+        history.record(&song, Other::new(key, [1; 12])).unwrap();
     }
+    history.record(&song, Other::new(0, [2; 12])).unwrap();
+    let another = history.record(&song, Other::new(256, [1; 12]));
+    assert_eq!(another, Err(HistoryError::StepTooLarge));
     assert!(keys(&mut history, &mut song).into_iter().eq(0..256));
     assert_eq!(keys(&mut history, &mut song), []);
-
-    for key in 0..=256 {
-        history.record(&song, Other::new(key, [1; 12]));
-    }
-    history.record(&song, Other::new(256, [2; 12]));
-    assert_eq!(keys(&mut history, &mut song), [256]);
-    assert_eq!(keys(&mut history, &mut song), []);
-}
-
-#[test]
-fn a_step_holds_256_notes() {
-    let (mut song, mut history) = (full_song(), History::new());
-    let before = Snapshot::new(&song);
-    for number in 0..=255 {
-        let louder = note(number % 64, 100, (number / 64) % 2).with_level(Level::new(9).unwrap());
-        let edit = Edit::Note(id(number / 128, 0), louder);
-        history.apply(&mut song, &edit).unwrap();
-    }
-    assert!(history.undo(&mut song, Other::value).is_some());
-    assert_eq!(Snapshot::new(&song), before);
-}
-
-#[test]
-fn a_clear_that_starts_a_new_step_keeps_the_notes_that_the_old_step_has() {
-    let (mut song, mut history) = (full_song(), History::new());
-    let louder = |place: u8| {
-        let note = note(place % 64, 100, place / 64);
-        note.with_level(Level::new(9).unwrap())
-    };
-    for (on, count) in [(0, 100), (1, 128)] {
-        for place in 0..count {
-            let edit = Edit::Note(id(on, 0), louder(place));
-            history.apply(&mut song, &edit).unwrap();
-        }
-    }
-    let before = Snapshot::new(&song);
-    history.apply(&mut song, &Edit::Clear(id(0, 0))).unwrap();
-    assert!(history.undo(&mut song, Other::value).is_some());
-    assert_eq!(Snapshot::new(&song), before);
-    assert_eq!(history.undo(&mut song, Other::value), None);
 }
 
 #[test]
@@ -766,6 +1015,23 @@ fn a_lane_takes_room_only_for_the_steps_with_values() {
 }
 
 #[test]
+fn a_tuning_takes_an_entry_only_for_the_half_that_changes() {
+    let index = UserTuningIndex::new(0).unwrap();
+    for changed in [0, 11] {
+        let (mut song, mut history) = (Song::new(), History::new());
+        for offset in 1..=256 {
+            let mut offsets = [TuningOffset::ZERO; 12];
+            offsets[changed] = TuningOffset::new(offset).unwrap();
+            let edit = Edit::Tuning(index, Tuning::new(offsets));
+            history.apply(&mut song, &edit).unwrap();
+            history.end_step(&song);
+        }
+        let undone = core::iter::from_fn(|| history.undo(&mut song, Other::value));
+        assert_eq!(undone.count(), 256);
+    }
+}
+
+#[test]
 fn an_undo_names_what_the_step_changed_first() {
     let (scene, tuning) = (
         SceneIndex::new(2).unwrap(),
@@ -831,7 +1097,7 @@ fn an_undo_during_playback_sounds_as_if_the_old_song_had_come_back() {
         for _ in 0..=random.below(6) {
             let edit = random_edit(&mut random);
             let result = history.apply(&mut first.song, &edit);
-            assert_eq!(result, second.song.apply(&edit));
+            assert_eq!(result, second.song.apply(&edit).map_err(HistoryError::Edit));
         }
         play(&mut first, &mut second, 1 + random.below(40));
         let new = second.song.clone();

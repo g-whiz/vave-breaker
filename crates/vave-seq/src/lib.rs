@@ -59,7 +59,7 @@ pub use counts::{
 };
 pub use effects::MELODIC_EFFECTS;
 pub use event::{ClipStart, Glide, LaneSegment, NoteEnd, NoteId, NoteStart, PreviousNote};
-pub use history::{Changed, History};
+pub use history::{Changed, History, HistoryError};
 pub use live::{Frames, InboxFull, LiveNote, NoteSource};
 pub use mode::{Key, Mode};
 pub use note::{

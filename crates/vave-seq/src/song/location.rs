@@ -209,9 +209,16 @@ pub(crate) struct NoteCounts {
 }
 
 impl Song {
-    /// Returns a number that is another one after every change.
+    /// Returns a number that is another one after every change of the content. An
+    /// edit without an effect leaves it.
     pub(crate) const fn changes(&self) -> u32 {
         self.changes
+    }
+
+    /// Returns a number for each track, which is another one after a new module or a
+    /// modulator of another kind.
+    pub(crate) const fn module_changes(&self) -> &[u32; TRACKS] {
+        &self.module_changes
     }
 
     pub(crate) fn touched(&self, edit: &Edit) -> Touched {
@@ -236,8 +243,8 @@ impl Song {
                 Touched::Few([place, last].map(|place| cell(clip, Cell::note(place?))))
             }
             Edit::Split(clip, step, pitch) => {
-                let note = self.clip(clip).note_at(step, pitch);
-                let place = note.and_then(|note| self.note_place(clip, note.step(), pitch));
+                let sounding = self.clip(clip).sounding_note(step, pitch);
+                let place = sounding.map(|(place, _, _)| place);
                 let places = [place, Some(self.note_count(clip))];
                 Touched::Few(places.map(|place| cell(clip, Cell::note(place?))))
             }
@@ -361,7 +368,14 @@ impl Song {
                 }
             }
             Entry::Values(id, cell, values) => self.exchange_values(*id, *cell, values, room),
-            _ => {
+            Entry::Lane(..)
+            | Entry::Settings(..)
+            | Entry::Launch(..)
+            | Entry::SceneMode(..)
+            | Entry::LowerTuning(..)
+            | Entry::UpperTuning(..)
+            | Entry::Seed(_)
+            | Entry::Other(_) => {
                 self.exchange_item(entry);
                 Exchanged::Done
             }
@@ -513,7 +527,15 @@ impl Song {
                     .and_then(|lane| lane.pages.get_mut(page)?.take());
                 release_page(&mut self.pages, page);
             }
-            _ => {}
+            Entry::Values(..)
+            | Entry::Lane(..)
+            | Entry::Settings(..)
+            | Entry::Launch(..)
+            | Entry::SceneMode(..)
+            | Entry::LowerTuning(..)
+            | Entry::UpperTuning(..)
+            | Entry::Seed(_)
+            | Entry::Other(_) => {}
         }
     }
 

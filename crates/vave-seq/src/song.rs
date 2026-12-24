@@ -22,7 +22,7 @@ type Pages = Pool<Page, LANE_PAGES>;
 const _: () = {
     assert!(size_of::<[Chunk; NOTE_CHUNKS]>() + size_of::<[Page; LANE_PAGES]>() == 8_192);
     assert!(size_of::<[[Clip; CLIPS]; TRACKS]>() == 1_856);
-    assert!(size_of::<Song>().next_multiple_of(8) == 8_192 + 1_856 + 160 + 32);
+    assert!(size_of::<Song>().next_multiple_of(8) == 8_192 + 1_856 + 160 + 48);
     assert!(CLIP_NOTES <= u8::MAX as usize);
 };
 
@@ -167,6 +167,8 @@ pub struct Song {
     revisions: [[u16; CLIPS]; TRACKS],
     /// How often anything has changed that a history describes.
     changes: u32,
+    /// How often each track has got another module or modulator.
+    module_changes: [u32; TRACKS],
 }
 
 impl Default for Song {
@@ -192,6 +194,7 @@ impl Song {
             scenes: [Scene::EMPTY; SCENES],
             revisions: [[0; CLIPS]; TRACKS],
             changes: 0,
+            module_changes: [0; TRACKS],
         }
     }
 
@@ -214,41 +217,37 @@ impl Song {
         {
             *revision = revision.wrapping_add(1);
         }
-        match *edit {
-            Edit::Reset => self.reset(),
-            Edit::Settings(clip, settings) => {
-                if let Some(clip) = clip_mut(&mut self.clips, clip) {
-                    clip.settings = settings;
-                }
+        let has_changed = match *edit {
+            Edit::Reset => {
+                self.reset();
+                true
             }
+            Edit::Settings(clip, settings) => clip_mut(&mut self.clips, clip)
+                .is_some_and(|clip| replace(&mut clip.settings, settings)),
             Edit::Clear(clip) => self.clear(clip),
             Edit::Note(clip, note) => self.set_note(clip, note)?,
             Edit::RemoveNote(clip, step, pitch) => self.remove_note(clip, step, pitch),
             Edit::Split(clip, step, pitch) => self.split_note(clip, step, pitch)?,
             Edit::Lane(clip, lane, settings) => self.set_lane(clip, lane, settings)?,
             Edit::Value(clip, lane, step, value) => self.set_value(clip, lane, step, value)?,
-            Edit::Launch(scene, track, launch) => {
-                if let Some(entry) = self
-                    .scenes
-                    .get_mut(scene.position())
-                    .and_then(|scene| scene.launches.get_mut(track.position()))
-                {
-                    *entry = launch;
-                }
-            }
-            Edit::SceneMode(scene, mode) => {
-                if let Some(scene) = self.scenes.get_mut(scene.position()) {
-                    scene.mode = mode;
-                }
-            }
-            Edit::Tuning(index, tuning) => {
-                if let Some(entry) = self.tunings.get_mut(index.position()) {
-                    *entry = tuning;
-                }
-            }
-            Edit::Seed(seed) => self.seed = seed,
+            Edit::Launch(scene, track, launch) => self
+                .scenes
+                .get_mut(scene.position())
+                .and_then(|scene| scene.launches.get_mut(track.position()))
+                .is_some_and(|entry| replace(entry, launch)),
+            Edit::SceneMode(scene, mode) => self
+                .scenes
+                .get_mut(scene.position())
+                .is_some_and(|scene| replace(&mut scene.mode, mode)),
+            Edit::Tuning(index, tuning) => self
+                .tunings
+                .get_mut(index.position())
+                .is_some_and(|entry| replace(entry, tuning)),
+            Edit::Seed(seed) => replace(&mut self.seed, seed),
+        };
+        if has_changed {
+            self.count_change();
         }
-        self.count_change();
         Ok(())
     }
 
@@ -306,8 +305,12 @@ impl Song {
         };
         patch.apply(change)?;
         if let Some(place) = place {
-            self.remove_lanes(track, place);
-            self.count_change();
+            if self.remove_lanes(track, place) {
+                self.count_change();
+            }
+            if let Some(changes) = self.module_changes.get_mut(track.position()) {
+                *changes = changes.wrapping_add(1);
+            }
         }
         Ok(())
     }
@@ -372,25 +375,34 @@ impl Song {
         self.revisions.iter_mut().for_each(revise);
     }
 
-    fn remove_lanes(&mut self, track: TrackIndex, place: Place) {
+    /// Returns whether a clip had such a lane.
+    fn remove_lanes(&mut self, track: TrackIndex, place: Place) -> bool {
         if let Some(revisions) = self.revisions.get_mut(track.position()) {
             revise(revisions);
         }
         let Some(clips) = self.clips.get_mut(track.position()) else {
-            return;
+            return false;
         };
+        let mut has_removed = false;
         for entry in clips.iter_mut().flat_map(|clip| &mut clip.lanes) {
             let removed = entry.take_if(|lane| place.contains(lane.settings.parameter()));
+            has_removed |= removed.is_some();
             for page in removed.into_iter().flat_map(|lane| lane.pages) {
                 release_page(&mut self.pages, page);
             }
         }
+        has_removed
     }
 
-    fn clear(&mut self, id: ClipId) {
+    /// Returns whether the clip was not empty, as the functions for the other edits
+    /// return whether they have changed anything.
+    fn clear(&mut self, id: ClipId) -> bool {
         let Some(clip) = clip_mut(&mut self.clips, id) else {
-            return;
+            return false;
         };
+        let has_content = clip.note_count > 0
+            || clip.settings != Clip::EMPTY.settings
+            || clip.lanes.iter().any(Option::is_some);
         for chunk in clip.chunks.iter().flatten() {
             self.chunks.release(*chunk);
         }
@@ -398,11 +410,12 @@ impl Song {
             release_page(&mut self.pages, page);
         }
         *clip = Clip::EMPTY;
+        has_content
     }
 
-    fn set_note(&mut self, id: ClipId, note: Note) -> Result<(), EditError> {
+    fn set_note(&mut self, id: ClipId, note: Note) -> Result<bool, EditError> {
         let Some(clip) = clip_mut(&mut self.clips, id) else {
-            return Ok(());
+            return Ok(false);
         };
         let mut on_step = 0;
         for place in 0..usize::from(clip.note_count) {
@@ -411,8 +424,7 @@ impl Song {
             };
             if entry.step() == note.step() {
                 if entry.pitch() == note.pitch() {
-                    *entry = note;
-                    return Ok(());
+                    return Ok(replace(entry, note));
                 }
                 on_step += 1;
             }
@@ -434,18 +446,18 @@ impl Song {
             *entry = note;
             clip.note_count += 1;
         }
-        Ok(())
+        Ok(true)
     }
 
-    fn remove_note(&mut self, id: ClipId, step: ClipStep, pitch: Pitch) {
+    fn remove_note(&mut self, id: ClipId, step: ClipStep, pitch: Pitch) -> bool {
         let Some(clip) = clip_mut(&mut self.clips, id) else {
-            return;
+            return false;
         };
         let Some(last) = usize::from(clip.note_count).checked_sub(1) else {
-            return;
+            return false;
         };
         let Some(last_note) = note_mut(&mut self.chunks, clip, last).copied() else {
-            return;
+            return false;
         };
         let removed = (0..=last).find_map(|place| {
             note_mut(&mut self.chunks, clip, place)
@@ -453,7 +465,7 @@ impl Song {
                 .map(|note| *note = last_note)
         });
         if removed.is_none() {
-            return;
+            return false;
         }
         clip.note_count -= 1;
         if last.is_multiple_of(NOTES_PER_CHUNK)
@@ -464,18 +476,20 @@ impl Song {
         {
             self.chunks.release(chunk);
         }
+        true
     }
 
-    fn split_note(&mut self, id: ClipId, step: ClipStep, pitch: Pitch) -> Result<(), EditError> {
+    fn split_note(&mut self, id: ClipId, step: ClipStep, pitch: Pitch) -> Result<bool, EditError> {
         let clip = self.clip(id);
-        let (passed, note) = clip.sounding_note(step, pitch).ok_or(EditError::NoNote)?;
+        let (_, passed, note) = clip.sounding_note(step, pitch).ok_or(EditError::NoNote)?;
         let length = note.length().number().min(clip.settings().pulses());
         let rest = length.saturating_sub(passed);
         let (Ok(first), Ok(second)) = (NoteLength::new(passed), NoteLength::new(rest)) else {
             return Err(EditError::NoNote);
         };
         self.set_note(id, note.with_step(step).with_length(second))?;
-        self.set_note(id, note.with_length(first))
+        self.set_note(id, note.with_length(first))?;
+        Ok(true)
     }
 
     fn set_lane(
@@ -483,9 +497,9 @@ impl Song {
         id: ClipId,
         index: LaneIndex,
         settings: Option<LaneSettings>,
-    ) -> Result<(), EditError> {
+    ) -> Result<bool, EditError> {
         let Some(clip) = clip_mut(&mut self.clips, id) else {
-            return Ok(());
+            return Ok(false);
         };
         if let Some(settings) = settings {
             let is_taken = LaneIndex::all()
@@ -497,8 +511,9 @@ impl Song {
             }
         }
         let Some(entry) = clip.lane_mut(index) else {
-            return Ok(());
+            return Ok(false);
         };
+        let has_changed = entry.map(|lane| lane.settings) != settings;
         let pages = entry.map_or_default(|lane| lane.pages);
         if settings.is_none() {
             for page in pages {
@@ -506,7 +521,7 @@ impl Song {
             }
         }
         *entry = settings.map(|settings| Lane { settings, pages });
-        Ok(())
+        Ok(has_changed)
     }
 
     fn set_value(
@@ -515,29 +530,36 @@ impl Song {
         lane: LaneIndex,
         step: ClipStep,
         value: Option<Norm>,
-    ) -> Result<(), EditError> {
+    ) -> Result<bool, EditError> {
         let entry = clip_mut(&mut self.clips, id)
             .and_then(|clip| clip.lane_mut(lane)?.as_mut())
             .and_then(|lane| lane.pages.get_mut(Lane::page_position(step)))
             .ok_or(EditError::NoLane)?;
         let index = match (*entry, value) {
             (Some(index), _) => index,
-            (None, None) => return Ok(()),
+            (None, None) => return Ok(false),
             (None, Some(_)) => {
                 let index = self.pages.take(Page::EMPTY);
                 index.ok_or(EditError::LanePoolFull)?
             }
         };
         *entry = Some(index);
+        let mut has_changed = false;
         if let Some(page) = self.pages.get_mut(index) {
+            has_changed = page.value(step) != value;
             page.set(step, value);
             if page.is_empty() {
                 *entry = None;
                 self.pages.release(index);
             }
         }
-        Ok(())
+        Ok(has_changed)
     }
+}
+
+/// Sets `place` and returns whether it had another value.
+fn replace<T: PartialEq + Copy>(place: &mut T, value: T) -> bool {
+    core::mem::replace(place, value) != value
 }
 
 fn revise(revisions: &mut [u16; CLIPS]) {
@@ -630,17 +652,21 @@ impl<'a> ClipView<'a> {
     /// ```
     #[must_use]
     pub fn note_at(self, step: ClipStep, pitch: Pitch) -> Option<Note> {
-        self.sounding_note(step, pitch).map(|(_, note)| note)
+        self.sounding_note(step, pitch).map(|(_, _, note)| note)
     }
 
-    /// Returns the note of [`note_at`](Self::note_at), and the pulses from its
-    /// step to `step`.
-    fn sounding_note(self, step: ClipStep, pitch: Pitch) -> Option<(u16, Note)> {
+    /// Returns the note of [`note_at`](Self::note_at), after its place in the clip
+    /// and the pulses from its step to `step`.
+    fn sounding_note(self, step: ClipStep, pitch: Pitch) -> Option<(usize, u16, Note)> {
+        let settings = self.settings();
         self.notes()
-            .filter(|note| note.pitch() == pitch)
-            .filter_map(|note| Some((self.settings().pulses_between(note.step(), step)?, note)))
-            .min_by_key(|(passed, _)| *passed)
-            .filter(|(passed, note)| *passed < note.length().number())
+            .enumerate()
+            .filter(|(_, note)| note.pitch() == pitch)
+            .filter_map(|(place, note)| {
+                Some((place, settings.pulses_between(note.step(), step)?, note))
+            })
+            .min_by_key(|(_, passed, _)| *passed)
+            .filter(|(_, passed, note)| *passed < note.length().number())
     }
 
     /// Returns a lane, if the clip has it.
