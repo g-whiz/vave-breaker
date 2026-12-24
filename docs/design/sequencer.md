@@ -268,9 +268,9 @@ These are the slowest calls, measured as in Section 12. The stack is that of the
 | Call | Instructions | Cycles | Share of a block | Stack in bytes |
 | --- | --- | --- | --- | --- |
 | `apply`, for one note while the step holds 255 others | 17,800 | 48,800 | 5% | 930 |
-| `apply`, to clear the fullest clip as the first change of a step | 48,800 | 155,000 | 17% | 930 |
-| The same after another change in the step | 77,900 | 249,000 | 27% | 930 |
-| `undo` of a step with 256 notes in full clips | 27,700 | 70,900 | 8% | 760 |
+| `apply`, to clear the fullest clip as the first change of a step | 48,100 | 149,000 | 16% | 930 |
+| The same after another change in the step | 77,200 | 243,000 | 26% | 930 |
+| `undo` of a step with 256 notes in full clips | 27,700 | 71,100 | 8% | 760 |
 | `undo` of the cleared clip | 78,300 | 211,000 | 23% | 760 |
 | `redo`, which clears it again | 85,600 | 225,000 | 24% | 760 |
 | `undo` of a step that removed 48 notes and all lanes of two clips, with every page of the pool | 93,500 | 243,000 | 26% | 760 |
