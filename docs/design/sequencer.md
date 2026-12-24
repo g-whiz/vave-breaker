@@ -88,6 +88,7 @@ For each block, CPU0 fills this output for the job of Section 6.1 of `docs/desig
 
 With counts, a flag, and padding, a track takes 68 + 12 + 320 + 128 + 384 + 8 = 920 bytes, and the output of 4 tracks 4 x 920 + 4 + 12 + 32 = 3,728.
 
+- The notes of a step that lie on the same pulse start in the order of their stored pitch byte, so fixed notes come before degrees and lower ones first. The order in which the user added them has no effect. It could otherwise change which voice a note gets and which notes are stolen, also through a save, which sorts the notes (Section 5.4 of `docs/design/project-format.md`).
 - Ends and starts have separate lists in the order of their frames. CPU1 merges the two lists of a tick by frame, with ends first in the same frame, so a note shorter than a tick starts before it ends.
 - The number of a note start selects the drum hit or the chop of a sampler. The pitch cannot select it, because a fine offset of 100 cents gives hit 5 the pitch of hit 6. Neither the tuning nor the fine offset changes the number.
 - The note count, which `vave-mod` hashes for its random values, is made from the clip, the pass, the step, the pitch, and the repeat number of a sequenced note. Equal clips in two places of a track therefore get different values. Live notes use a counter of their own, so playing along never changes the random values of a clip.
@@ -115,7 +116,7 @@ A clip loops: after its last step, it goes on with its first one, until another 
 | Level, pan, engine value | 0 to 128, and -64 to 64 for the other two. A factor of 256 converts them for `vave-mod`. | 3 |
 | Chance, condition, repeats | 1 to 100%, a condition, and 1 to 8 repeats with a level that stays, falls, or rises | 3 |
 
-- An early note on the first step plays at the end of the previous pass. After a start, a jump, or a launch, also with legato, a note plays at the landing if its early time lies before the landing and its step begins at or after it. After a continue, no such note plays (Section 3.3).
+- Section 4.1 describes when a note with micro-timing or repeats plays.
 - A note can sound into the next pass. If the same pitch starts again on a track, the older note ends first.
 - The conditions are always, first pass, not first pass, pass k of every n (n from 2 to 8), fill, and not fill, where fill is a switch that the user holds. Bitwig Studio has them as Occurrence and Recurrence [BITWIG-OPERATORS]. This design leaves out its conditions on the previous note, because an edit of one note would then change others.
 - A segment joins two swung times, which the crate computes for the present pass, because swing pairs count from the song.
@@ -161,6 +162,33 @@ The sizes are calculated for the 32-bit device, and the crate checks those of it
 
 These are sizes in RAM and not in flash, where a project is stored in another form. `docs/design/project-format.md` specifies that form, its size, and how a save survives a power cut.
 
+### 4.1. Micro-Timing and Repeats
+
+Section 4 fixes the range of both values. What they mean in time is a proposal, and question 5 in Section 12 lists what the owner should hear first.
+
+A note has a time without swing, which is the start of its step plus m x L / 256 pulses, rounded to the nearest pulse, for a micro-timing of m and a step of L pulses. The swing then moves this time like every other one (Section 3.2). An early or late note therefore keeps its place between the swung steps.
+
+- The largest shift is half a step earlier and just under half a step later. The notes of two steps therefore never change places, and only one step at a time has notes that wait. The player reads the notes of a step half a step before it.
+- The whole note moves. Its length counts from its own time, so a late note also ends later.
+- An early note on the first step sounds at the end of the pass before. It belongs to the pass of its step, for its condition, its chance, and its random values. An early note with the condition "first pass" thus never sounds at the end of a pass.
+- After a start, a jump, or a launch, also with legato, a note plays at the landing if its time lies before the landing and its step begins at or after it. It keeps its length and the distances of its repeats. After a continue, no such note plays (Section 3.3).
+- While a launch waits, an early note of the old clip does not play if its step lies at or after the launch (Section 5). If the launch is taken back or moves to a later time, the note plays at once. That is never after its step, because the launch would have come first.
+- The note effects take the values of the lanes at the step of the note, also for an early one. The lanes of the instrument move at the time of the step. An early note therefore starts with the value of the step before, and the value of its own step arrives while it sounds.
+- An edit applies from the next block on. It changes a note whose time has not come and starts no note whose time has passed. If the user moves a note to a later time right after it played, it plays again.
+- After a change of the step length, a note plays only if its time in the new grid lies neither before the next pulse nor before a time that has passed in the old one.
+
+A note with n repeats divides its length into n equal parts, and each part is one repeat, of which the note itself is the first. The length is at most that of the clip.
+
+- The repeats start at the time of the note plus i x length / n, rounded down, for i from 0 to n - 1. The swing moves each of these times, so repeats across several steps follow the groove. Within one interval of the swing, they have equal distances.
+- Each repeat sounds until the next one starts, and the last one until the end of the note. There is no gap, because a clip stores none.
+- With a level that falls, repeat i has (n - i) / n of the level of the note. With one that rises, it has (i + 1) / n. The first or the last repeat thus has the full level. The result is rounded to the nearest of the 128 steps of the level.
+- If two repeats fall on the same pulse, the later one is left out, and so is a repeat at the end of the note. A note of 3 pulses therefore plays at most 3 times.
+- The chance and the condition, also with the fill switch, are decided once, when the note starts, for all of its repeats.
+- All repeats keep the number, the pitch, the pan, and the engine value of the first one. A new key, mode, or tuning applies from the next note on. The random values differ between the repeats, because the note count contains the number of the repeat (Section 3.5).
+- Only the first repeat glides (Section 7.4). The next note glides from the last repeat that sounded.
+- A repeat counts as a new note for the 16 starts of a block and for the voices of the engine. In the table of sounding notes, it takes the place of the repeat before it, so a repeat never steals a note, and the track counts it as the latest one. If the block has no start left, the crate counts a refused start, and the repeat before it sounds on until the next one.
+- Everything that ends the note ends its repeats as well: the same number again, also from a key, a launch, a stop, `release_all`, and stealing. A change of the swing or an edit of the clip does not alter repeats that have begun, just as it does not move the end of a note that sounds.
+
 ## 5. Scenes and Launching
 
 A project has 4 scenes (OD-56). For each track, a scene starts a clip, stops the track, or leaves it alone, and it can set the key and mode (OD-32). An empty place leaves the track playing (OD-38), while Bitwig Studio stops it [BITWIG-LAUNCH]. A launch waits for the next multiple of the launch quantization in the song: off, a sixteenth, a quarter, or 1, 2, or 4 bars. The default is 1 bar, as in Bitwig Studio [BITWIG-PANEL].
@@ -173,7 +201,7 @@ A command takes back the launch that waits on a track, and another one takes bac
 - `CancelScene` names no scene, because two scenes that were started one after the other can both wait, each on some of the tracks. Taking back only one of them would leave a part of the other. A launch that the user made on one track stays.
 - Once a launch has taken effect, there is nothing to take back, so a late command changes nothing.
 - After a start, and before the next block, the launches still wait. A launch that is taken back then leaves the track with the clip that it played before, which starts again with the song.
-- Once micro-timing plays, an early note of the old clip can be left out because of a launch that is then taken back. It stays silent in that pass.
+- An early note of the old clip can wait because of a launch that is then taken back. Section 4.1 says when it plays.
 
 The origin of the new clip is the time of the launch. With legato, the clip takes over the origin of the clip that played, or the start of the song if none did, so it begins at the time since that origin, modulo its own length.
 
@@ -354,7 +382,7 @@ The invariant is that exactly one end with the same identifier follows every not
 3. Each entry has an end time or a holder: a held key, a held MIDI note, or the latch. A MIDI note whose end never arrives counts as held until the second stop, because nothing distinguishes it from a held key. A note end matches only the entry whose key is down, and not a latched one whose key is up. If a source that is already down starts a note again, its old note ends first, on whichever track it is.
 4. When a holder goes away, its entries end at once or with their gate, and their waiting notes are dropped. After a key release, the rest of a burst or bounce still plays. A clip change, a stop, an effect that is switched off, and a new instrument end the affected notes at once.
 5. `release_all` clears the held notes, the latch, the waiting notes, and the state of the effects, and marks each sounding note to end at frame 0 of the next block. It also removes the note starts of that track that arrived before it and still wait for their block, but keeps later messages. The firmware calls it when USB disconnects and at the MIDI messages for all notes off and all sound off.
-6. A track holds 16 held notes and 48 waiting ones. A 17th held note replaces the oldest, which is dropped even when it is latched, and its notes end as if its key had been released. A note with repeats takes one waiting entry, which holds the next time and the number of repeats that remain. If the waiting list is full, the crate drops the new note and counts it.
+6. A track holds 16 held notes and 48 waiting ones. A 17th held note replaces the oldest, which is dropped even when it is latched, and its notes end as if its key had been released. A note to which the effect gives repeats takes one waiting entry, which holds the next time and the number of repeats that remain. The repeats that a clip stores need none, because they have no gap and stay with the entry of the sounding note (Section 4.1). If the waiting list is full, the crate drops the new note and counts it.
 
 ### 7.3. Behaviour
 
@@ -452,6 +480,7 @@ impl Sequencer {
 - Phantom step: for each setting and interpolation, every pass gives the same values, and an own value is reached at the end of the clip, both to within one tick. Passes are compared without swing, or for clips that are a whole number of swing pairs long. Cases are one automated step, a first automated step after step 1, a jump, and legato into the middle of a segment.
 - Glide: single notes, chords of different sizes with and without strum, an arpeggio, and a ratchet get the pitches of Section 7.4. A change of tuning moves no sounding note.
 - Launches and landings: no note of the old clip whose step lies at or after the launch plays early. A jump moves a waiting launch. After a start, a jump, and a launch with legato, a note whose early time lies before the landing and whose step does not plays once, at the landing. After a stop and a continue between its early time and its step, it does not play again.
+- Micro-timing and repeats: with random clips, swings, lengths of a step, tempos, launches, and launches that are taken back, every start and every end lies in the frame, and has the level and the count, that a simple model gives. The model lists all notes of a pass with exact fractions and reads no block by block state. With random edits and commands, each start still has one end.
 - Status: in every block of clips with different lengths, step lengths, and swings, the step is the one whose notes played last, and the part of the clip that has passed agrees with exact arithmetic. The pulses until a launch lead to the frame in which the clip starts. With random keys, modes, patches, lanes, and launches, a pitch plays the note that the status named before.
 - Launches that are taken back: the track plays on as if there had been no launch, also after a start, between a scene and a launch on one track, and while playback is stopped.
 - Split notes: the two parts sound from the first frame of the note to its last one, for each pair of steps, across the end of the clip, with swing, and while the note sounds. A refused split changes nothing.
@@ -486,6 +515,16 @@ The owner answers the other questions, which concern the undo of Section 6.3. Th
 2. Is it acceptable that the first undo covers only clips, scenes, tunings, and the seed, or does it have to include the knobs of the sound from the start?
 3. Is one gesture one step, as Section 6.3 describes it, with a pause of 1 s between two turns of the same knob?
 4. Is a redo wanted? It costs no RAM, but it needs a control, as the undo does.
+
+The owner decides the next one by ear, once micro-timing and repeats play in the simulation. Section 4.1 describes what the crate does until then:
+
+5. Micro-timing and repeats:
+   - Should a value locked on a step reach the instrument together with an early note, and not only at the step?
+   - Does the level of repeats fall and rise as wanted, in equal steps down to 1/n of the level of the note?
+   - Should repeats have a gap between them, for example on the synthesizer?
+   - Should each repeat draw its own chance, so that a roll gets holes?
+   - Should repeats follow the swing, or always have equal distances?
+   - After a launch, should an early note on the first step start with the new clip, or stay silent in the first pass?
 
 ## 13. Security Considerations
 
