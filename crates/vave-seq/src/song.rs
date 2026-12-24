@@ -606,6 +606,27 @@ impl<'a> ClipView<'a> {
         self.revision
     }
 
+    /// Calls `visit` with the notes of a step, in no particular order.
+    pub(crate) fn visit_step(self, step: ClipStep, mut visit: impl FnMut(Note)) {
+        let mut rest = usize::from(self.clip.note_count);
+        for chunk in self.clip.chunks.iter().flatten() {
+            let Some(notes) = self.song.chunks.get(*chunk) else {
+                continue;
+            };
+            for note in notes.iter().take(rest) {
+                if note.step() == step {
+                    visit(*note);
+                }
+            }
+            rest = rest.saturating_sub(NOTES_PER_CHUNK);
+        }
+    }
+
+    /// Returns a number that is another one after a change of a clip.
+    pub(crate) const fn changes(self) -> u32 {
+        self.song.changes
+    }
+
     /// Returns the notes in no particular order, also those after the last step.
     pub fn notes(self) -> impl Iterator<Item = Note> + use<'a> {
         self.clip

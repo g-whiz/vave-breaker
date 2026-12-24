@@ -1,6 +1,7 @@
 use vave_mod::Norm;
 use vave_seq::Tempo;
 
+#[derive(Clone)]
 pub(crate) struct Random(u32);
 
 impl Random {

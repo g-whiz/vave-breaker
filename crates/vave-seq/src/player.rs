@@ -96,8 +96,9 @@ pub enum Command {
 /// [`new`](Self::new) allocates nothing, has a bounded cost, and is safe to call
 /// in the audio path.
 ///
-/// The sequencer plays each note of a clip on its step and once. It does not read
-/// the micro-timing and the repeats of a note.
+/// A note of a clip plays up to half a step before or after its step, by its
+/// micro-timing. Each of its repeats is a note of its own in the output. The
+/// repeats end with the note, for example when the same number starts again.
 ///
 /// # Examples
 ///
@@ -451,8 +452,8 @@ impl Sequencer {
         self.track(track).map_or(Launch::Keep, Track::launch)
     }
 
-    /// Returns how many notes of a track did not start, because too many others
-    /// started in the same block.
+    /// Returns how many notes and repeats of a track did not start, because too many
+    /// others started in the same block.
     #[must_use]
     pub fn refused_starts(&self, track: TrackIndex) -> u32 {
         self.track(track).map_or(0, |track| track.notes.refused())

@@ -139,6 +139,24 @@ impl SongTime {
         (quarters * PULSES.cast_signed()).saturating_add(self.pulse as i32 - earlier.pulse as i32)
     }
 
+    /// Returns the later one of two times.
+    pub(crate) const fn later(self, other: Self) -> Self {
+        if self.pulses_since(other) < 0 {
+            other
+        } else {
+            self
+        }
+    }
+
+    /// Returns the earlier one of two times.
+    pub(crate) const fn earlier(self, other: Self) -> Self {
+        if self.pulses_since(other) < 0 {
+            self
+        } else {
+            other
+        }
+    }
+
     /// Returns the pulses from `origin` to this time modulo `length`, which is
     /// from 1 to 65,536. For a length of 0, the result is 0.
     ///

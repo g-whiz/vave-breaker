@@ -44,8 +44,8 @@ fn a_turned_swing_knob_plays_a_step_once() {
     }
 }
 
-/// Changes the swing often and checks that the steps play in their order, each
-/// once, also after a launch.
+/// Changes the swing often and checks that the notes of all steps, of which each
+/// has a time of its own, play in their order, each once, also after a launch.
 fn run(seed: u32) {
     let mut random = Random::new(seed.wrapping_mul(0x9e37_79b9));
     let mut stage = Stage::new();
@@ -63,7 +63,13 @@ fn run(seed: u32) {
         ClipSwing::Follows,
     );
     stage.edit(Edit::Settings(ClipId::new(track(0), clip(0)), settings));
-    stage.add_notes(0, 0, (0..steps).map(|step| note(step, 1, LOWEST + step)));
+    let has_timing = random.below(3) > 0;
+    let notes = (0..steps).map(|step| {
+        let timing = random.word().to_le_bytes()[0].cast_signed();
+        note(step, 1, LOWEST + step).with_micro_timing(if has_timing { timing } else { 0 })
+    });
+    let notes: Vec<_> = notes.collect();
+    stage.add_notes(0, 0, notes);
     stage.sequencer.command(Command::Tempo(random.tempo()));
     let off = Command::Quantization(LaunchQuantization::Off);
     stage.sequencer.command(off);
@@ -85,7 +91,8 @@ fn run(seed: u32) {
         let [played, ..] = stage.block();
         for (frame, number) in played.notes() {
             assert_eq!(number, i32::from(LOWEST + next), "seed {seed}");
-            assert!(frame > last || last == 0, "seed {seed}");
+            let is_later = frame > last || (has_timing && frame == last);
+            assert!(is_later || last == 0, "seed {seed}");
             next = (next + 1) % steps;
             last = frame;
         }

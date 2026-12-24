@@ -41,4 +41,6 @@ mod swings;
 #[cfg(test)]
 mod times;
 #[cfg(test)]
+mod timing;
+#[cfg(test)]
 mod tunings;

@@ -5,8 +5,8 @@ use vave_mod::{
 use vave_seq::{
     CLIPS, ClipId, ClipSettings, ClipStep, ClipSwing, Command, Condition, Degree, Edit, Key,
     LaneSettings, Launch, LaunchQuantization, Level, LiveNote, MELODIC_EFFECTS, MidiChannel, Mode,
-    Note, NoteLength, NoteNumber, NoteSource, PhantomStep, Pitch, SceneIndex, StepCount,
-    StepLength, Swing, SwingGrid, TRACKS, TrackIndex,
+    Note, NoteLength, NoteNumber, NoteSource, PhantomStep, Pitch, RepeatLevel, Repeats, SceneIndex,
+    StepCount, StepLength, Swing, SwingGrid, TRACKS, TrackIndex,
 };
 
 use crate::{
@@ -99,7 +99,13 @@ fn clip_edit(random: &mut Random) -> Edit {
             let length = [1, 5, 80, 240, 2_000, 61_440];
             let length = NoteLength::new(random.item(&length)).unwrap();
             let note = Note::new(step, length, pitch(random));
-            Edit::Note(id, note.with_condition(random.item(&CONDITIONS)))
+            let timing = random.word().to_le_bytes()[0].cast_signed();
+            let repeats = Repeats::new(1 + random.byte_below(8), RepeatLevel::Falls).unwrap();
+            let note = note
+                .with_condition(random.item(&CONDITIONS))
+                .with_micro_timing(random.item(&[0, timing]))
+                .with_repeats(random.item(&[Repeats::ONCE, repeats]));
+            Edit::Note(id, note)
         }
     }
 }

@@ -108,12 +108,12 @@ impl TrackOutput {
         self.starts.is_full()
     }
 
-    /// Removes the start of a note if it lies at `frame`, and returns whether it
-    /// did.
-    pub(crate) fn remove_start(&mut self, frame: Frame, id: NoteId) -> bool {
+    /// Removes the start of a note if it lies at `frame`, and returns the place that
+    /// it had.
+    pub(crate) fn remove_start(&mut self, frame: Frame, id: NoteId) -> Option<usize> {
         let is_note = |start: &NoteStart| start.id() == id && start.frame() == frame;
-        let place = self.starts().iter().rposition(is_note);
-        place.and_then(|place| self.starts.remove(place)).is_some()
+        let place = self.starts().iter().rposition(is_note)?;
+        self.starts.remove(place).map(|_| place)
     }
 
     pub(crate) fn ends(&self) -> &[NoteEnd] {

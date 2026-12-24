@@ -1,6 +1,7 @@
 use crate::{
     BLOCK_FRAMES, Frame, GLIDE_NOTES, Glide, NOTE_STARTS, NoteEnd, NoteId, NoteNumber, NoteSource,
     NoteStart, PreviousNote, SOUNDING_NOTES, TunedPitch, list::List, output::TrackOutput,
+    repeats::Repeating,
 };
 
 const _: () = assert!(size_of::<Note>() == 12);
@@ -17,6 +18,16 @@ pub(crate) enum Until {
     Frame(u8),
 }
 
+impl Until {
+    /// Returns whether a sequenced note ends when the count of pulses is `count`.
+    const fn is_reached(self, count: u32) -> bool {
+        match self {
+            Self::Pulse(end) => count.wrapping_sub(end).cast_signed() >= 0,
+            Self::Release(_) | Self::Frame(_) => false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Note {
     until: Until,
@@ -29,6 +40,8 @@ struct Note {
 struct Remembered {
     pitch: TunedPitch,
     id: NoteId,
+    /// The repeat before the note, or the note itself.
+    before: NoteId,
 }
 
 /// The sounding notes of a track, from the oldest to the latest.
@@ -42,6 +55,9 @@ struct Remembered {
 #[derive(Clone, Debug)]
 pub(crate) struct SoundingNotes {
     notes: List<Note, SOUNDING_NOTES>,
+    /// What the clips repeat. Each entry belongs to a sounding note and goes with
+    /// it.
+    repeating: List<Repeating, SOUNDING_NOTES>,
     chord: List<Remembered, GLIDE_NOTES>,
     next_id: u16,
     /// The number of starts at the end of the output that form a chord which has
@@ -61,9 +77,11 @@ impl SoundingNotes {
                 id: NoteId::new(0),
                 number: NoteNumber::LOWEST,
             }),
+            repeating: List::new(Repeating::UNUSED),
             chord: List::new(Remembered {
                 pitch: TunedPitch::LOWEST,
                 id: NoteId::new(0),
+                before: NoteId::new(0),
             }),
             next_id: 0,
             new_starts: 0,
@@ -132,11 +150,16 @@ impl SoundingNotes {
         }
     }
 
-    /// Ends the sequenced notes that are due when the count of pulses is `count`.
+    /// Ends the sequenced notes that are due when the count of pulses is `count`,
+    /// and starts their repeats.
+    ///
+    /// The chord of the frame starts after them, so its starts stay together at the
+    /// end of the output.
     pub(crate) fn end_due(&mut self, count: u32, frame: Frame, output: &mut TrackOutput) {
-        self.end(frame, output, |note| {
-            matches!(note.until, Until::Pulse(end) if count.wrapping_sub(end).cast_signed() >= 0)
-        });
+        for place in 0..self.repeating.as_slice().len() {
+            self.repeat_due(place, count, frame, output);
+        }
+        self.end(frame, output, |note| note.until.is_reached(count));
     }
 
     /// Ends the sequenced notes.
@@ -177,10 +200,17 @@ impl SoundingNotes {
     /// A sounding note of the same number ends first, and in a full table the
     /// oldest note ends. A track that has used all starts of the block refuses the
     /// note and ends none for it.
-    pub(crate) fn start(&mut self, until: Until, start: NoteStart, output: &mut TrackOutput) {
+    ///
+    /// Returns the identifier of the note, or `None` for a refused one.
+    pub(crate) fn start(
+        &mut self,
+        until: Until,
+        start: NoteStart,
+        output: &mut TrackOutput,
+    ) -> Option<NoteId> {
         if output.has_all_starts() {
             self.refused = self.refused.wrapping_add(1);
-            return;
+            return None;
         }
         let (frame, number) = (start.frame(), start.number());
         self.end(frame, output, |note| note.number == number);
@@ -192,11 +222,70 @@ impl SoundingNotes {
         self.notes.push(Note { until, id, number });
         output.push_start(start.with_id(id));
         self.new_starts += 1;
+        Some(id)
+    }
+
+    /// Starts a note that repeats, in the way of [`start`](Self::start).
+    pub(crate) fn start_repeating(
+        &mut self,
+        start: NoteStart,
+        repeating: Repeating,
+        output: &mut TrackOutput,
+    ) {
+        let until = Until::Pulse(repeating.end());
+        if let Some(id) = self.start(until, repeating.values(start), output) {
+            self.repeating.push(repeating.with_id(id));
+        }
+    }
+
+    /// Goes on to the next repeat of an entry of `repeating` if it is due.
+    ///
+    /// The repeat takes the place of the one before in the table, as the latest
+    /// note. In a block that has no room for another start, the one before sounds
+    /// on until the next repeat.
+    fn repeat_due(&mut self, place: usize, count: u32, frame: Frame, output: &mut TrackOutput) {
+        let is_due = |entry: &&Repeating| Until::Pulse(entry.end()).is_reached(count);
+        let entry = self.repeating.as_slice().get(place).filter(is_due);
+        let Some(repeating) = entry.copied() else {
+            return;
+        };
+        let mut next = repeating;
+        if !next.advance() {
+            return;
+        }
+        let is_note = |note: &Note| note.id == repeating.id;
+        let Some(index) = self.notes.as_slice().iter().position(is_note) else {
+            return;
+        };
+        let until = Until::Pulse(next.end());
+        if output.has_all_starts() {
+            self.refused = self.refused.wrapping_add(1);
+            if let Some(note) = self.notes.as_mut_slice().get_mut(index) {
+                note.until = until;
+            }
+        } else if let Some(Note { number, .. }) = self.notes.remove(index) {
+            output.push_end(NoteEnd::new(frame, repeating.id));
+            let id = self.unused_id();
+            next = next.with_id(id);
+            self.notes.push(Note { until, id, number });
+            let start = NoteStart::new(frame, id, number, next.pitch, next.note_count());
+            output.push_start(next.values(start));
+            for remembered in self.chord.as_mut_slice() {
+                if remembered.id == repeating.id {
+                    remembered.before = repeating.id;
+                    remembered.id = id;
+                }
+            }
+        }
+        if let Some(entry) = self.repeating.as_mut_slice().get_mut(place) {
+            *entry = next;
+        }
     }
 
     /// Lets the sequenced notes end at the first frame of the next block.
     pub(crate) fn release_sequenced(&mut self) {
         self.has_due_frames = true;
+        self.repeating.clear();
         for note in self.notes.as_mut_slice() {
             if matches!(note.until, Until::Pulse(_)) {
                 note.until = Until::Frame(0);
@@ -207,6 +296,7 @@ impl SoundingNotes {
     /// Lets every note end at the first frame of the next block.
     pub(crate) fn release_all(&mut self) {
         self.has_due_frames = true;
+        self.repeating.clear();
         for note in self.notes.as_mut_slice() {
             note.until = Until::Frame(0);
         }
@@ -233,10 +323,15 @@ impl SoundingNotes {
         let Some(note) = self.notes.remove(index) else {
             return;
         };
-        if output.remove_start(frame, note.id) {
-            self.new_starts = self.new_starts.saturating_sub(1);
-        } else {
-            output.push_end(NoteEnd::new(frame, note.id));
+        let mut repeating = self.repeating.as_slice().iter();
+        if let Some(place) = repeating.position(|repeating| repeating.id == note.id) {
+            self.repeating.remove(place);
+        }
+        let chord = output.starts().len().saturating_sub(self.new_starts.into());
+        match output.remove_start(frame, note.id) {
+            Some(place) if place >= chord => self.new_starts -= 1,
+            Some(_) => {}
+            None => output.push_end(NoteEnd::new(frame, note.id)),
         }
     }
 
@@ -283,12 +378,14 @@ impl SoundingNotes {
                 *place = Some(Remembered {
                     pitch: start.pitch(),
                     id: start.id(),
+                    before: start.id(),
                 });
             }
             let from = previous.get(number).or_else(|| previous.last());
             let glide = from.map(|from| {
-                let end = NoteEnd::new(start.frame(), from.id);
-                let is_connected = self.is_sounding(from.id) || output.ends().contains(&end);
+                let ends_now = |id| output.ends().contains(&NoteEnd::new(start.frame(), id));
+                let is_connected =
+                    self.is_sounding(from.id) || ends_now(from.id) || ends_now(from.before);
                 Glide::new(
                     from.pitch,
                     if is_connected {

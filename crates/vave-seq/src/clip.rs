@@ -74,6 +74,12 @@ pub struct ClipSettings {
 }
 
 impl ClipSettings {
+    pub(crate) const DEFAULT: Self = Self::new(
+        StepCount::BAR_OF_SIXTEENTHS,
+        StepLength::Sixteenth,
+        ClipSwing::Follows,
+    );
+
     /// Creates the settings of a clip.
     #[must_use]
     pub const fn new(steps: StepCount, step_length: StepLength, swing: ClipSwing) -> Self {
@@ -297,11 +303,7 @@ impl Clip {
     pub(crate) const EMPTY: Self = Self {
         lanes: [None; LANES],
         chunks: [None; CLIP_CHUNKS],
-        settings: ClipSettings::new(
-            StepCount::BAR_OF_SIXTEENTHS,
-            StepLength::Sixteenth,
-            ClipSwing::Follows,
-        ),
+        settings: ClipSettings::DEFAULT,
         note_count: 0,
     };
 

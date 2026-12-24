@@ -40,6 +40,8 @@ mod output;
 mod player;
 mod playing;
 mod pool;
+mod reading;
+mod repeats;
 mod scene;
 mod song;
 mod sounding;

@@ -152,13 +152,14 @@ The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (
 | `Patch` of each track | 4 x 944 | 3,776 |
 | Content of a project, in RAM | | 13,984 |
 | Held, sounding, and waiting notes, effect state, pitches for glide, returned modulation | 4 x (16 x 12 + 16 x 12 + 48 x 24 + 128 + 2 x 4 x 4 + 36 x 4) | 7,360 |
+| The notes of the step that each track reads, and the repeats of sounding notes (Section 4.1) | 4 x (144 + 16 x 36 + 4) | 2,896 |
 | The movement that each lane makes, a count of the edits of each clip, and one of the new modules of each track | 4 x 8 x 24 + 16 x 2 + 4 x 4 | 816 |
 | Arriving notes, external clock | 32 x 12 + 128 | 512 |
 | Output of a block | Section 3.5 | 3,728 |
 | History for the undo (Section 6.3) | 256 x 16 + 60 | 4,156 |
-| Total in RAM, 29.8 KiB | | 30,556 |
+| Total in RAM, 32.7 KiB | | 33,452 |
 
-The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. Of the 48 KiB for the open project (Section 7.1 of `docs/design/architecture.md`), 18.2 KiB stay free. Names, the chops of a sampler, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
+The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. Of the 48 KiB for the open project (Section 7.1 of `docs/design/architecture.md`), 15.3 KiB stay free. Names, the chops of a sampler, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
 
 These are sizes in RAM and not in flash, where a project is stored in another form. `docs/design/project-format.md` specifies that form, its size, and how a save survives a power cut.
 
@@ -166,9 +167,9 @@ These are sizes in RAM and not in flash, where a project is stored in another fo
 
 Section 4 fixes the range of both values. What they mean in time is a proposal, and question 5 in Section 12 lists what the owner should hear first.
 
-A note has a time without swing, which is the start of its step plus m x L / 256 pulses, rounded to the nearest pulse, for a micro-timing of m and a step of L pulses. The swing then moves this time like every other one (Section 3.2). An early or late note therefore keeps its place between the swung steps.
+A note has a time without swing, which is the start of its step plus m x L / 256 pulses, rounded down, for a micro-timing of m and a step of L pulses. The swing then moves this time like every other one (Section 3.2). An early or late note therefore keeps its place between the swung steps.
 
-- The largest shift is half a step earlier and just under half a step later. The notes of two steps therefore never change places, and only one step at a time has notes that wait. The player reads the notes of a step half a step before it.
+- The largest shift is half a step earlier and at least one pulse less than half a step later. Rounding down ensures this for every length of a step. The notes of two steps therefore never change places, and only one step at a time has notes that wait. The player reads the notes of a step half a step before it. Swing can move the last note of a step and the first one of the next step to the same pulse, and the one of the earlier step then starts first.
 - The whole note moves. Its length counts from its own time, so a late note also ends later.
 - An early note on the first step sounds at the end of the pass before. It belongs to the pass of its step, for its condition, its chance, and its random values. An early note with the condition "first pass" thus never sounds at the end of a pass.
 - After a start, a jump, or a launch, also with legato, a note plays at the landing if its time lies before the landing and its step begins at or after it. It keeps its length and the distances of its repeats. After a continue, no such note plays (Section 3.3).
@@ -306,7 +307,7 @@ A larger ring was compared. The largest gesture that is realistic clears a track
 | More than now | 7.6 KiB | 4.5 KiB, if both forms share one buffer |
 | Effect on the rest | A position no longer fits into a byte | A second kind of entry of variable length, for which undo and redo have to swap a clip with its stored form |
 
-The ring keeps 256 entries. They cover four clips of 63 notes with settings of their own and no lanes, or four of 40 notes with two lanes of 16 steps each. A denser form would take a quarter of the 18.2 KiB that are free, for a gesture that is rare and is now refused instead of half undone.
+The ring keeps 256 entries. They cover four clips of 63 notes with settings of their own and no lanes, or four of 40 notes with two lanes of 16 steps each. A denser form would take about 30% of the 15.3 KiB that are free, for a gesture that is rare and is now refused instead of half undone.
 
 These are the slowest calls, measured as in Section 12. The stack is that of the deepest path from the call, and `next_block` needs 1,708 bytes on its own:
 
@@ -464,7 +465,7 @@ impl Sequencer {
 - After loading a song, the firmware calls `reset`. It stops playback, calls `release_all` for every track, sets both positions to 0, and forgets launches, the recording cursor, and the external clock.
 - Whenever the firmware sends a whole patch to a track, it calls `resend_lanes` for that track before the `next_block` whose job carries the patch. That call of `next_block` already reads the new `Patch`, and CPU1 loads it before the events of the block.
 - `Frames` counts from the first frame of the first block, and neither a start nor `reset` changes it. A message that arrived before the one that was passed before it plays with that one.
-- Per block, the firmware passes at most 32 note messages, 16 commands, and 8 clock messages, and keeps the rest in its queue. The crate refuses a note message beyond 32, so the firmware can pass it again and no end is lost. Per track, a step scans at most 128 notes, and a block 48 waiting and 16 held ones. A clip change, an edit, a jump, or a change of the swing also searches 8 lanes of at most 64 steps. Any other block searches only the lanes whose segment ends.
+- Per block, the firmware passes at most 32 note messages, 16 commands, and 8 clock messages, and keeps the rest in its queue. The crate refuses a note message beyond 32, so the firmware can pass it again and no end is lost. Per track, the crate scans the at most 128 notes of a clip once for each step, at most one step per pulse. An edit and a launch add one scan each. The shortest step lasts 80 pulses, or 40 with the strongest swing, and a block at most 14, so an ordinary block scans for one step. Only a large change of the swing can make up to 4 steps due in one block. A pulse also looks at the 16 sounding notes and their repeats, and a block at 48 waiting and 16 held notes. A clip change, an edit, a jump, or a change of the swing also searches 8 lanes of at most 64 steps. Any other block searches only the lanes whose segment ends.
 - The firmware also applies the seed and the lane changes of the output to its own `Patch` of each track, so the copies on both cores stay equal.
 - This design uses three functions that `docs/design/modulation.md` specifies: `hash`, `start_clip` with an origin, and `TrackModulation::modulation`, the sum of the modulation of a parameter without its base value and lane.
 

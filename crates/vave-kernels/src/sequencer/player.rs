@@ -5,8 +5,8 @@ use vave_seq::{
     BLOCK_FRAMES, BuiltInTuning, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, ClipSwing,
     Command, Condition, Degree, Edit, Event, Frames, Key, LaneSettings, Launch, LaunchQuantization,
     Level, LiveNote, MELODIC_EFFECTS, MidiChannel, Mode, Note, NoteLength, NoteNumber, NoteSource,
-    PassCycle, PhantomStep, Pitch, STEPS_PER_PAGE, SceneIndex, Song, Status, StepCount, StepLength,
-    Swing, SwingGrid, Tempo, TickIndex, TrackIndex, Tuning, UserTuningIndex,
+    PassCycle, PhantomStep, Pitch, RepeatLevel, Repeats, STEPS_PER_PAGE, SceneIndex, Song, Status,
+    StepCount, StepLength, Swing, SwingGrid, Tempo, TickIndex, TrackIndex, Tuning, UserTuningIndex,
 };
 
 use super::{
@@ -19,6 +19,7 @@ const RANDOM_BLOCKS: u32 = 600;
 const ORDINARY_BLOCKS: u32 = 48;
 const FULL_BLOCKS: u32 = 48;
 const EDITED_BLOCKS: u32 = 48;
+const REPEATED_BLOCKS: u32 = 48;
 
 /// The steps of the shortest clip whose lanes hold as many values as a page.
 const EVERY_STEP: [u8; STEPS_PER_PAGE] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
@@ -237,15 +238,25 @@ fn condition(random: &mut Random) -> Condition {
     item(random, conditions)
 }
 
+fn repeats(random: &mut Random) -> Option<Repeats> {
+    let levels = [RepeatLevel::Stays, RepeatLevel::Falls, RepeatLevel::Rises];
+    let level = item(random, levels);
+    let count = 1 + random.below(8);
+    Repeats::new(item(random, [1, count]), level).ok()
+}
+
 fn random_note(random: &mut Random) -> Option<Note> {
     let step = ClipStep::new(random.below(16)).ok()?;
     let length = NoteLength::new(1 + half_word(random) % 1_000).ok()?;
     let pitch = Pitch::Degree(Degree::new(random.below(32).cast_signed() - 16).ok()?);
     let chance = Chance::new(1 + random.below(100)).ok()?;
+    let timing = random.below(255).wrapping_sub(127).cast_signed();
     Some(
         Note::new(step, length, pitch)
             .with_chance(chance)
-            .with_condition(condition(random)),
+            .with_condition(condition(random))
+            .with_micro_timing(item(random, [0, timing]))
+            .with_repeats(repeats(random)?),
     )
 }
 
@@ -479,7 +490,57 @@ fn fill_edited_clip(
     }
 }
 
-/// Plays four songs, of which `state` holds none yet.
+/// Plays a clip on every track whose notes all have times of their own and repeat
+/// on almost every pulse, with 32 live notes in every second block.
+fn play_repeats(state: &mut State, emit: &mut dyn FnMut(u32)) {
+    state.reset();
+    set_up_patches(state);
+    let Ok(clip) = ClipIndex::new(0) else {
+        return;
+    };
+    for track in TrackIndex::all() {
+        fill_repeated_clip(state, ClipId::new(track, clip));
+        let launch = Command::Launch(track, Launch::Start(clip));
+        state.sequencer.command(launch);
+    }
+    state.sequencer.command(Command::Tempo(Tempo::MAX));
+    state.sequencer.command(Command::Start);
+    for block in 0..REPEATED_BLOCKS {
+        if block % 2 == 0 {
+            play_chords(state);
+        }
+        emit(play_block(state));
+    }
+}
+
+fn fill_repeated_clip(state: &mut State, clip: ClipId) {
+    let mut edit = |edit| {
+        let _is_accepted = state.song.apply(&edit).is_ok();
+    };
+    let (Ok(steps), Ok(length), Ok(repeats)) = (
+        StepCount::new(16),
+        NoteLength::new(24),
+        Repeats::new(8, RepeatLevel::Falls),
+    ) else {
+        return;
+    };
+    let step_length = StepLength::ThirtySecondTriplet;
+    let settings = ClipSettings::new(steps, step_length, ClipSwing::Follows);
+    edit(Edit::Settings(clip, settings));
+    for step in ClipStep::all().take(16) {
+        for note in 0..8_u8 {
+            if let Ok(number) = NoteNumber::new(30 + 6 * note + step.number() % 2) {
+                let timing = (4 * note).cast_signed();
+                let note = Note::new(step, length, Pitch::Note(number))
+                    .with_micro_timing(timing)
+                    .with_repeats(repeats);
+                edit(Edit::Note(clip, note));
+            }
+        }
+    }
+}
+
+/// Plays five songs, of which `state` holds none yet.
 #[inline(never)]
 pub(crate) fn run(state: &mut State, emit: &mut dyn FnMut(u32)) {
     let mut random = Random::new();
@@ -489,4 +550,5 @@ pub(crate) fn run(state: &mut State, emit: &mut dyn FnMut(u32)) {
     play_full(state, &mut random, emit);
     play_edited(state, StepLength::Sixteenth, &[0, 63], emit);
     play_edited(state, StepLength::ThirtySecondTriplet, &EVERY_STEP, emit);
+    play_repeats(state, emit);
 }

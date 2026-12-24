@@ -291,6 +291,20 @@ impl Repeats {
         self.level
     }
 
+    /// Returns the level of the repeat `index`, counted from 0, of a note with the
+    /// level `level`.
+    pub(crate) fn level_of(self, index: u8, level: Level) -> Level {
+        let count = u16::from(self.count);
+        let share = match self.level {
+            RepeatLevel::Stays => return level,
+            RepeatLevel::Falls => self.count.saturating_sub(index),
+            RepeatLevel::Rises => index + 1,
+        };
+        let product = u16::from(level.0) * u16::from(share) + count / 2;
+        let quotient = product.checked_div(count).unwrap_or_default();
+        u8::try_from(quotient).map_or(level, |quotient| Level(quotient.min(level.0)))
+    }
+
     const fn to_byte(self) -> u8 {
         let level = match self.level {
             RepeatLevel::Stays => 0,
