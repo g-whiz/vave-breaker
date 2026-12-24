@@ -309,7 +309,7 @@ A larger ring was compared. The largest gesture that is realistic clears a track
 
 The ring keeps 256 entries. They cover four clips of 63 notes with settings of their own and no lanes, or four of 40 notes with two lanes of 16 steps each. A denser form would take about 30% of the 15.3 KiB that are free, for a gesture that is rare and is now refused instead of half undone.
 
-These are the slowest calls, measured as in Section 12. The stack is that of the deepest path from the call, and `next_block` needs 1,708 bytes on its own:
+These are the slowest calls, measured as in Section 12. The stack is that of the deepest path from the call, and `next_block` needs 1,664 bytes on its own:
 
 | Call | Instructions | Cycles | Share of a block | Stack in bytes |
 | --- | --- | --- | --- | --- |
@@ -330,7 +330,7 @@ These are the slowest calls, measured as in Section 12. The stack is that of the
 
 An undo or a redo is one call, and the song changes as a whole between two blocks. It is not spread over several blocks, because the player would then play half a step.
 
-`next_block` takes 73,000 cycles in the median of the device check and 797,000 in its slowest block, where the tempo, the swing, and a lane of every track change and 32 live notes arrive. The slowest calls do not fit beside that block. The interface therefore holds expensive calls back. These rules are a proposal, and the numbers in them are choices that M5 has to check:
+`next_block` takes 78,000 cycles in the median block while 4 clips play and 763,000 in its slowest block, where the tempo, the swing, and a lane of every track change and 32 live notes arrive. The slowest calls do not fit beside that block. The interface therefore holds expensive calls back. These rules are a proposal, and the numbers in them are choices that M5 has to check:
 
 - Expensive calls are an undo, a redo, `end_step`, and the edits that clear a clip, remove a lane, or split a note. All others are cheap.
 - All calls for the song wait in one queue and run in the order of the gestures. Later edits, undos, and redos wait behind an expensive call, and none overtakes it.
@@ -492,15 +492,19 @@ impl Sequencer {
 
 ## 12. Open Questions
 
-1. What does a block cost on CPU0, and how exact are the arrival frames of MIDI messages? A measurement in M5 can answer both. The table gives instruction counts, not times. They were counted in the emulator on 2026-12-23, for `next_block` in the image `vave-dsp-check`, which has the optimization of the firmware. The share is an estimate: it assumes 1 cycle for each instruction and the 928,000 cycles of a block at 320 MHz. How far the chip differs from that is unknown until M5.
+1. What does a block cost on CPU0, and how exact are the arrival frames of MIDI messages? A measurement in M5 can answer both. The table gives instruction counts and estimated cycles for `next_block`. They were counted in the emulator on 2026-12-24, in the image `vave-dsp-check`, which has the optimization of the firmware. The cycles use the calibrated costs of `just device-cost`, and a block has 928,000 of them at 320 MHz.
 
-| Block | Median | Largest | Share of the largest |
-| --- | --- | --- | --- |
-| 4 clips play, with 8 lanes each and 8 notes on every eighth step. The largest is a block in which a step starts. | 29,600 | 75,600 | 8% |
-| The first block, which starts these clips, 32 notes, and 32 lanes | | 117,100 | 13% |
-| In each block, every track changes its clip, the tempo changes, and 32 live notes arrive | 243,100 | 244,900 | 26% |
-| In each block, the tempo, the swing, and a lane of each track change, and 32 live notes arrive. 8 lanes have values on the first and the last of 64 steps, and 8 notes lie on each step. | 190,100 | 262,100 | 28% |
-| The same with values on every step of a clip of 16 thirty-second triplets | 183,700 | 287,000 | 31% |
+| Block | Median instructions | Largest | Cycles of the largest | Share of a block |
+| --- | --- | --- | --- | --- |
+| 4 clips play, with 8 lanes each and 8 notes on every eighth step. The largest is a block in which a step starts. | 28,600 | 61,900 | 163,000 | 18% |
+| The first block, which starts these clips, 32 notes, and 32 lanes | | 121,100 | 324,000 | 35% |
+| In each block, every track changes its clip, the tempo changes, and 32 live notes arrive | 245,500 | 245,800 | 659,000 | 71% |
+| In each block, the tempo, the swing, and a lane of each track change, and 32 live notes arrive. 8 lanes have values on the first and the last of 64 steps, and 8 notes lie on each step. | 194,000 | 262,000 | 701,000 | 76% |
+| The same with values on every step of a clip of 16 thirty-second triplets | 189,300 | 285,300 | 763,000 | 82% |
+| At 300 BPM, 8 notes of 8 repeats each lie on every thirty-second triplet of 4 clips, and 32 live notes arrive in every second block. The largest is the first block. | 127,400 | 251,900 | 722,000 | 78% |
+| The same blocks without the live notes | 63,800 | 198,500 | 587,000 | 63% |
+
+Micro-timing and repeats raise the slowest block by 0.4%, from 760,000 cycles, and the median of the first row by 5%, from 73,900 to 77,900. Both versions were measured with the same songs.
 
 `status` and the edits run outside `next_block`. They were counted in the same way on 2026-12-24, and the cycles use the calibrated costs of `just device-cost`, so they are estimates too:
 
@@ -509,7 +513,7 @@ impl Sequencer {
 | `status`, with 4 clips | 2,566 | 6,825 | 0.7% |
 | `Edit::Split`, in a clip that has 126 notes afterwards | 33,200 | 93,700 | 10% |
 
-The stack frame of `status` has 248 bytes. The deepest path of a split takes 690 bytes, and the frame of `next_block` has 816 (read from the code of the same image).
+The stack frame of `status` has 248 bytes. The deepest path of a split takes 690 bytes, and the frame of `next_block` has 812 (read from the code of the same image).
 
 The owner answers the other questions, which concern the undo of Section 6.3. The crate leaves the rules for a gesture and the controls to the interface. If the first undo has to include the knobs of the sound, `record` takes their values, but the code that finds and sends them is still missing:
 
