@@ -4,7 +4,10 @@
 //! A shelf changes the level of everything below or above its frequency, and a
 //! peak that of a band around its frequency.
 
-use core::f32::consts::{PI, SQRT_2};
+use core::{
+    array,
+    f32::consts::{PI, SQRT_2},
+};
 
 use crate::{SAMPLE_RATE, TICK_FRAMES, decibels_to_gain, parameter::parameter, ramp::Ramps, tan};
 
@@ -119,6 +122,8 @@ impl Peak {
 /// ```
 #[derive(Clone, Debug)]
 pub struct Eq {
+    /// What the last change set, which saves the time to compute the same shape again.
+    settings: (Shelf, Peak, Peak, Shelf),
     shape: Ramps<10, TICK_FRAMES>,
     states: [[State; 4]; 2],
 }
@@ -142,6 +147,7 @@ impl Eq {
     #[must_use]
     pub fn new(low: Shelf, first: Peak, second: Peak, high: Shelf) -> Self {
         Self {
+            settings: (low, first, second, high),
             shape: Ramps::new(shape(low, first, second, high)),
             states: [[State::default(); 4]; 2],
         }
@@ -151,20 +157,50 @@ impl Eq {
     ///
     /// The function is safe to call in the audio path. It costs four calls each of
     /// [`tan`] and [`decibels_to_gain`]. The change also makes [`process`](Self::process)
-    /// compute the coefficients of the bands four times, once every 8 frames.
+    /// compute the coefficients of the bands five times. A call with the settings that are
+    /// already there costs almost nothing.
     pub fn set(&mut self, low: Shelf, first: Peak, second: Peak, high: Shelf) {
-        self.shape.set_target(shape(low, first, second, high));
+        let settings = (low, first, second, high);
+        if settings != self.settings {
+            self.settings = settings;
+            self.shape.set_target(shape(low, first, second, high));
+        }
     }
 
     /// Filters one slice of each channel in place. Both have the same length.
     ///
     /// The function is safe to call in the audio path.
-    pub fn process(&mut self, mut left: &mut [f32], mut right: &mut [f32]) {
-        while !left.is_empty() {
+    pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let moving = self.shape.moving_frames(left.len().min(right.len()));
+        let (moving_left, left) = left.split_at_mut(moving);
+        let (moving_right, right) = right.split_at_mut(moving);
+        if moving > 0 {
+            self.process_moving(moving_left, moving_right);
+        }
+        if !left.is_empty() {
+            let bands = Bands::new(&self.shape.values());
+            let [left_states, right_states] = &mut self.states;
+            bands.process(left_states, left);
+            bands.process(right_states, right);
+        }
+    }
+
+    /// Filters frames in which the bands move.
+    #[inline(never)]
+    fn process_moving(&mut self, mut left: &mut [f32], mut right: &mut [f32]) {
+        let mut last = Bands::new(&self.shape.values());
+        while let ([first_left, ..], [first_right, ..]) = (&*left, &*right) {
+            let starts_group = self.shape.starts_group();
             let (frames, shape) = self.shape.advance_group(left.len());
             let bands = Bands::new(&shape);
+            if starts_group {
+                let step = Step::new(&last, &bands);
+                let [left_states, right_states] = &mut self.states;
+                step.apply(left_states, *first_left);
+                step.apply(right_states, *first_right);
+            }
             let (left_group, left_rest) = left.split_at_mut(frames);
-            let (right_group, right_rest) = right.split_at_mut(frames.min(right.len()));
+            let (right_group, right_rest) = right.split_at_mut(frames);
             for (samples, states) in [left_group, right_group].into_iter().zip(&mut self.states) {
                 if let Ok(group) = samples.try_into() {
                     bands.process_group(states, group);
@@ -173,6 +209,7 @@ impl Eq {
                 }
             }
             (left, right) = (left_rest, right_rest);
+            last = bands;
         }
     }
 }
@@ -377,6 +414,77 @@ impl Band for HighShelf {
         state.slope += self.sum * (input - output);
         state.output = self.input * input + self.output * output + state.slope;
         *sample = output;
+    }
+}
+
+/// The step from the filters of one group to those of the next.
+///
+/// The state of a filter holds a part of its output, so under new coefficients it no
+/// longer fits the input. The step changes it to the one that a constant input and output
+/// would leave, which a low tone nearly has. Without this, a small step of a gain clicks
+/// more than 20 dB louder.
+struct Step([BandStep; 4]);
+
+struct BandStep {
+    /// The coefficient `direct` of the last group.
+    direct: f32,
+    /// How far `direct` falls.
+    fall: f32,
+    /// What the input and the output of the filter add to its slope.
+    input: f32,
+    output: f32,
+}
+
+impl Step {
+    #[inline]
+    fn new(last: &Bands, next: &Bands) -> Self {
+        let peak = |last: &PeakBand, next: &PeakBand| {
+            let fall = last.direct - next.direct;
+            BandStep {
+                direct: last.direct,
+                fall,
+                input: 2.0 * fall,
+                output: last.added - next.added,
+            }
+        };
+        let shelf = |last: [f32; 3], next: [f32; 3]| {
+            let [fall, input, output] = array::from_fn(|place| last[place] - next[place]);
+            BandStep {
+                direct: last[0],
+                fall,
+                input: fall + input,
+                output,
+            }
+        };
+        let low = |band: &LowShelf| [band.direct, band.input, band.output];
+        let high = |band: &HighShelf| [band.direct, band.input, band.output];
+        Self([
+            shelf(low(&last.low), low(&next.low)),
+            peak(&last.peaks[0], &next.peaks[0]),
+            peak(&last.peaks[1], &next.peaks[1]),
+            shelf(high(&last.high), high(&next.high)),
+        ])
+    }
+
+    /// Changes the states of one channel. `sample` is the first input of the next group.
+    #[inline]
+    fn apply(&self, [low, first, second, high]: &mut [State; 4], sample: f32) {
+        let [low_step, first_step, second_step, high_step] = &self.0;
+        let sample = low_step.apply(low, sample);
+        let sample = sample + first_step.apply(first, sample);
+        let sample = sample + second_step.apply(second, sample);
+        high_step.apply(high, sample);
+    }
+}
+
+impl BandStep {
+    /// Changes a state and returns the output that the last filter would give.
+    #[inline]
+    fn apply(&self, state: &mut State, input: f32) -> f32 {
+        let output = self.direct * input + state.output;
+        state.output += self.fall * input;
+        state.slope += self.input * input + self.output * output;
+        output
     }
 }
 

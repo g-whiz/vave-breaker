@@ -217,6 +217,49 @@ fn a_jump_of_the_gain_sets_in_without_a_click() {
     assert!(clicks < -36.0, "the clicks have {clicks} dB");
 }
 
+/// Moves one band back and forth by 1/128 of its range, 32 times in 0.4 s, while a loud
+/// tone of 40 Hz plays. The limit is 10 dB above the loudest band. A state that stayed as it
+/// is would give up to -45 dB.
+///
+/// The gain of the low shelf is left out, because its step changes the level of the tone,
+/// which is no fault of the filter.
+#[test]
+#[expect(clippy::cast_possible_truncation, reason = "the kernel takes f32")]
+fn a_small_step_of_any_band_stays_quiet_under_a_low_tone() {
+    let mut loudest = f64::NEG_INFINITY;
+    for place in 0..4 {
+        for frequency in [40.0, 100.0, 500.0, 3000.0] {
+            for [ratio, more_gain] in [[1.048, 0.0], [1.0, 0.281]] {
+                if place == 0 && more_gain > 0.0 {
+                    continue;
+                }
+                let bands = |is_moved: bool| {
+                    let mut bands = [FLAT; 4];
+                    bands[place] = if is_moved {
+                        [frequency * ratio, 12.0 + more_gain, 1.0]
+                    } else {
+                        [frequency, 12.0, 1.0]
+                    };
+                    bands
+                };
+                let mut kernel = eq(bands(false));
+                let mut output: Vec<f32> = (0..32_768_u32)
+                    .map(|frame| (TAU * 40.0 / SAMPLE_RATE * f64::from(frame)).sin() as f32)
+                    .collect();
+                for (block, samples) in output.chunks_mut(512).enumerate() {
+                    set(&mut kernel, bands(block % 2 == 1));
+                    kernel.process(samples, &mut [0.0; 512]);
+                }
+                let power = Spectrum::new(&output[16_384..]).power(500.0..22_000.0, &[]);
+                let clicks = 10.0 * power.log10();
+                println!("band {place} at {frequency} Hz: {clicks:.1} dB");
+                loudest = loudest.max(clicks);
+            }
+        }
+    }
+    assert!(loudest < -62.0, "the clicks have {loudest} dB");
+}
+
 fn random_bands(random: &mut Random) -> [Band; 4] {
     [(); 4].map(|()| {
         [
@@ -250,5 +293,5 @@ fn an_equalizer_stays_finite_and_falls_silent() {
 
 #[test]
 fn the_state_of_an_equalizer_is_small() {
-    assert!(size_of::<Eq>() <= 160);
+    assert!(size_of::<Eq>() <= 200);
 }
