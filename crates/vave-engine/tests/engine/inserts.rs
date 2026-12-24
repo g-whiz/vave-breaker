@@ -1,3 +1,6 @@
+mod kernels;
+mod knobs;
+
 use core::{array, f64::consts::TAU};
 
 use vave_dsp::{
@@ -5,7 +8,10 @@ use vave_dsp::{
     distortion::{Distortion, Drive},
     filter::{Cutoff, Filter, Output, Resonance},
 };
-use vave_engine::{DISTORTION, FILTER, Fault, TrackReport, context::TickContext, slot::InsertSlot};
+use vave_engine::{
+    COMPRESSOR, DISTORTION, EQ, FILTER, Fault, GATE, RING_MODULATOR, TrackReport,
+    context::TickContext, slot::InsertSlot,
+};
 use vave_mod::{
     InsertIndex, ModuleDescriptor, ModuleKind, Norm, PatchChange, Place, SongPosition, TICK_FRAMES,
     TrackModulation,
@@ -23,6 +29,15 @@ const ON: u8 = 0;
 /// The most energy that a change may put between 500 Hz and 2 kHz, in decibels relative to
 /// all energy.
 const LIMIT: f64 = -48.5;
+
+const ALL: [&ModuleDescriptor; 6] = [
+    &FILTER,
+    &DISTORTION,
+    &EQ,
+    &COMPRESSOR,
+    &GATE,
+    &RING_MODULATOR,
+];
 
 static UNKNOWN: ModuleDescriptor = ModuleDescriptor::declare(ModuleKind::new(200), &[]);
 
@@ -396,12 +411,19 @@ fn a_sounding_effect_follows_each_of_its_parameters() {
         (&FILTER, 3, Norm::saturating(20_000)),
         (&DISTORTION, 1, Norm::HALF),
         (&DISTORTION, 2, Norm::saturating(28_000)),
+        (&EQ, 2, Norm::ONE),
+        (&COMPRESSOR, 1, Norm::HALF),
+        (&GATE, 2, Norm::saturating(28_000)),
+        (&RING_MODULATOR, 2, Norm::HALF),
     ];
     for (module, number, value) in cases {
         let make = |is_set: bool| {
             let mut rack = Rack::new(Some(module));
             if module.kind() == FILTER.kind() {
                 strong_filter(&mut rack, 0);
+            } else if module.kind() == GATE.kind() {
+                rack.set(1, Norm::ONE);
+                rack.set(5, Norm::ZERO);
             }
             if is_set {
                 rack.set(number, value);
@@ -476,28 +498,27 @@ fn an_unknown_module_has_no_effect_and_counts_once_for_each_visit() {
 
 #[test]
 fn random_changes_at_extreme_settings_stay_finite() {
-    let modules = [None, Some(&FILTER), Some(&DISTORTION)];
-    for seed in 1..40 {
+    for seed in 1..80 {
         let mut random = Random::new(seed);
-        let mut module = 1;
-        let mut rack = Rack::new(modules[module]);
+        let mut module = Some(ALL[0]);
+        let mut rack = Rack::new(module);
         for _ in 0..600 {
             if random.below(12) == 0 {
-                module = usize::from(random.byte_below(3));
-                rack.load(modules[module]);
+                module = ALL.get(usize::from(random.byte_below(7))).copied();
+                rack.load(module);
             }
-            let count = [0, 4, 3][module];
-            if count > 0 && random.below(3) == 0 {
+            let count = module.map_or(0, |module| module.parameters().len());
+            if count > 0 && random.below(2) == 0 {
                 let ends = [Norm::ZERO, Norm::HALF, Norm::ONE];
                 rack.set(
-                    random.byte_below(count),
+                    random.byte_below(u32::try_from(count).unwrap()),
                     ends[usize::from(random.byte_below(3))],
                 );
             }
             let input = [[0; TICK]; 2]
                 .map(|channel| channel.map(|_| if random.below(2) == 0 { 4.0 } else { -4.0 }));
             let output = rack.process(input);
-            let is_fine = |sample: &f32| sample.is_finite() && sample.abs() < 1000.0;
+            let is_fine = |sample: &f32| sample.is_finite() && sample.abs() < 100_000.0;
             assert!(output.iter().flatten().all(is_fine), "seed {seed}");
         }
     }

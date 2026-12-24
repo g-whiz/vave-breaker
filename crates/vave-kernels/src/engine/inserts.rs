@@ -1,6 +1,9 @@
-use core::hint::black_box;
+use core::{hint::black_box, iter};
 
-use vave_engine::{DISTORTION, FILTER, TrackReport, context::TickContext, slot::InsertSlot};
+use vave_engine::{
+    COMPRESSOR, DISTORTION, EQ, FILTER, GATE, RING_MODULATOR, TrackReport, context::TickContext,
+    slot::InsertSlot,
+};
 use vave_mod::{
     Access, Amount, Connection, ConnectionIndex, Descriptor, INSERTS, InsertIndex, Modulator,
     ModulatorKind, ModuleDescriptor, Norm, PatchChange, Place, Scope, SlotIndex, SongPosition,
@@ -11,14 +14,16 @@ use vave_seq::TickIndex;
 use super::{BLOCK, TICK};
 use crate::{Digest, Event, Memory, bits, load::Stage, random::Random};
 
-const BLOCKS: usize = 16;
+const BLOCKS: usize = 24;
 
 /// The blocks at which every slot changes its module at once, and to which one.
-const CHANGES: [(usize, [Option<&ModuleDescriptor>; INSERTS]); 4] = [
+const CHANGES: [(usize, [Option<&ModuleDescriptor>; INSERTS]); 6] = [
     (0, [Some(&DISTORTION), Some(&FILTER), Some(&DISTORTION)]),
     (4, [Some(&FILTER), Some(&DISTORTION), Some(&FILTER)]),
     (8, [Some(&DISTORTION); INSERTS]),
-    (12, [None; INSERTS]),
+    (12, [Some(&EQ), Some(&COMPRESSOR), Some(&GATE)]),
+    (16, [Some(&RING_MODULATOR), Some(&EQ), Some(&COMPRESSOR)]),
+    (20, [None; INSERTS]),
 ];
 
 /// Three slots, the modulation of their track, and the block that they change, which are too
@@ -80,7 +85,8 @@ fn load(modulation: &mut TrackModulation, modules: [Option<&'static ModuleDescri
     for (index, module) in InsertIndex::all().zip(modules) {
         let place = Place::Insert(index);
         change(modulation, &PatchChange::Module(place, module));
-        for (number, slot) in (1..4).zip(SlotIndex::all()) {
+        let slots = iter::repeat_with(SlotIndex::all).flatten();
+        for (number, slot) in (1..=10).zip(slots) {
             let Some(target) = modulation.patch().parameter(place, number) else {
                 continue;
             };

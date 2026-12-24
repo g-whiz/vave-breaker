@@ -39,7 +39,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
         (80, 0xbea0_e0c8_2ffd_c6d2),
     ),
     Kernel::from_state("sampler", sampler::run, (80, 0x41ee_2afe_7949_0813)),
-    Kernel::from_state("inserts", inserts::run, (160, 0xbf58_dbe8_a779_c323)),
+    Kernel::from_state("inserts", inserts::run, (240, 0xc116_2a14_438d_ae81)),
     Kernel::from_state("waveform", waveform::run, (33, 0x512c_b617_817f_5d56)),
     Kernel::from_state("mixer", mixer::run, (336, 0xf94e_a6d4_e79c_6bb3)),
 ];

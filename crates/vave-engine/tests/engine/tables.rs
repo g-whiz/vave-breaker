@@ -1,17 +1,36 @@
-use vave_dsp::{delay, distortion, envelope, filter, fm, noise, oscillator, reverb};
-use vave_engine::{CHANNEL, DISTORTION, FILTER, KIT, MIXER, SAMPLER, SYNTHESIZER};
+use vave_dsp::{
+    compressor, delay, distortion, envelope, eq, filter, fm, gate, noise, oscillator, reverb,
+    ring_modulator,
+};
+use vave_engine::{
+    CHANNEL, COMPRESSOR, DISTORTION, EQ, FILTER, GATE, KIT, MIXER, RING_MODULATOR, SAMPLER,
+    SYNTHESIZER,
+};
 use vave_mod::{
     Access, Curve, Descriptor, InsertIndex, MACROS, ModuleDescriptor, Norm, NoteValue, Patch,
     PatchChange, Place, Scope, Sum, Unit,
 };
 use vave_seq::TRACKS;
 
-const MODULES: [&ModuleDescriptor; 7] = [
+const INSERTS: [&ModuleDescriptor; 6] = [
+    &FILTER,
+    &DISTORTION,
+    &EQ,
+    &COMPRESSOR,
+    &GATE,
+    &RING_MODULATOR,
+];
+
+const MODULES: [&ModuleDescriptor; 11] = [
     &SAMPLER,
     &KIT,
     &SYNTHESIZER,
     &FILTER,
     &DISTORTION,
+    &EQ,
+    &COMPRESSOR,
+    &GATE,
+    &RING_MODULATOR,
     &CHANNEL,
     &MIXER,
 ];
@@ -80,14 +99,14 @@ fn factor(decibels: f32) -> f32 {
 #[test]
 fn projects_find_each_kind_of_module_by_its_number() {
     let kinds = MODULES.map(|module| module.kind().number());
-    assert_eq!(kinds, [1, 2, 3, 1, 2, 0, 0]);
+    assert_eq!(kinds, [1, 2, 3, 1, 2, 3, 4, 5, 6, 0, 0]);
 }
 
 #[test]
 fn a_track_takes_each_module_at_its_place() {
     let mut patch = Patch::new();
     for insert in InsertIndex::all() {
-        for module in [&FILTER, &DISTORTION] {
+        for module in INSERTS {
             let change = PatchChange::Module(Place::Insert(insert), Some(module));
             patch.apply(&change).unwrap();
         }
@@ -134,6 +153,11 @@ fn the_screen_shows_each_parameter_in_its_unit() {
         }
     }
     assert_eq!(in_unit(&FILTER, Unit::Hertz), [2]);
+    assert_eq!(in_unit(&EQ, Unit::Hertz), [1, 3, 6, 9]);
+    assert_eq!(in_unit(&COMPRESSOR, Unit::Seconds), [4, 5]);
+    assert_eq!(in_unit(&GATE, Unit::Seconds), [3, 4, 5]);
+    assert_eq!(in_unit(&RING_MODULATOR, Unit::Hertz), [1]);
+    assert_eq!(in_unit(&RING_MODULATOR, Unit::Percent), [2]);
     assert_eq!(in_unit(&MIXER, Unit::Seconds), [1, 4]);
     assert_eq!(in_unit(&MIXER, Unit::Percent), [2]);
     for module in MODULES {
@@ -166,10 +190,14 @@ fn modulators_move_everything_but_choices_and_macros() {
 
 #[test]
 fn only_some_parameters_have_a_value_for_each_voice() {
-    let expected: [&[u8]; 7] = [
+    let expected: [&[u8]; 11] = [
         &[1, 4, 5],
         &[15],
         &[1, 3, 4, 5, 6, 8, 9, 19, 20],
+        &[],
+        &[],
+        &[],
+        &[],
         &[],
         &[],
         &[],
@@ -187,10 +215,14 @@ fn only_some_parameters_have_a_value_for_each_voice() {
 
 #[test]
 fn the_engine_value_of_a_note_moves_one_parameter_of_each_instrument() {
-    let expected: [&[(u8, NoteValue)]; 7] = [
+    let expected: [&[(u8, NoteValue)]; 11] = [
         &[(1, NoteValue::Engine)],
         &[(15, NoteValue::Engine)],
         &[(8, NoteValue::Engine)],
+        &[],
+        &[],
+        &[],
+        &[],
         &[],
         &[],
         &[],
@@ -375,7 +407,7 @@ fn the_inserts_have_their_parameters() {
     let filter = [(0, "On"), (1, "Type"), (2, "Cutoff"), (3, "Resonance")];
     assert_eq!(names(&FILTER), filter);
     assert_eq!(names(&DISTORTION), [(0, "On"), (1, "Drive"), (2, "Level")]);
-    for module in [&FILTER, &DISTORTION] {
+    for module in INSERTS {
         assert_eq!(choices(module, 0), ["On", "Off"]);
         assert_choice(module, 0, "On");
     }
@@ -385,6 +417,67 @@ fn the_inserts_have_their_parameters() {
     assert_curve(&FILTER, 3, [0.5, 40.0, 0.7]);
     assert_curve(&DISTORTION, 1, [0.0, 36.0, 0.0]);
     assert_curve(&DISTORTION, 2, LEVEL);
+}
+
+#[test]
+fn the_equalizer_has_its_parameters() {
+    let expected = [
+        "On",
+        "Low freq",
+        "Low gain",
+        "Mid 1 freq",
+        "Mid 1 gain",
+        "Mid 1 Q",
+        "Mid 2 freq",
+        "Mid 2 gain",
+        "Mid 2 Q",
+        "High freq",
+        "High gain",
+    ];
+    assert_eq!(names(&EQ), (0..).zip(expected).collect::<Vec<_>>());
+    for (number, default) in [(1, 100.0), (3, 500.0), (6, 2500.0), (9, 8000.0)] {
+        assert_curve(&EQ, number, [40.0, 16_000.0, default]);
+        assert_curve(&EQ, number + 1, [-18.0, 18.0, 0.0]);
+    }
+    for number in [5, 8] {
+        assert_curve(&EQ, number, [0.25, 4.0, 1.0]);
+    }
+}
+
+#[test]
+fn the_compressor_and_the_gate_have_their_parameters() {
+    let expected = [
+        "On",
+        "Threshold",
+        "Ratio",
+        "Knee",
+        "Attack",
+        "Release",
+        "Makeup",
+    ];
+    assert_eq!(names(&COMPRESSOR), (0..).zip(expected).collect::<Vec<_>>());
+    assert_curve(&COMPRESSOR, 1, [-60.0, 0.0, 0.0]);
+    assert_curve(&COMPRESSOR, 2, [1.0, 20.0, 4.0]);
+    assert_curve(&COMPRESSOR, 3, [0.0, 24.0, 6.0]);
+    assert_curve(&COMPRESSOR, 4, [0.001, 0.2, 0.01]);
+    assert_curve(&COMPRESSOR, 5, [0.01, 2.0, 0.1]);
+    assert_curve(&COMPRESSOR, 6, [0.0, 24.0, 0.0]);
+
+    let expected = ["On", "Threshold", "Floor", "Attack", "Hold", "Release"];
+    assert_eq!(names(&GATE), (0..).zip(expected).collect::<Vec<_>>());
+    assert_curve(&GATE, 1, [-80.0, 0.0, -80.0]);
+    assert_curve(&GATE, 2, [0.0, 1.0, 0.0]);
+    assert_curve(&GATE, 3, [0.001, 0.2, 0.001]);
+    assert_curve(&GATE, 4, [0.0, 0.5, 0.05]);
+    assert_curve(&GATE, 5, [0.01, 2.0, 0.1]);
+}
+
+#[test]
+fn the_ring_modulator_has_its_parameters() {
+    let expected = [(0, "On"), (1, "Frequency"), (2, "Mix")];
+    assert_eq!(names(&RING_MODULATOR), expected);
+    assert_curve(&RING_MODULATOR, 1, [4.0, 8192.0, 256.0]);
+    assert_curve(&RING_MODULATOR, 2, [0.0, 1.0, 0.0]);
 }
 
 #[test]
@@ -448,9 +541,25 @@ fn a_level_just_above_silence_is_60_decibels_down() {
     }
 }
 
+fn seconds(milliseconds: f32) -> f32 {
+    milliseconds / 1000.0
+}
+
+/// Checks that each parameter goes from the first value to the second one.
+fn assert_ranges(ranges: &[(&ModuleDescriptor, u8, f32, f32)]) {
+    for (module, number, min, max) in ranges {
+        let parameter = parameter(module, *number);
+        for (norm, limit) in [(Norm::ZERO, *min), (Norm::ONE, *max)] {
+            let value = value(parameter, norm);
+            let error = (value - limit).abs();
+            assert!(error <= 0.000_01 * limit.abs(), "{parameter:?}: {value}");
+        }
+    }
+}
+
 #[test]
 fn the_parameters_reach_the_limits_of_the_components_that_they_move() {
-    let ranges = [
+    assert_ranges(&[
         (
             &SYNTHESIZER,
             1,
@@ -474,24 +583,6 @@ fn the_parameters_reach_the_limits_of_the_components_that_they_move() {
             12,
             envelope::Sustain::MIN.value(),
             envelope::Sustain::MAX.value(),
-        ),
-        (
-            &FILTER,
-            2,
-            filter::Cutoff::MIN.hertz(),
-            filter::Cutoff::MAX.hertz(),
-        ),
-        (
-            &FILTER,
-            3,
-            filter::Resonance::MIN.value(),
-            filter::Resonance::MAX.value(),
-        ),
-        (
-            &DISTORTION,
-            1,
-            distortion::Drive::MIN.decibels(),
-            distortion::Drive::MAX.decibels(),
         ),
         (
             &KIT,
@@ -519,13 +610,97 @@ fn the_parameters_reach_the_limits_of_the_components_that_they_move() {
             reverb::Decay::MIN.seconds(),
             reverb::Decay::MAX.seconds(),
         ),
-    ];
-    for (module, number, min, max) in ranges {
-        let parameter = parameter(module, number);
-        for (norm, limit) in [(Norm::ZERO, min), (Norm::ONE, max)] {
-            let value = value(parameter, norm);
-            let error = (value - limit).abs();
-            assert!(error <= 0.000_01 * limit.abs(), "{parameter:?}: {value}");
-        }
+    ]);
+}
+
+#[test]
+fn the_filter_the_distortion_and_the_equalizer_reach_the_limits_of_their_kernels() {
+    let (cutoff, resonance) = (filter::Cutoff::MAX.hertz(), filter::Resonance::MAX.value());
+    let frequencies = (eq::BandFrequency::MIN, eq::BandFrequency::MAX);
+    let gains = (eq::Gain::MIN, eq::Gain::MAX);
+    let qualities = (eq::Quality::MIN, eq::Quality::MAX);
+    assert_ranges(&[
+        (&FILTER, 2, filter::Cutoff::MIN.hertz(), cutoff),
+        (&FILTER, 3, filter::Resonance::MIN.value(), resonance),
+        (
+            &DISTORTION,
+            1,
+            distortion::Drive::MIN.decibels(),
+            distortion::Drive::MAX.decibels(),
+        ),
+    ]);
+    for number in [1, 3, 6, 9] {
+        assert_ranges(&[(&EQ, number, frequencies.0.hertz(), frequencies.1.hertz())]);
+        assert_ranges(&[(&EQ, number + 1, gains.0.decibels(), gains.1.decibels())]);
     }
+    for number in [5, 8] {
+        assert_ranges(&[(&EQ, number, qualities.0.value(), qualities.1.value())]);
+    }
+}
+
+#[test]
+fn the_compressor_reaches_the_limits_of_its_kernel() {
+    use compressor::{Attack, Knee, Makeup, Ratio, Release, Threshold};
+    assert_ranges(&[
+        (
+            &COMPRESSOR,
+            1,
+            Threshold::MIN.decibels(),
+            Threshold::MAX.decibels(),
+        ),
+        (&COMPRESSOR, 2, Ratio::MIN.value(), Ratio::MAX.value()),
+        (&COMPRESSOR, 3, Knee::MIN.decibels(), Knee::MAX.decibels()),
+        (
+            &COMPRESSOR,
+            4,
+            seconds(Attack::MIN.milliseconds()),
+            seconds(Attack::MAX.milliseconds()),
+        ),
+        (
+            &COMPRESSOR,
+            5,
+            seconds(Release::MIN.milliseconds()),
+            seconds(Release::MAX.milliseconds()),
+        ),
+        (
+            &COMPRESSOR,
+            6,
+            Makeup::MIN.decibels(),
+            Makeup::MAX.decibels(),
+        ),
+    ]);
+}
+
+#[test]
+fn the_gate_and_the_ring_modulator_reach_the_limits_of_their_kernels() {
+    use gate::{Attack, Floor, Hold, Release, Threshold};
+    use ring_modulator::Mix;
+    assert_ranges(&[
+        (
+            &GATE,
+            1,
+            Threshold::MIN.decibels(),
+            Threshold::MAX.decibels(),
+        ),
+        (&GATE, 2, Floor::MIN.value(), Floor::MAX.value()),
+        (
+            &GATE,
+            3,
+            seconds(Attack::MIN.milliseconds()),
+            seconds(Attack::MAX.milliseconds()),
+        ),
+        (
+            &GATE,
+            4,
+            seconds(Hold::MIN.milliseconds()),
+            seconds(Hold::MAX.milliseconds()),
+        ),
+        (
+            &GATE,
+            5,
+            seconds(Release::MIN.milliseconds()),
+            seconds(Release::MAX.milliseconds()),
+        ),
+        (&RING_MODULATOR, 2, Mix::MIN.value(), Mix::MAX.value()),
+    ]);
 }
