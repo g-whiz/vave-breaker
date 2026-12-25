@@ -105,7 +105,7 @@ Two alternatives were rejected. A list in `vave-firmware` cannot be used on a co
 | Place | Modules now | Joins later |
 | --- | --- | --- |
 | Instrument | Sampler (kind 1, 1 track, with chops), synthesizer (kind 3, 4 tracks) | Drum kit (kind 2, 2 tracks), which `vave-engine` already plays |
-| Insert | Filter (kind 1), distortion (kind 2), EQ (kind 3), compressor (kind 4), gate (kind 5), ring modulator (kind 6) | - |
+| Insert | Filter (kind 1), distortion (kind 2), EQ (kind 3), compressor (kind 4), gate (kind 5), ring modulator (kind 6) | Chorus, and the other filters (OD-8) |
 | Note effects | `MELODIC_EFFECTS` (kind 0) | The rhythm effects |
 | Channel | `CHANNEL` (kind 0) | |
 | Shared place 0 | `MIXER` (kind 0) | |

@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-24 |
+| Date | 2026-12-25 |
 | Applies to | Milestone M4: the first DSP code of `vave-dsp`, the benchmark image, and the decisions that its results settle |
 
 ## Abstract
@@ -55,9 +55,31 @@ All kernels are written from the cited descriptions, and no code is copied. The 
 
 The filter computes its coefficients for groups of 8 frames, and only while a parameter moves. An output that does not change has a loop of its own, which leaves out the mix of the three outputs. `process_mono` filters one channel, so a voice pays for one channel only.
 
-The EQ computes its coefficients for groups of 16 frames, and only while a band moves. What each filter adds to its input moves with every frame, because stairs of 16 frames would add a tone to a jump of a gain. Its bands are filters like the one of the row `Filter` [SVF]. Without an input, the sum of the squares of the two states of such a band cannot grow: it falls in each frame by the square of the band-pass, times 4, the angle, and the damping (calculated). This holds for any order of angles and dampings above 0, so no movement of a parameter makes the EQ unstable. An earlier version used biquads whose state held a part of the output, and a peak that jumped between 1,803 and 55 Hz made them grow by 453 dB in 2 s (measured on the host).
+The EQ computes its coefficients for groups of 16 frames, and only while a band moves. What each filter adds to its input moves with every frame, because stairs of 16 frames would add a tone to a jump of a gain.
 
-Against the biquads that the EQ had before, whose coefficients held for groups of 8 frames, the new bands are a trade while a parameter moves (measured on the host, with a 2 Hz LFO on a peak of 18 dB, set in every tick). If the LFO moves the frequency of the peak between 40 Hz and 1 kHz, what lies more than 300 Hz away from a tone of 9 kHz rises by 8 to 20 dB, to at most -58 dB against the tone. With a tone of 12 kHz, it changes by at most 2 dB. If the LFO moves the gain, both tones have 7 to 37 dB less of it. For a tone of 110 Hz and a peak that moves between 100 Hz and 5 kHz with a Q of up to 1, it falls by 11 to 14 dB.
+Its bands are filters like the one of the row `Filter` [SVF]. Without an input, the sum of the squares of the two states of such a band cannot grow: it falls in each frame by the square of the band-pass, times 4, the angle, and the damping (calculated). This holds for any order of angles and dampings above 0, so no movement of a parameter makes the EQ unstable.
+
+Biquads were rejected. Their state holds a part of the output, and a peak that jumped between 1,803 and 55 Hz made them grow by 453 dB in 2 s (measured on the host). While a parameter moves, the bands are a trade against biquads whose coefficients hold for groups of 8 frames:
+
+| An LFO of 2 Hz moves, for a peak of 18 dB | Tone | What lies more than 300 Hz from the tone, against the biquads |
+| --- | --- | --- |
+| Its frequency, between 40 Hz and 1 kHz | 9 kHz | 8 to 20 dB more, at most -58 dB against the tone |
+| The same | 12 kHz | At most 2 dB more or less |
+| Its gain | 9 and 12 kHz | 7 to 37 dB less |
+| Its frequency, between 100 Hz and 5 kHz, with a Q of up to 1 | 110 Hz | 11 to 14 dB less |
+
+For a tone of 3 kHz with a peak of 0.1, the difference is larger. A sine moves the frequency of a peak with 18 dB and a Q of 1 between 40 and 1,000 Hz, and this is the loudest false tone relative to the tone:
+
+| Rate of the movement | Bands | Biquads |
+| --- | --- | --- |
+| 0.1 Hz | -84 dB | -107 dB |
+| 0.5 Hz | -74 dB | -95 dB |
+| 2 Hz | -62 dB | -83 dB |
+| 8 Hz | -50 dB | -71 dB |
+
+False tones are those more than 300 Hz from the tone. The parameters change in every tick, and both tables are measured on the host, the second one over 11.9 s.
+
+The loudest false tone of the bands lies at 243 Hz, which is the distance of the tone from the 2,757 groups of 16 frames in a second. Its cause is that `kept` and `taken`, the coefficients of the states, step once in each group (inferred). Smaller groups would lower it and raise the cost of the EQ, so it stays (proposal).
 
 The FM pair rounds its phase shift to 1/2,097,152 of a turn, which moves the phase by at most 0.0000015 radians (calculated). Its sine has an error of at most 0.00007, where `sine` stays below 0.000001. The modulation multiplies this error, so the largest one comes at an index of 10. The table gives it relative to the tone, for modulators from 20 Hz up (measured on the host over 10 s for each pitch):
 
@@ -456,8 +478,6 @@ By the calibrated value plus 3% and the work of the other core:
 - At 3, the slowest load and OD-52 alone lack 21 thousand on CPU0 if CPU0 renders 2 synthesizer tracks. With the break track, 3 thousand are left there.
 - All other cases at 3 keep cycles on both cores. CPU0 is the tight one, with 34 thousand left in the busy load and 35 in the case with OD-51 and 2 synthesizer tracks. Between 47 and 71 cache misses use this up at 720 or 480 cycles each (calculated). A block of the busy load runs 608 lines on CPU1 at 3, and the cache holds 512.
 
-All other cases keep cycles on both cores. CPU0 is the tight one: 9 thousand are left with OD-51 and 12 in the busy load at `"s"`, and 50 and 49 at 3. At 3, 68 to 103 cache misses use this up at 720 or 480 cycles each (calculated). A block of the busy load runs 588 lines on CPU1 at 3, and the cache holds 512.
-
 The rows with OD-51 and OD-52 are calculated from the parts and not from a build, and so are their instructions. A longer control tick halves the modulation, which saves 110 at `"s"` and 94 at 3. It also sets the parameters of the voices and effects half as often, which the rows do not count. The other track saves 53 and 54.
 
 Step 3 of Section 5.3 follows after step 2. Half of the voices of the 2 synthesizers that are then left save 70 at `"s"` and 62 at 3, and also their part of the modulation (calculated).
@@ -681,7 +701,8 @@ CPU1 may use 742, CPU0 371, and both together 1,114. The columns "Left" include 
 | `song-slowest` with a control tick of 64 frames, OD-51 (calculated) | 403 | 611 | 1,013 | -43 | 113 | - | - |
 
 - `song-busy` fits on both cores by the estimate, also with the work of the other core. If the master chain gets its EQ and compressor, 110 of the 174 are left on CPU1 after the work of the other core. The table below shows what other inserts leave.
-- The load of a whole patch adds 43 to its block, which is the difference between `song-load` and `song-busy`. The value for CPU0 is calculated from it. The song still fits, also with the load on CPU1, where 130 are then left (calculated).
+- The load of a whole patch adds 43 to its block, which is the difference between `song-load` and `song-busy`. The value for CPU0 is calculated from it. The song still fits, also with the load on CPU1, where 130 are then left (calculated). The loaded patch has the same kinds of inserts, so no slot crossfades.
+- A crossfade of all three slots at the load takes 71 more in a trial. CPU0 then lacks 32 and the work of the other core, and CPU1 has 59 left before this work (calculated). A patch with other kinds of inserts costs about as much, so its load does not fit on CPU0.
 - `song-drums` is ordinary music, because two drum tracks are allowed. It fits on CPU1, also with the work of the other core. On CPU0, its two synthesizers take the whole limit, and the work of the other core puts them 18 over it. This holds for a block in which all voices are taken over at once. The budget of Section 10.1 of `docs/design/engine.md` has to end voices there.
 - `song-slowest` does not fit. CPU0 lacks 99, and CPU1 has 58 left, of which the work of the other core takes 35. No division makes it fit, because both cores together lack 41. The longer control tick halves the modulation, which saves about 107, and CPU0 is still over its limit. The voices have to be cut, by step 3 of Section 5.3 or by the budget of Section 10.1 of `docs/design/engine.md`.
 - A busy load in which every parameter moves has no kernel. It lies between the two.
@@ -720,7 +741,7 @@ This table answers for `song-busy` with division A which inserts all 4 tracks ca
 | Two EQs and a distortion | 76 | -11 | 63 | 29 | 114 | -93 | -18 | -52 |
 | Three EQs | 87 | -35 | 40 | 6 | 140 | -149 | -74 | -109 |
 
-"Still" means that no parameter of an insert moves, and "moving" that every parameter of every insert that a modulator can move changes in each tick. The instruments keep their usual patches in both cases, and the mixer rests. Trial kernels played the song with four of these mixes, still and moving, and with none, before the drum hits became cheaper. The table lies within 4 of them for three EQs and for EQ, filter, and compressor. Mixes with a distortion get up to 15 more, because the notes of the song are loud.
+"Still" means that no parameter of an insert moves, and "moving" that every parameter of every insert that a modulator can move changes in each tick. The instruments keep their usual patches in both cases, and the mixer rests. The costs come from an earlier build. In the present one, each insert takes 0.1 to 0.7 more by the estimate. Trial kernels played the song with four of these mixes, still and moving, and with none, before the drum hits became cheaper. The table lies within 4 of them for three EQs and for EQ, filter, and compressor. Mixes with a distortion get up to 15 more, because the notes of the song are loud.
 
 - Inserts at rest: 54 of the 56 mixes fit on both cores. Three EQs, and two EQs with a distortion, are too much for CPU0.
 - All inserts moving: 42 of the 56 mixes fit on both cores. All 35 without an EQ do. Of the 21 with an EQ, 7 do, and each of them has only one.
@@ -729,7 +750,7 @@ This table answers for `song-busy` with division A which inserts all 4 tracks ca
 - The tracks of one core share what is left. A track with fewer inserts leaves its rest to the other one.
 - `song-slowest` does not fit on CPU0 with any inserts, because its voices and its modulation alone lack about 25 there (calculated).
 
-What is left also has to pay for the sequencer, the reads from flash, and the cache misses, which are not in these figures (Section 5.5). A mix that leaves little is therefore not safe, and only the unit can show where the limit is. A type that changes adds the cost of the old insert for 2 blocks (Section 8.1 of `docs/design/engine.md`).
+What is left also has to pay for the sequencer, the reads from flash, and the cache misses, which are not in these figures (Section 5.5). A mix that leaves little is therefore not safe, and only the unit can show where the limit is. An insert that changes, or that enters the patch anew, adds the cost of the old one for 2 blocks, or for 4 if the new one is an EQ (Section 8.1 of `docs/design/engine.md`).
 
 ## 6. What Each Level Shows
 

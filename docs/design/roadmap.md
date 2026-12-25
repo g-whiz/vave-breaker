@@ -110,7 +110,7 @@ Swing, live recording, and the external clock come right after the first playabl
 | Note effects | The core effects of OD-25, with the tunings of OD-30 and OD-31, for the synthesizer. The rhythm effects of OD-33 for the drum kit and the sampler. Bouncing repeats come later than the core effects (OD-26). The proposed order of the core effects is the one in which OD-25 lists them. |
 | Arrangement | 4 clips per track (OD-37) and 4 scenes (OD-56). Key and mode per scene need the scenes, so they arrive here and not with the note effects (OD-32). A scene has no tuning, because tuning is only a note effect of each track (OD-45). |
 | Sampler | The Akai-style time-stretch (OD-141) |
-| Insert effects | Compressor, gate, multiband EQ, and ring modulation. `vave-engine` already has them (Section 8.1 of `docs/design/engine.md`), so only their screens are left. |
+| Insert effects | Compressor, gate, multiband EQ, and ring modulation |
 | Sends | One free effect for each of the two sends, with delay and reverb at the start (OD-113). The free effects replace the fixed delay and the fixed reverb of the engine and the stored format. The format should change before its version 1 is fixed (proposal, Section 8 of `docs/design/project-format.md`). |
 | Filters | Acid or dirty, then comb, formant, and phaser (owner's order) |
 | Synthesizer engines | FM, then wavetable (owner's order), and physical modelling as the fourth engine (OD-57) |
