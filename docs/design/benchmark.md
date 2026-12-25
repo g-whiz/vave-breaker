@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-24 |
+| Date | 2026-12-25 |
 | Applies to | Milestone M4: the first DSP code of `vave-dsp`, the benchmark image, and the decisions that its results settle |
 
 ## Abstract
@@ -480,13 +480,13 @@ The loads play drum hits with a recording and a tone, and none with a drum model
 
 | Kernel | At `"s"` | Settings that move in each tick, at `"s"` | At 3 | Settings that move, at 3 | Start, with settings that move, at 3 |
 | --- | --- | --- | --- | --- | --- |
-| The oscillators of a kit, for one width of the squares | 12.9 | - | 4.4 | - | - |
-| `Kick`, 909 bass drum | 17.4 | 18.4 | 17.4 | 18.1 | 19.6 |
-| `Snare`, 909 snare | 18.6 | 23.2 | 17.7 | 21.2 | 23.0 |
-| `Metal`, 808 open hi-hat | 11.8 | 19.9 | 10.8 | 17.7 | 21.1 |
-| `Metal`, 808 cymbal | 26.8 | 42.0 | 25.7 | 38.6 | 40.9 |
-| `Metal`, 808 cowbell | - | 31.7 | - | 29.4 | 32.0 |
-| `Clap`, 808 clap | 13.5 | 17.5 | 12.5 | 15.4 | 16.0 |
+| The oscillators of a kit, for one width of the squares | 13.0 | - | 4.4 | - | - |
+| `Kick`, 909 bass drum | 17.6 | 18.6 | 17.5 | 18.2 | 19.6 |
+| `Snare`, 909 snare | 18.7 | 23.2 | 18.0 | 21.6 | 23.0 |
+| `Metal`, 808 open hi-hat | 11.6 | 19.7 | 10.8 | 17.4 | 20.9 |
+| `Metal`, 808 cymbal | 27.2 | 42.5 | 26.3 | 38.9 | 41.3 |
+| `Metal`, 808 cowbell | - | 31.2 | - | 28.9 | 31.6 |
+| `Clap`, 808 clap | 13.6 | 17.6 | 12.6 | 15.5 | 16.0 |
 
 For comparison, one hit with a recording and a tone takes 27.5 at `"s"` and 26.3 at 3 in the busy load, with its level, its pan, and its part of the ring-down. Level and pan take 5.0 for a stereo signal, which is the upper limit for a hit. A kit renders the oscillators only while a hit of `Metal` sounds, once for the hi-hats and the cowbell and once for the cymbal.
 
@@ -495,14 +495,14 @@ The kernels `kit-*` time the kit of `vave-engine`. Four hits start in the same b
 | Kernel | Hits | Settings per hit that move in each tick | At `"s"` | At 3 |
 | --- | --- | --- | --- | --- |
 | `kit-models` | Cymbal and three snares | 8 | 224 | 168 |
-| `kit-plain` | The same | 2 | 214 | 159 |
-| `kit-recordings` | Four with a recording of 3 bits and a tone | 8 | 215 | 166 |
-| `kit-recordings-4-bit` | Four with a recording of 4 bits and a tone | 8 | 204 | 158 |
+| `kit-plain` | The same | 2 | 215 | 159 |
+| `kit-recordings` | Four with a recording of 3 bits and a tone | 8 | 215 | 165 |
+| `kit-recordings-4-bit` | Four with a recording of 4 bits and a tone | 8 | 205 | 157 |
 | Hand-made hits of the loads | Four with a recording and a tone | - | 110 | 105 |
 
 - The modulation of the track takes 28 at `"s"` and 25 at 3 with 8 settings per hit, and 14 and 13 with 2. Its modulators are LFOs that belong to the track. Modulators of a voice cost more. The loads count their own modulation.
 - The kernels alone, with moving settings and with level and pan, add up to 144 at `"s"` and 128 at 3 for the cymbal and the three snares (calculated). The kit adds the reading and conversion of its settings, the starts, the ring-down, and the buffers.
-- A cymbal and three snares take 2 more at 3 than four recordings of 3 bits with their tones. Four cymbals would take 231, by the trial of Section 4.3.5 of `docs/design/engine.md`. The recordings themselves are only a part of what their hits take, because each hit also has an FM pair, two envelopes, and the conversion of 8 settings.
+- A cymbal and three snares take 3 more at 3 than four recordings of 3 bits with their tones. Four cymbals would take 232, by the trial of Section 4.3.5 of `docs/design/engine.md`. The recordings themselves are only a part of what their hits take, because each hit also has an FM pair, two envelopes, and the conversion of 8 settings.
 - Section 4.3.5 of `docs/design/engine.md` holds the cost of each kind of hit.
 
 Both kits run on CPU1. The slowest load has two kits and the busy load has one. This is what they leave there of the 742 thousand cycles that CPU1 may use, if the kits of the kernels take the place of the hand-made hits (calculated):
@@ -510,9 +510,9 @@ Both kits run on CPU1. The slowest load has two kits and the busy load has one. 
 | Hits in each kit | Slowest load at `"s"` | Slowest load at 3 | Busy load at `"s"` | Busy load at 3 |
 | --- | --- | --- | --- | --- |
 | Hand-made, as in the loads | -3 | 104 | 52 | 154 |
-| `kit-recordings-4-bit` | -198 | -5 | -45 | 99 |
-| `kit-plain` | -218 | -6 | -55 | 98 |
-| `kit-recordings` | -218 | -22 | -55 | 91 |
+| `kit-recordings-4-bit` | -199 | -2 | -45 | 101 |
+| `kit-plain` | -219 | -7 | -55 | 98 |
+| `kit-recordings` | -219 | -18 | -55 | 93 |
 | `kit-models` | -238 | -25 | -65 | 89 |
 
 - At 3, the busy load fits with every kit. The slowest load lacks less than the time of one hit with any of them, and the work of the other core takes 35 more.
@@ -620,7 +620,7 @@ The kernels `song-*` play four tracks on the engine of `vave-engine`, with the s
 
 | Kernel | Tracks | Conditions |
 | --- | --- | --- |
-| `song-slowest` | 2 synthesizers, 2 kits | All voices are taken over in one block. All 8 modulators run, and 32 connections move parameters of the instrument, the inserts, and the channel. The mixer moves its levels and times in each block. The kits play a cymbal and three snares, which are the dearest hits. |
+| `song-slowest` | 2 synthesizers, 2 kits | All voices are taken over in one block. All 8 modulators run, and 32 connections move parameters of the instrument, the inserts, and the channel. The mixer moves its levels and times in each block. The kits play a cymbal and three snares. Four cymbals would take 64 more in each kit (calculated from Section 5.5). |
 | `song-busy` | 1 sampler, 2 synthesizers, 1 kit | Each instrument has a usual patch, with 2 to 8 connections. A second beat replaces the chop, both chords, and 2 of the 4 hits. The mixer rests. |
 | `song-load` | As `song-busy` | As `song-busy`, and one synthesizer gets a whole patch in the block of the second beat |
 | `song-drums` | 2 synthesizers, 2 kits | The usual patches of `song-busy`. The second beat replaces all chords and hits. |
@@ -662,7 +662,7 @@ CPU1 may use 742, CPU0 371, and both together 1,114. The columns "Left" include 
 | Load | CPU0 | CPU1 | Both | Left on CPU0 | Left on CPU1 | Other core, on CPU0 | Other core, on CPU1 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `song-busy` | 279 | 572 | 852 | 84 | 153 | 14 | 30 |
-| `song-load`, with the load on CPU0 | 322 | 572 | 894 | 40 | 153 | 15 | 30 |
+| `song-load`, with the load on CPU0 | 322 | 572 | 895 | 40 | 153 | 15 | 30 |
 | `song-drums` | 360 | 662 | 1,023 | 0 | 60 | 18 | 35 |
 | `song-slowest` | 456 | 705 | 1,161 | -98 | 16 | 23 | 37 |
 | 4 synthesizers with the conditions of `song-slowest` (calculated) | 456 | 640 | 1,096 | -98 | 84 | - | - |
