@@ -110,6 +110,22 @@ fn check_random_notes(rule: Rule, seed: u32) {
     assert_eq!(notes, sounding + ended + lost + model.replaced);
 }
 
+/// A held note of 65,536 frames lasts for 1.5 seconds.
+#[test]
+fn each_voice_counts_its_age_far_beyond_65535_frames() {
+    let mut voices = Voices::new();
+    voices.start_hit(note(5, 0, 0), HITS, |_| 1.0);
+    finish_ticks(&mut voices, 1000);
+    voices.start_hit(note(first_frame(1000) + 20, 1, 1), HITS, |_| 1.0);
+    let ages = |voices: &Voices| [0, 1].map(|index| voices.age(voice(index)));
+    for ticks in [2000, 4000] {
+        finish_ticks(&mut voices, ticks);
+        let frames = 32 * if ticks == 2000 { 3000 } else { 7000 };
+        let expected = [frames - 5, frames - 32_000 - 20].map(Some);
+        assert_eq!(ages(&voices), expected);
+    }
+}
+
 #[test]
 fn of_more_hits_in_one_frame_than_voices_one_gives_way_and_is_lost() {
     let mut voices = Voices::new();
