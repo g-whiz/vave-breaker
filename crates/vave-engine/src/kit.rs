@@ -5,13 +5,14 @@ mod parts;
 mod settings;
 
 use vave_dsp::{RingDown, TICK_FRAMES, drums::metal::Oscillators};
-use vave_mod::{TrackModulation, VoiceIndex};
-use vave_seq::{NoteEnd, NoteStart};
+use vave_mod::{TrackModulation, VOICES, VoiceIndex};
+use vave_seq::{NoteEnd, NoteNumber, NoteStart};
 
 use crate::{
     Fault, INSTRUMENT_BYTES, SOUNDING_HITS, TickBuffer, TrackReport,
     context::TickContext,
     note::note_values,
+    overload::costs::VoiceKind,
     tables::kit::HITS,
     voices::{Placement, Previous, Voices},
 };
@@ -28,6 +29,45 @@ const _: () = assert!(
     TICK == RingDown::PART_FRAMES,
     "the last two ticks of a hit are what the ring-down reads"
 );
+
+/// What the plan of a block needs to know of a sounding hit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SoundingHit {
+    number: NoteNumber,
+    age: u32,
+    kind: VoiceKind,
+    choke_group: u8,
+}
+
+impl SoundingHit {
+    /// Returns the number of the note.
+    #[must_use]
+    pub const fn number(self) -> NoteNumber {
+        self.number
+    }
+
+    /// Returns the frames since the start of the hit. The count stops at its largest value.
+    #[must_use]
+    pub const fn age(self) -> u32 {
+        self.age
+    }
+
+    /// Returns what the hit plays, on which its cost depends. A hit whose recording is over
+    /// plays its tone alone.
+    #[must_use]
+    pub const fn kind(self) -> VoiceKind {
+        self.kind
+    }
+
+    /// Returns the choke group of the hit, or 0 for none.
+    ///
+    /// A new hit whose `Choke` has the same value ends this one, except in the group 0. The
+    /// group stays as it was when the hit started.
+    #[must_use]
+    pub const fn choke_group(self) -> u8 {
+        self.choke_group
+    }
+}
 
 /// The state of a drum kit with the parameters of [`KIT`](crate::KIT).
 ///
@@ -367,12 +407,63 @@ impl Kit {
         true
     }
 
-    fn end_hit(&mut self, voice: VoiceIndex, modulation: &mut TrackModulation) {
+    /// Ends the hit on `voice`, if one sounds there.
+    ///
+    /// The hit goes on in the ring-down like a replaced one, and its voice is free. The caller
+    /// uses the function for each voice that a [plan](crate::overload::TrackPlan::ends) ends,
+    /// before the notes of the first tick of the block. The function is safe to call in the
+    /// audio path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_engine::{kit::Kit, overload::TrackPlan};
+    /// use vave_mod::{TrackModulation, VoiceIndex};
+    ///
+    /// let (mut kit, mut modulation) = (Kit::new(), TrackModulation::new());
+    /// let plan = TrackPlan::NOTHING;
+    /// for voice in VoiceIndex::all().filter(|voice| plan.ends(*voice)) {
+    ///     kit.end_hit(voice, &mut modulation);
+    /// }
+    /// ```
+    pub fn end_hit(&mut self, voice: VoiceIndex, modulation: &mut TrackModulation) {
+        if self.voices.number(voice).is_none() {
+            return;
+        }
         if let Some(slot) = self.slots.get_mut(usize::from(voice.number())) {
             slot.stop(self.older, &mut self.ring_down);
         }
         self.voices.end_voice(voice);
         modulation.end_voice(voice);
+    }
+
+    /// Describes the hits that sound, each at the place of its voice.
+    ///
+    /// The caller uses the function between two ticks, when each hit has started. It reads
+    /// only what the kit has stored. The function is safe to call in the audio path.
+    #[must_use]
+    pub fn sounding_hits(&self) -> [Option<SoundingHit>; VOICES] {
+        let mut hits = [None; VOICES];
+        for ((voice, slot), described) in VoiceIndex::all().zip(&self.slots).zip(&mut hits) {
+            if let Some(hit) = slot.hit()
+                && let Some(number) = self.voices.number(voice)
+                && let Some(age) = self.voices.age(voice)
+            {
+                *described = Some(SoundingHit {
+                    number,
+                    age,
+                    kind: hit.kind(),
+                    choke_group: hit.group(),
+                });
+            }
+        }
+        hits
+    }
+
+    /// Returns whether hits that ended early still ring down.
+    #[must_use]
+    pub const fn is_ringing_down(&self) -> bool {
+        !self.ring_down.is_silent()
     }
 }
 

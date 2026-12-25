@@ -45,21 +45,21 @@ pub(crate) const KERNELS: &[Kernel] = &[
         |_, _, drive| {
             play(&presets::SNARE_909, 0.0, drive);
         },
-        (24, 0xbd0c_d036_fc97_c095),
+        (24, 0x3b01_813c_d4fa_960f),
     ),
     hit(
         "hit-hat",
         |_, _, drive| {
             play(&presets::OPEN_HAT_808, 0.0, drive);
         },
-        (24, 0x96aa_fddc_6a79_1ef8),
+        (24, 0x4639_aaaf_5e9a_5367),
     ),
     hit(
         "hit-cymbal",
         |_, _, drive| {
             play(&presets::CYMBAL_808, 0.0, drive);
         },
-        (24, 0x2de4_914e_675c_b18d),
+        (24, 0xe170_6ca9_1ee2_12bc),
     ),
     hit(
         "hit-clap",
@@ -80,21 +80,21 @@ pub(crate) const KERNELS: &[Kernel] = &[
         |_, _, drive| {
             play(&presets::SNARE_909, 1.0, drive);
         },
-        (24, 0x9c35_973c_6070_d4fc),
+        (24, 0x3801_2e26_e6e3_7fa3),
     ),
     hit(
         "hit-hat-moving",
         |_, _, drive| {
             play(&presets::OPEN_HAT_808, 1.0, drive);
         },
-        (24, 0x6dc6_8a52_92a9_931f),
+        (24, 0x8272_8ee5_7ce0_c105),
     ),
     hit(
         "hit-cymbal-moving",
         |_, _, drive| {
             play(&presets::CYMBAL_808, 1.0, drive);
         },
-        (24, 0x2f3b_14d7_8511_ac1d),
+        (24, 0xca64_9459_b85b_c6e5),
     ),
     hit(
         "hit-clap-moving",

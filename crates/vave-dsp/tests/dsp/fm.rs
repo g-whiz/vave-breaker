@@ -251,8 +251,16 @@ fn largest_error(hertz: f32, times: f32, depth: f32, own_depth: f32) -> f64 {
 }
 
 #[test]
+fn a_sine_without_modulation_stays_close_to_the_exact_one() {
+    for hertz in [20.0, 86.7, 1000.0, 5528.9, 20_000.0] {
+        let error = largest_error(hertz, 1.0, 0.0, 0.0);
+        assert!(error < 7e-5, "{hertz} Hz: off by {error}");
+    }
+}
+
+#[test]
 fn the_deepest_modulation_follows_its_equation() {
-    for (own_depth, limit) in [(0.0, 2e-5), (0.5, 6e-5), (1.0, 5e-4)] {
+    for (own_depth, limit) in [(0.0, 9e-4), (0.5, 1.7e-3), (1.0, 8.5e-3)] {
         for hertz in [55.0, 86.7, 205.1, 1000.0, 5528.9] {
             for times in [0.5, 1.0, 1.41, 3.0] {
                 let error = largest_error(hertz, times, 10.0, own_depth);

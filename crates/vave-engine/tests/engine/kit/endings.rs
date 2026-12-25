@@ -64,6 +64,32 @@ fn every_hit_ends_when_it_is_inaudible() {
     }
 }
 
+/// The low part of a bass drum rings on for longer than the rest.
+#[test]
+fn a_kit_rings_down_exactly_as_long_as_the_low_part_of_a_bass_drum_sounds() {
+    let mut memory = memory();
+    let mut stage = Stage::new(&mut memory);
+    stage.select(0, KICK_808);
+    stage.set(0, number::DECAY, decay(4.0));
+    stage.play(&[hit(0, 0)]);
+    stage.run(4000);
+    assert!(!stage.kit.is_ringing_down());
+    for voice in VoiceIndex::all() {
+        stage.kit.end_hit(voice, &mut stage.modulation);
+    }
+    let mut ticks = 0;
+    while stage.kit.is_ringing_down() {
+        let start = stage.frames();
+        stage.tick();
+        assert!(largest(&stage.audio[0][start..]) > 0.0, "tick {ticks}");
+        ticks += 1;
+    }
+    assert!(ticks > 10, "it rang for {ticks} ticks");
+    let end = stage.frames();
+    stage.run(end + 1280);
+    assert_eq!(largest(&stage.audio[0][end..]), 0.0);
+}
+
 /// Short decays end while the filters of the models still ring.
 #[test]
 fn a_hit_does_not_end_with_a_step() {

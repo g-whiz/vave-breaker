@@ -34,7 +34,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
             },
             Cores::Either,
         ),
-        (832, 0xee2c_3218_510f_b71d),
+        (832, 0x415b_8b1b_4452_4b97),
     ),
     Kernel::from_load(
         "load-busy-cpu0",
@@ -56,7 +56,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
             },
             Cores::Only(Core::Cpu1),
         ),
-        (448, 0x58f5_5294_64d3_a459),
+        (448, 0x20db_02ed_4441_725f),
     ),
 ];
 

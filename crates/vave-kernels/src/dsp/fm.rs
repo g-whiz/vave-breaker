@@ -10,7 +10,7 @@ use crate::{Kernel, LINE_SAMPLES, Process};
 pub(crate) const KERNELS: &[Kernel] = &[Kernel::from_blocks(
     "fm",
     set_up,
-    (2560, 0xfccb_ebb2_2e99_1330),
+    (2560, 0xd83a_daad_fa97_7cef),
 )];
 
 fn set_up(_: &mut [i16; LINE_SAMPLES], drive: &mut dyn FnMut(&mut Process<'_>)) {

@@ -397,13 +397,13 @@ With the free space, samples would have 256 KiB. The proposed split is 176 KiB f
 | --- | --- | --- | --- |
 | Amen, bars 2 to 4 | 5.21 | 21,819 | 42.19 |
 | Think, bar 1 | 2.12 | 21,873 | 17.25 |
-| Think, bar 7 | 2.10 | 21,921 | 17.06 |
+| Think, bar 7 | 2.10 | 21,920 | 17.06 |
 | Soul Pride, bars 3 and 4 | 3.56 | 21,869 | 28.88 |
 | Apache, bar 2 | 2.08 | 21,806 | 16.88 |
-| Hot Pants, bars 1 and 2 | 4.25 | 21,762 | 34.31 |
+| Hot Pants, bars 1 and 2 | 4.25 | 21,761 | 34.31 |
 | Funky Drummer, bar 1 | 2.39 | 21,776 | 19.31 |
 
-Bars that follow each other stay one recording. The files of the breaks are not in this repository. The public firmware contains them, with a disclaimer (OD-115).
+Bars that follow each other stay one recording. `assets/breaks/breaks.bin` holds the seven recordings one after the other, in the order of the table, and `breaks.tsv` beside it holds their numbers. `just check-breaks` fails if the directory holds anything other than these two files, their licence note, and `SHA256SUMS`. It also compares the checksums of the first three and decodes every block. No other recording is in this repository, and the files that the breaks were cut from are not. The public firmware contains the breaks, with a disclaimer (OD-115).
 
 A loop has the right length if it equals the time from its first kick to the kick after its end. The next table compares the first cuts, which the owner heard, with that time (measured by this project from the peaks of the kick, to about 1 ms):
 
@@ -461,6 +461,7 @@ Answered questions are removed. The others keep their numbers, because other doc
 - Question 11: How do modulated values reach the note effects, which run on CPU0 while CPU1 evaluates modulation? Section 7.1 of `docs/design/sequencer.md` proposes an answer.
 - Question 14: Which interface modes are there (OD-34, planned as OD-48 states), and which performance effects, if any, does the performance mode have? The owner's example for the effects is "loaf breaker", which no document here describes. On 2026-12-24, the owner said about the effects: "Not sure yet. Let's come back to this later". (Owner)
 - Question 15: What are the free 16 KiB of flash used for (OD-58)? Section 7.2 recommends samples. (Owner)
+- Question 16: How do the breaks lie in flash beside the program? They are not under the licence of the firmware, so they stay a file of their own and no data in a source file. The choice is between a place of their own, which the build puts behind the code and the firmware finds by a fixed address or a small header with a checksum, and a part of the image that the linker includes. The first one leaves the breaks alone when only the code changes. The design of the flash storage answers this, with the limits of the flash gate for what a package may write.
 
 ## 11. Security Considerations
 
