@@ -198,20 +198,31 @@ impl HitParameters<'_> {
         }
     }
 
-    pub(super) fn metal(&self, pitch: f32) -> metal::Settings {
+    /// Returns the settings of a hi-hat, which has no second band.
+    pub(super) fn hat(&self, pitch: f32) -> metal::Settings {
         metal::Settings {
             level: self.amount(number::TONE_LEVEL),
             decay: self.metal_fall(number::DECAY),
-            second: self.amount(number::SAMPLE_LEVEL),
-            second_decay: self.metal_fall(number::SAMPLE_DECAY),
+            second: Amount::MIN,
+            second_decay: FallTime::MIN,
             tone: self.tone(pitch),
             low_cut: self.low_cut(pitch),
             bite: self.share(number::RATIO),
             attack: self.share(number::INDEX),
             attack_time: self.fall(number::SWEEP_TIME),
-            swell: self.share(number::SWEEP),
-            swell_time: FallTime::limited(self.through(number::FEEDBACK, SWELL_TIME)),
+            swell: Amount::MIN,
+            swell_time: FallTime::MIN,
         }
+    }
+
+    /// Returns the settings of a cymbal or a cowbell.
+    pub(super) fn metal(&self, pitch: f32) -> metal::Settings {
+        let mut settings = self.hat(pitch);
+        settings.second = self.amount(number::SAMPLE_LEVEL);
+        settings.second_decay = self.metal_fall(number::SAMPLE_DECAY);
+        settings.swell = self.share(number::SWEEP);
+        settings.swell_time = FallTime::limited(self.through(number::FEEDBACK, SWELL_TIME));
+        settings
     }
 
     pub(super) fn clap(&self, pitch: f32) -> clap::Settings {

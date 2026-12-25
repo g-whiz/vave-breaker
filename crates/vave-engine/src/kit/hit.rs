@@ -169,9 +169,7 @@ impl Hit {
             Some(Model::Metal(Kind::Cymbal)) => {
                 Sound::Cymbal(Metal::new(Kind::Cymbal, seed, parameters.metal(pitch)))
             }
-            Some(Model::Metal(kind)) => {
-                Sound::Metal(Metal::new(kind, seed, parameters.metal(pitch)))
-            }
+            Some(Model::Metal(kind)) => Sound::Metal(Metal::new(kind, seed, parameters.hat(pitch))),
             Some(Model::Clap(kind)) => Sound::Clap(Clap::new(kind, seed, parameters.clap(pitch))),
         };
         let (level, [left, right]) = gains(&note, parameters);
@@ -206,7 +204,8 @@ impl Hit {
             Sound::Parts(parts) => parts.set(self.entry, &parameters.parts(pitch), recordings),
             Sound::Kick(kick) => kick.set(parameters.kick(pitch)),
             Sound::Snare(snare) => snare.set(parameters.snare(pitch)),
-            Sound::Metal(metal) | Sound::Cymbal(metal) | Sound::Cowbell(metal) => {
+            Sound::Metal(metal) => metal.set(parameters.hat(pitch)),
+            Sound::Cymbal(metal) | Sound::Cowbell(metal) => {
                 metal.set(parameters.metal(pitch));
             }
             Sound::Clap(clap) => clap.set(parameters.clap(pitch)),
@@ -311,7 +310,12 @@ impl Hit {
     fn level_within_reach(&self) -> f32 {
         let level = match &self.sound {
             Sound::Snare(snare) => snare.level_at_any_balance(),
-            sound => sound.level(),
+            Sound::Parts(_)
+            | Sound::Kick(_)
+            | Sound::Metal(_)
+            | Sound::Cymbal(_)
+            | Sound::Cowbell(_)
+            | Sound::Clap(_) => self.sound.level(),
         };
         level * self.note.gain
     }
