@@ -142,65 +142,67 @@ fn render(
 /// starts anew together with the notes of the other kernels.
 fn play(preset: &Preset, semitones: f32, drive: &mut dyn FnMut(&mut StagedProcess<'_>)) {
     let tone = Shift::new(black_box(semitones)).unwrap_or(Shift::MAX);
-    let starts = |tick| tick == 0 && semitones > 0.0;
+    let is_moving = semitones > 0.0;
     match black_box(preset.sound) {
         Sound::Kick(kind, settings) => {
             let mut moved = settings;
             moved.click_tone = tone;
-            let steps = [settings, if semitones > 0.0 { moved } else { settings }];
-            let mut kick = Kick::new(kind, 1, settings);
-            render(drive, |output, tick| {
-                if starts(tick) {
-                    kick = Kick::new(kind, 1, settings);
-                } else {
-                    kick.set(steps[tick % 2]);
-                }
-                kick.render(output);
-            });
+            let steps = [settings, if is_moving { moved } else { settings }];
+            let start = |settings| Kick::new(kind, 1, settings);
+            play_hit(drive, is_moving, steps, start, Kick::set, Kick::render);
         }
         Sound::Snare(kind, settings) => {
             let mut moved = settings;
             moved.noise_tone = tone;
-            let steps = [settings, if semitones > 0.0 { moved } else { settings }];
-            let mut snare = Snare::new(kind, 1, settings);
-            render(drive, |output, tick| {
-                if starts(tick) {
-                    snare = Snare::new(kind, 1, settings);
-                } else {
-                    snare.set(steps[tick % 2]);
-                }
-                snare.render(output);
-            });
+            let steps = [settings, if is_moving { moved } else { settings }];
+            let start = |settings| Snare::new(kind, 1, settings);
+            play_hit(drive, is_moving, steps, start, Snare::set, Snare::render);
         }
         Sound::Metal(kind, settings) => {
             let mut moved = settings;
             (moved.tone, moved.low_cut) = (tone, tone);
-            let steps = [settings, if semitones > 0.0 { moved } else { settings }];
+            let steps = [settings, if is_moving { moved } else { settings }];
             let squares: [f32; TICK] = array::from_fn(|place| if place < 16 { 1.0 } else { 0.0 });
-            let mut metal = Metal::new(kind, 1, settings);
-            render(drive, |output, tick| {
-                if starts(tick) {
-                    metal = Metal::new(kind, 1, settings);
-                } else {
-                    metal.set(steps[tick % 2]);
-                }
-                metal.render(black_box(&squares), output);
-            });
+            let start = |settings| Metal::new(kind, 1, settings);
+            play_hit(
+                drive,
+                is_moving,
+                steps,
+                start,
+                Metal::set,
+                |metal, output| {
+                    metal.render(black_box(&squares), output);
+                },
+            );
         }
         Sound::Clap(kind, settings) => {
             let mut moved = settings;
             (moved.tone, moved.low_cut) = (tone, tone);
-            let steps = [settings, if semitones > 0.0 { moved } else { settings }];
-            let mut clap = Clap::new(kind, 1, settings);
-            render(drive, |output, tick| {
-                if starts(tick) {
-                    clap = Clap::new(kind, 1, settings);
-                } else {
-                    clap.set(steps[tick % 2]);
-                }
-                clap.render(output);
-            });
+            let steps = [settings, if is_moving { moved } else { settings }];
+            let start = |settings| Clap::new(kind, 1, settings);
+            play_hit(drive, is_moving, steps, start, Clap::set, Clap::render);
         }
         _ => {}
     }
+}
+
+/// Plays a hit that takes the two settings in turn. With `restarts`, a new one takes its
+/// place in every fourth block.
+fn play_hit<H, S: Copy>(
+    drive: &mut dyn FnMut(&mut StagedProcess<'_>),
+    restarts: bool,
+    settings: [S; 2],
+    start: impl Fn(S) -> H,
+    set: impl Fn(&mut H, S),
+    render_hit: impl Fn(&mut H, &mut [f32]),
+) {
+    let mut hit = start(settings[0]);
+    render(drive, |output, tick| {
+        if restarts && tick == 0 {
+            hit = start(settings[0]);
+        } else {
+            set(&mut hit, settings[tick % 2]);
+        }
+        render_hit(&mut hit, output);
+    });
 }

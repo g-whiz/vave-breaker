@@ -30,7 +30,7 @@ const BLOCKS_PER_BEAT: u32 = 4;
 const THREE_BIT: u8 = 1;
 const FOUR_BIT: u8 = 2;
 
-/// The entries of `Sample` with the dearest models.
+/// The entries of `Sample` with the models that the kernels play.
 pub(super) const SNARE: u8 = 71;
 pub(super) const CYMBAL: u8 = 77;
 
@@ -70,7 +70,7 @@ impl State {
     }
 }
 
-/// Plays the dearest models while eight parameters of each hit move.
+/// Plays a cymbal and three snares while eight parameters of each hit move.
 pub(super) fn run_models(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
     run(memory, [CYMBAL, SNARE, SNARE, SNARE], &MOVED, emit);
 }

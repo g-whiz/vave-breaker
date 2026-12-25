@@ -345,7 +345,7 @@ fn set_up(patch: &mut Patch, sound: &Sound) {
     connect(patch, sound);
 }
 
-/// Gives the first hits the dearest models.
+/// Gives the first hits a cymbal and three snares.
 fn set_up_hits(patch: &mut Patch) {
     for (hit, sound) in (0..).zip([CYMBAL, SNARE, SNARE, SNARE]) {
         let first = 16 * hit;
