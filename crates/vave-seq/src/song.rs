@@ -262,10 +262,7 @@ impl Song {
                 .is_some_and(|clip| replace(&mut clip.settings, settings)),
             Edit::Clear(clip) => self.clear(clip),
             Edit::Note(clip, note) => self.set_note(clip, note)?,
-            Edit::Swing { clip, grid, amount } => {
-                let swung = self.swung(clip, grid, amount)?;
-                self.move_notes(clip, &swung)
-            }
+            Edit::Swing { clip, grid, amount } => self.swing(clip, grid, amount)?,
             Edit::RemoveNote(clip, step, pitch) => self.remove_note(clip, step, pitch),
             Edit::Split(clip, step, pitch) => self.split_note(clip, step, pitch)?,
             Edit::Lane(clip, lane, settings) => self.set_lane(clip, lane, settings)?,

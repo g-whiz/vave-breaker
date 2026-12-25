@@ -1,8 +1,8 @@
 //! The places that the notes of a clip get by a swing.
 
-use super::{ClipView, Song, clip_mut, note_mut, replace};
+use super::{Song, clip_mut, note_mut, replace};
 use crate::{
-    CLIP_NOTES, CLIP_STEPS, ClipId, ClipSettings, ClipStep, EditError, Note, NoteLength,
+    CLIP_NOTES, CLIP_STEPS, ClipId, ClipSettings, ClipStep, EditError, Note, NoteLength, Pitch,
     STEP_NOTES, StepCount, StepLength, Swing, SwingGrid,
     reading::{micro_timing_pulses, nearest_micro_timing},
     swing::Stretch,
@@ -33,6 +33,8 @@ impl NewPlace {
 pub(crate) struct SwungNotes([NewPlace; CLIP_NOTES]);
 
 impl SwungNotes {
+    pub(crate) const UNUSED: Self = Self([NewPlace::UNUSED; CLIP_NOTES]);
+
     /// Returns the note with the number `index` at its new place.
     pub(crate) fn moved(&self, index: usize, note: Note) -> Note {
         let place = self.0.get(index).copied();
@@ -41,19 +43,31 @@ impl SwungNotes {
             .with_micro_timing(place.micro_timing)
             .with_length(place.length)
     }
+}
 
-    /// Returns whether two notes with the same pitch would lie on the same step, which
-    /// only a note that leaves its step can cause.
-    fn has_clash(&self, clip: ClipView<'_>) -> bool {
-        self.0.iter().zip(clip.notes()).any(|(place, note)| {
-            place.step != note.step() && {
-                let others = self.0.iter().zip(clip.notes());
-                let same = others.filter(|(other, other_note)| {
-                    other.step == place.step && other_note.pitch() == note.pitch()
-                });
-                same.count() > 1
-            }
-        })
+/// The notes on each step of a clip, by the stored byte of their pitch.
+struct Steps {
+    pitches: [[u8; STEP_NOTES]; CLIP_STEPS],
+    counts: [u8; CLIP_STEPS],
+}
+
+impl Steps {
+    /// Adds a note, and returns whether the step has another one with its pitch.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::StepFull`] when the step has no room.
+    fn add(&mut self, step: ClipStep, pitch: Pitch) -> Result<bool, EditError> {
+        let place = step.position();
+        let pitches = self.pitches.get_mut(place).ok_or(EditError::StepFull)?;
+        let count = self.counts.get_mut(place).ok_or(EditError::StepFull)?;
+        let (others, free) = pitches
+            .split_at_mut_checked((*count).into())
+            .ok_or(EditError::StepFull)?;
+        let is_taken = others.contains(&pitch.to_byte());
+        *free.first_mut().ok_or(EditError::StepFull)? = pitch.to_byte();
+        *count += 1;
+        Ok(is_taken)
     }
 }
 
@@ -128,17 +142,32 @@ impl Range {
 }
 
 impl Song {
+    /// Moves the notes of a clip by a swing, and returns whether that has changed one.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the clip cannot hold one of the notes at its new place.
+    pub(super) fn swing(
+        &mut self,
+        clip: ClipId,
+        grid: SwingGrid,
+        amount: Swing,
+    ) -> Result<bool, EditError> {
+        let mut swung = SwungNotes::UNUSED;
+        self.find_swung((clip, grid, amount), &mut swung)?;
+        Ok(self.move_notes(clip, &swung))
+    }
+
     /// Finds the places that a swing gives to the notes of a clip.
     ///
     /// # Errors
     ///
     /// Returns why the clip cannot hold one of the notes there.
-    pub(crate) fn swung(
+    pub(crate) fn find_swung(
         &self,
-        id: ClipId,
-        grid: SwingGrid,
-        amount: Swing,
-    ) -> Result<SwungNotes, EditError> {
+        (id, grid, amount): (ClipId, SwingGrid, Swing),
+        swung: &mut SwungNotes,
+    ) -> Result<(), EditError> {
         let clip = self.clip(id);
         let settings = clip.settings();
         if !grid.fits(settings.step_length()) {
@@ -146,29 +175,24 @@ impl Song {
         }
         let played = Range::new(settings, settings.steps(), (grid, amount));
         let unplayed = Range::new(settings, StepCount::MAX, (grid, amount));
-        let mut swung = SwungNotes([NewPlace::UNUSED; CLIP_NOTES]);
-        let mut on_steps = [0_u8; CLIP_STEPS];
+        let mut steps = Steps {
+            pitches: [[0; STEP_NOTES]; CLIP_STEPS],
+            counts: [0; CLIP_STEPS],
+        };
+        let mut has_clash = false;
         for (place, note) in swung.0.iter_mut().zip(clip.notes()) {
             let is_played = note.step().number() < settings.steps().number();
             let range = if is_played { &played } else { &unplayed };
             *place = range.place(note);
-            if let Some(count) = on_steps.get_mut(place.step.position()) {
-                *count += 1;
-            }
+            has_clash |= steps.add(place.step, note.pitch())?;
         }
-        if on_steps
-            .iter()
-            .any(|count| usize::from(*count) > STEP_NOTES)
-        {
-            return Err(EditError::StepFull);
-        }
-        if swung.has_clash(clip) {
+        if has_clash {
             return Err(EditError::PlaceTaken);
         }
-        Ok(swung)
+        Ok(())
     }
 
-    /// Moves the notes of a clip to the places of [`swung`](Self::swung).
+    /// Moves the notes of a clip to the places of [`find_swung`](Self::find_swung).
     pub(crate) fn move_all(&mut self, id: ClipId, swung: &SwungNotes) {
         if self.move_notes(id, swung) {
             self.count_change();

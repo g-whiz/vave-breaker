@@ -1,8 +1,9 @@
 use core::ops::Range;
 
 use crate::{
-    ClipId, Edit, EditError, OTHER_BYTES, Other, SceneIndex, Song, TRACKS, UserTuningIndex,
-    song::{Content, Entry, Exchanged, Location, NoteCounts, Room, Touched},
+    ClipId, Edit, EditError, OTHER_BYTES, Other, SceneIndex, Song, Swing, SwingGrid, TRACKS,
+    UserTuningIndex,
+    song::{Content, Entry, Exchanged, Location, NoteCounts, Room, SwungNotes, Touched},
 };
 
 /// The number of entries. A position in the ring is a byte, which wraps around.
@@ -180,14 +181,7 @@ impl History {
                 }
                 is_fitting
             }
-            Touched::Swung(clip, grid, amount) => {
-                let swung = song.swung(clip, grid, amount)?;
-                let is_fitting = self.keep_content(song, clip, Content::Moved(&swung));
-                if is_fitting {
-                    song.move_all(clip, &swung);
-                }
-                is_fitting
-            }
+            Touched::Swung(clip, grid, amount) => self.swing(song, (clip, grid, amount))?,
             Touched::Everything => {
                 song.apply(edit)?;
                 self.clear();
@@ -363,6 +357,22 @@ impl History {
             self.push(entry);
         }
         true
+    }
+
+    /// Swings a clip after adding the notes that move. If the step has no room for them,
+    /// does nothing and returns `false`.
+    fn swing(
+        &mut self,
+        song: &mut Song,
+        (clip, grid, amount): (ClipId, SwingGrid, Swing),
+    ) -> Result<bool, HistoryError> {
+        let mut swung = SwungNotes::UNUSED;
+        song.find_swung((clip, grid, amount), &mut swung)?;
+        let is_fitting = self.keep_content(song, clip, Content::Moved(&swung));
+        if is_fitting {
+            song.move_all(clip, &swung);
+        }
+        Ok(is_fitting)
     }
 
     /// Adds the part of a clip that an edit can change.
