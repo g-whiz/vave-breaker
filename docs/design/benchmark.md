@@ -614,7 +614,7 @@ The profile of the firmware sets `opt-level = 3` for `vave-dsp`, `vave-mod`, and
 | Item | All at `"s"` | Engine at 3 |
 | --- | --- | --- |
 | Slowest load | 1,145 | 975 |
-| Kernel `synthesizer`, stage of the synthesizer | 142 | 116 |
+| Kernel `synthesizer`, stage of the synthesizer | 144 | 114 |
 | `vave-dsp-check` | 722,612 bytes | 797,012 bytes |
 | `vave-firmware`, which holds only the test tone | 18,588 bytes | 18,588 bytes |
 | Program of `docs/design/ram-timing.md` | 277,548 bytes | 309,836 bytes |
