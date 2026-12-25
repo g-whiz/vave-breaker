@@ -44,6 +44,8 @@ fn a_turned_swing_knob_plays_a_step_once() {
     }
 }
 
+/// The change comes after the middle between the first two steps, when the player has
+/// read the notes of the second one.
 #[test]
 fn a_new_swing_reaches_a_note_of_a_step_whose_other_notes_have_it() {
     let start_of = |is_changed: bool| {
@@ -51,7 +53,7 @@ fn a_new_swing_reaches_a_note_of_a_step_whose_other_notes_have_it() {
         let swung = |number| note(1, 60, number).with_swing(Swing::new(75).unwrap());
         stage.add_notes(0, 0, [note(1, 60, 60), swung(62)]);
         stage.play(1);
-        stage.block();
+        stage.blocks(30);
         if is_changed {
             stage.edit(swing(75));
         }
