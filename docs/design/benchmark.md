@@ -476,17 +476,17 @@ The loads play breaks with the 4-bit decoder. The decoder for the 3-bit format o
 
 With 3 bits, two slices in the slowest block, of which one starts, take about 6 thousand cycles more (calculated).
 
-The loads play drum hits with a recording and a tone, and none with a drum model. The kernels `hit-*` time one hit of each model for an audio block, without its level and pan and without the kit. The calibrated values in thousands of cycles are:
+The loads play drum hits with a recording and a tone, and none with a drum model. The kernels `hit-*` time one hit of each model for an audio block, without its level and pan and without the kit. In the kernels with settings that move, a new hit starts in every fourth block, and `just device-cost` prints that block, because it is the slowest one. The other columns hold the blocks without a start. The calibrated values in thousands of cycles are:
 
-| Kernel | At `"s"` | Settings that move in each tick, at `"s"` | At 3 | Settings that move, at 3 |
-| --- | --- | --- | --- | --- |
-| The oscillators of a kit, for one width of the squares | 12.9 | - | 4.4 | - |
-| `Kick`, 909 bass drum | 17.4 | 18.4 | 17.4 | 18.1 |
-| `Snare`, 909 snare | 18.6 | 23.2 | 17.7 | 21.2 |
-| `Metal`, 808 open hi-hat | 11.8 | 19.9 | 10.8 | 17.7 |
-| `Metal`, 808 cymbal | 26.8 | 42.0 | 25.7 | 38.6 |
-| `Metal`, 808 cowbell | - | 31.7 | - | 29.4 |
-| `Clap`, 808 clap | 13.5 | 17.5 | 12.5 | 15.4 |
+| Kernel | At `"s"` | Settings that move in each tick, at `"s"` | At 3 | Settings that move, at 3 | Start, with settings that move, at 3 |
+| --- | --- | --- | --- | --- | --- |
+| The oscillators of a kit, for one width of the squares | 12.9 | - | 4.4 | - | - |
+| `Kick`, 909 bass drum | 17.4 | 18.4 | 17.4 | 18.1 | 19.6 |
+| `Snare`, 909 snare | 18.6 | 23.2 | 17.7 | 21.2 | 23.0 |
+| `Metal`, 808 open hi-hat | 11.8 | 19.9 | 10.8 | 17.7 | 21.1 |
+| `Metal`, 808 cymbal | 26.8 | 42.0 | 25.7 | 38.6 | 40.9 |
+| `Metal`, 808 cowbell | - | 31.7 | - | 29.4 | 32.0 |
+| `Clap`, 808 clap | 13.5 | 17.5 | 12.5 | 15.4 | 16.0 |
 
 For comparison, one hit with a recording and a tone takes 27.5 at `"s"` and 26.3 at 3 in the busy load, with its level, its pan, and its part of the ring-down. Level and pan take 5.0 for a stereo signal, which is the upper limit for a hit. A kit renders the oscillators only while a hit of `Metal` sounds, once for the hi-hats and the cowbell and once for the cymbal.
 

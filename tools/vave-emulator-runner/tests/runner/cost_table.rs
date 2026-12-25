@@ -64,8 +64,11 @@ fn one_block(name: &'static str, stages: &[(Stage, u64)]) -> KernelCycles {
     }
 }
 
-fn hit(name: &'static str, cycles: u64) -> KernelCycles {
-    one_block(name, &[(Stage::Drums, cycles)])
+/// Returns the kernel of one hit, whose model starts anew in every fourth block.
+fn hit(name: &'static str, kind: VoiceKind, shared: u64) -> KernelCycles {
+    let beside = HIT_WITHOUT_MODEL + shared;
+    let (first, later) = (start(kind) - beside, running(kind) - beside);
+    notes(name, Stage::Drums, [first, later, first], Cycles::ZERO)
 }
 
 /// Returns the costs of an image that the table describes exactly.
@@ -77,7 +80,6 @@ fn exact() -> Vec<KernelCycles> {
     let chops = [start(Chop), running(ReplacingChop), start(ReplacingChop)];
     let plain_chops = [start(PlainChop), running(PlainChop), start(PlainChop)];
     let plain_snares = [PlainCymbal, PlainSnare, PlainSnare, PlainSnare];
-    let model = |kind| running(kind) - HIT_WITHOUT_MODEL;
     let decision = number(costs::DECISION);
     let note = number(costs::DECISION_NOTE);
     let sum = number(costs::EXACT_SUM);
@@ -111,13 +113,13 @@ fn exact() -> Vec<KernelCycles> {
             "load-track-drums",
             &[(Stage::Modulation, number(costs::KIT_MODULATION))],
         ),
-        hit("hit-oscillators", OSCILLATORS),
-        hit("hit-kick-moving", model(Kick)),
-        hit("hit-snare-moving", model(Snare)),
-        hit("hit-hat-moving", model(Hat) - OSCILLATORS),
-        hit("hit-cymbal-moving", model(Cymbal) - OSCILLATORS),
-        hit("hit-cowbell-moving", model(Cowbell) - OSCILLATORS),
-        hit("hit-clap-moving", model(Clap)),
+        one_block("hit-oscillators", &[(Stage::Drums, OSCILLATORS)]),
+        hit("hit-kick-moving", Kick, 0),
+        hit("hit-snare-moving", Snare, 0),
+        hit("hit-hat-moving", Hat, OSCILLATORS),
+        hit("hit-cymbal-moving", Cymbal, OSCILLATORS),
+        hit("hit-cowbell-moving", Cowbell, OSCILLATORS),
+        hit("hit-clap-moving", Clap, 0),
         one_block(
             "mixer",
             &[
@@ -227,10 +229,24 @@ fn each_part_that_costs_more_than_the_table_says_is_too_low() {
 fn a_single_hit_and_the_ring_down_are_compared_alone() {
     let mut kernels = exact();
     scale(&mut kernels, "hit-cymbal", Stage::Drums, 70);
-    let [line] = &wrong(&kernels)[..] else {
-        panic!("one figure is wrong");
+    let [first, later] = &wrong(&kernels)[..] else {
+        panic!("two figures are wrong");
     };
-    assert!(line.starts_with("hit-cymbal-moving") && line.ends_with("too high"));
+    assert!(first.starts_with("hit-cymbal-moving, start") && first.ends_with("too high"));
+    assert!(later.starts_with("hit-cymbal-moving, later") && later.ends_with("too high"));
+
+    for (name, start) in [
+        ("hit-kick-moving", "hit-kick-moving, start"),
+        ("hit-hat-moving", "hit-hat-moving, start"),
+        ("hit-cowbell-moving", "hit-cowbell-moving, start"),
+    ] {
+        let mut kernels = exact();
+        find(&mut kernels, name).blocks[0][1].1 += 3000;
+        let [line] = &wrong(&kernels)[..] else {
+            panic!("one figure is wrong");
+        };
+        assert!(line.starts_with(start) && line.ends_with("too low"));
+    }
 
     let mut kernels = exact();
     let kit = &mut find(&mut kernels, "kit-models").blocks;
@@ -248,14 +264,15 @@ fn a_line_shows_the_range_that_the_estimate_allows() {
     let figures = compare_cost_table(&kernels).unwrap();
     let kick = figures
         .iter()
-        .find(|figure| figure.name() == "hit-kick-moving");
+        .find(|figure| figure.name() == "hit-kick-moving, later");
     let line = kick.map(CostFigure::to_string).unwrap();
     let words: Vec<&str> = line.split_whitespace().collect();
     let table = running(VoiceKind::Kick).to_string();
     assert_eq!(
         words,
         [
-            "hit-kick-moving",
+            "hit-kick-moving,",
+            "later",
             &table,
             "10000",
             "9800",

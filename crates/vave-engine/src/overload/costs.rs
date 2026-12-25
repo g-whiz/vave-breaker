@@ -131,7 +131,7 @@ impl VoiceKind {
     /// | Chops | The kernel `sampler`, whose chops play at the largest speed and start inside a block of the format, and the kernel `sampler-plain` |
     /// | Other hits without a metal model | A quarter of a trial of 4 equal hits, each with 8 settings that move |
     /// | Snares and cymbals of a usual patch | The same, less a quarter of what the kernel `kit-plain` takes less than `kit-models` |
-    /// | Bass drums | The start from that trial, and the later blocks from the kernel `hit-kick-moving` with what a snare takes in a kit beside its model |
+    /// | Bass drums | The kernel `hit-kick-moving` with what a snare takes in a kit beside its model |
     /// | Cymbals | The kernel `kit-models`, less [`KIT`] and 3 snares |
     /// | Hats and cowbells | A trial of one hit, with what a hi-hat takes more beside a cymbal in the same trial |
     ///
@@ -151,7 +151,7 @@ impl VoiceKind {
             Self::Recording => VoiceCost::thousands(38, 38),
             Self::LargeRecording => VoiceCost::thousands(36, 36),
             Self::Noise => VoiceCost::thousands(39, 39),
-            Self::Kick => VoiceCost::thousands(29, 28),
+            Self::Kick => VoiceCost::thousands(30, 28),
             Self::Snare => VoiceCost::thousands(33, 31),
             Self::Hat => VoiceCost::thousands(36, 34),
             Self::Cymbal => VoiceCost::thousands(57, 57),

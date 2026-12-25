@@ -21,7 +21,8 @@ const NOTES: [u32; 4] = [0, 1, 4, 16];
 const KIT_BLOCKS: core::ops::Range<usize> = 4..8;
 
 /// What the level, the pan, and the settings of a hit take beside its model: a quarter of the
-/// difference between the hits of the kernel `kit-models` and the kernels of their models.
+/// difference between the hits of the kernel `kit-models` and the kernels of their models,
+/// both where they start and later.
 const HIT_WITHOUT_MODEL: u64 = 10_000;
 
 /// How far the table may lie above an estimate, in percent.
@@ -344,8 +345,7 @@ fn kits(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> {
 }
 
 fn single_hits(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> {
-    let slowest = |name| find(kernels, name)?.largest(Stage::Drums, any);
-    let oscillators = slowest("hit-oscillators")?;
+    let oscillators = find(kernels, "hit-oscillators")?.largest(Stage::Drums, any)?;
     let models = [
         ("hit-kick-moving", VoiceKind::Kick, 0),
         ("hit-snare-moving", VoiceKind::Snare, 0),
@@ -354,11 +354,18 @@ fn single_hits(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableErr
         ("hit-cowbell-moving", VoiceKind::Cowbell, oscillators),
         ("hit-clap-moving", VoiceKind::Clap, 0),
     ];
-    let figures = models.into_iter().map(|(name, kind, shared)| {
-        let estimate = slowest(name)? + shared + HIT_WITHOUT_MODEL;
-        Ok(figure(name, kind.cost().running(), estimate))
-    });
-    figures.collect()
+    let mut figures = Vec::new();
+    for (name, kind, shared) in models {
+        let kernel = find(kernels, name)?;
+        let beside = shared + HIT_WITHOUT_MODEL;
+        let start = kernel.largest(Stage::Drums, |place| !is_running(place))? + beside;
+        let later = kernel.largest(Stage::Drums, is_running)? + beside;
+        figures.extend([
+            figure(format!("{name}, start"), kind.cost().start(), start),
+            figure(format!("{name}, later"), kind.cost().running(), later),
+        ]);
+    }
+    Ok(figures)
 }
 
 fn effects(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> {

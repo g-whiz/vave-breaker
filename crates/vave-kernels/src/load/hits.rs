@@ -12,11 +12,12 @@ use vave_dsp::{
     },
 };
 
-use super::{Cores, LoadKernel, SetUp, Stage, StagedProcess};
-use crate::Kernel;
+use super::{BLOCKS_PER_START, Cores, LoadKernel, SetUp, Stage, StagedProcess};
+use crate::{BLOCK_FRAMES, Kernel};
 
-/// The kernels that render one drum hit of each model, first with fixed settings and then
-/// with settings that change in each control tick.
+/// The kernels that render one drum hit of each model. The first ones play one hit with fixed
+/// settings. In those that move, the settings change in each control tick, and a new hit
+/// starts in every fourth block, in place of the one before.
 pub(crate) const KERNELS: &[Kernel] = &[
     hit(
         "hit-oscillators",
@@ -73,75 +74,87 @@ pub(crate) const KERNELS: &[Kernel] = &[
         |_, _, drive| {
             play(&presets::KICK_909, 1.0, drive);
         },
-        (24, 0x594d_d4bf_3b8c_bd48),
+        (24, 0x20e2_c02c_6e96_a215),
     ),
     hit(
         "hit-snare-moving",
         |_, _, drive| {
             play(&presets::SNARE_909, 1.0, drive);
         },
-        (24, 0x3801_2e26_e6e3_7fa3),
+        (24, 0x5c4a_f4ec_ca69_bb99),
     ),
     hit(
         "hit-hat-moving",
         |_, _, drive| {
             play(&presets::OPEN_HAT_808, 1.0, drive);
         },
-        (24, 0x8272_8ee5_7ce0_c105),
+        (24, 0x1f92_13e3_9664_5641),
     ),
     hit(
         "hit-cymbal-moving",
         |_, _, drive| {
             play(&presets::CYMBAL_808, 1.0, drive);
         },
-        (24, 0x1d84_2017_7892_e757),
+        (24, 0xdfea_f5be_1efd_5135),
     ),
     hit(
         "hit-cowbell-moving",
         |_, _, drive| {
             play(&presets::COWBELL_808, 1.0, drive);
         },
-        (24, 0x595a_fccf_6e15_94bf),
+        (24, 0xc98a_d4e2_df6e_e97d),
     ),
     hit(
         "hit-clap-moving",
         |_, _, drive| {
             play(&presets::CLAP_808, 1.0, drive);
         },
-        (24, 0x2f5a_9077_cf7d_18a8),
+        (24, 0x521a_733a_81c9_dd8d),
     ),
 ];
 
 const TICK: usize = TICK_FRAMES as usize;
 
+/// The number of control ticks from one start of all notes to the next.
+const TICKS_PER_START: usize = BLOCKS_PER_START as usize * BLOCK_FRAMES / TICK;
+
 const fn hit(name: &'static str, set_up: SetUp, known: (usize, u64)) -> Kernel {
     Kernel::from_load(name, LoadKernel::new(set_up, Cores::Either), known)
 }
 
-/// Renders the left channel in control ticks, whose number `tick` gets modulo 2.
+/// Renders the left channel in control ticks. `tick` gets their number since the last block
+/// in which notes start.
 fn render(
     drive: &mut dyn FnMut(&mut StagedProcess<'_>),
     mut tick: impl FnMut(&mut [f32; TICK], usize),
 ) {
+    let mut number = 0;
     drive(&mut |left, _, observe| {
-        for (number, output) in left.as_chunks_mut().0.iter_mut().enumerate() {
-            tick(output, number % 2);
+        for output in left.as_chunks_mut().0 {
+            tick(output, number);
+            number = (number + 1) % TICKS_PER_START;
         }
         observe(Stage::Drums);
     });
 }
 
-/// Plays a preset whose tone moves by `semitones` and back in turn.
+/// Plays a preset whose tone moves by `semitones` and back in turn. If it moves, the hit
+/// starts anew together with the notes of the other kernels.
 fn play(preset: &Preset, semitones: f32, drive: &mut dyn FnMut(&mut StagedProcess<'_>)) {
     let tone = Shift::new(black_box(semitones)).unwrap_or(Shift::MAX);
+    let starts = |tick| tick == 0 && semitones > 0.0;
     match black_box(preset.sound) {
         Sound::Kick(kind, settings) => {
             let mut moved = settings;
             moved.click_tone = tone;
             let steps = [settings, if semitones > 0.0 { moved } else { settings }];
             let mut kick = Kick::new(kind, 1, settings);
-            render(drive, |output, step| {
-                kick.set(steps[step]);
+            render(drive, |output, tick| {
+                if starts(tick) {
+                    kick = Kick::new(kind, 1, settings);
+                } else {
+                    kick.set(steps[tick % 2]);
+                }
                 kick.render(output);
             });
         }
@@ -150,8 +163,12 @@ fn play(preset: &Preset, semitones: f32, drive: &mut dyn FnMut(&mut StagedProces
             moved.noise_tone = tone;
             let steps = [settings, if semitones > 0.0 { moved } else { settings }];
             let mut snare = Snare::new(kind, 1, settings);
-            render(drive, |output, step| {
-                snare.set(steps[step]);
+            render(drive, |output, tick| {
+                if starts(tick) {
+                    snare = Snare::new(kind, 1, settings);
+                } else {
+                    snare.set(steps[tick % 2]);
+                }
                 snare.render(output);
             });
         }
@@ -161,8 +178,12 @@ fn play(preset: &Preset, semitones: f32, drive: &mut dyn FnMut(&mut StagedProces
             let steps = [settings, if semitones > 0.0 { moved } else { settings }];
             let squares: [f32; TICK] = array::from_fn(|place| if place < 16 { 1.0 } else { 0.0 });
             let mut metal = Metal::new(kind, 1, settings);
-            render(drive, |output, step| {
-                metal.set(steps[step]);
+            render(drive, |output, tick| {
+                if starts(tick) {
+                    metal = Metal::new(kind, 1, settings);
+                } else {
+                    metal.set(steps[tick % 2]);
+                }
                 metal.render(black_box(&squares), output);
             });
         }
@@ -171,8 +192,12 @@ fn play(preset: &Preset, semitones: f32, drive: &mut dyn FnMut(&mut StagedProces
             (moved.tone, moved.low_cut) = (tone, tone);
             let steps = [settings, if semitones > 0.0 { moved } else { settings }];
             let mut clap = Clap::new(kind, 1, settings);
-            render(drive, |output, step| {
-                clap.set(steps[step]);
+            render(drive, |output, tick| {
+                if starts(tick) {
+                    clap = Clap::new(kind, 1, settings);
+                } else {
+                    clap.set(steps[tick % 2]);
+                }
                 clap.render(output);
             });
         }
