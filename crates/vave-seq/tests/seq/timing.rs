@@ -408,7 +408,8 @@ enum Fate {
 }
 
 /// Plays a clip whose notes change at random, also while a launch waits that is taken
-/// back, and compares the starts with a model that goes from pulse to pulse.
+/// back, and compares the starts with a model that goes from pulse to pulse. There, a note
+/// that no block has seen yet plays only if its time has not passed.
 fn run_edited(seed: u32) {
     let mut random = Random::new(seed.wrapping_mul(0x9e37_79b9) ^ 0x5a5a);
     let tempo = random.tempo();
@@ -455,7 +456,6 @@ fn run_edited(seed: u32) {
             launch = None;
         }
 
-        // A note that no block has seen yet plays only if its time has not passed.
         let time = |step: i64, note: Note| (step * step_length + rhythm.shift(note)).max(0);
         let near = pulse / step_length - 1..=end / step_length + 1;
         let near: Vec<i64> = near.filter(|step| *step >= 0).collect();
@@ -744,13 +744,14 @@ fn a_launch_silences_the_early_notes_of_the_steps_that_it_replaces() {
     );
 }
 
+/// The notes come between the second and the third step, so only that of the third one
+/// can still play.
 #[test]
 fn a_new_note_whose_time_has_passed_waits_for_the_next_pass() {
     let late = blocks_until(360);
     let mut stage = four_steps([note(0, 10, 60), note(3, 10, 61)]);
     stage.play(1);
     stage.blocks(late);
-    // Between the second and the third step, only the third one can still play.
     stage.add_notes(0, 0, [note(1, 10, 62), note(2, 10, 63)]);
     stage.add_notes(0, 0, [note(0, 10, 64).with_micro_timing(100)]);
     let [played, ..] = stage.blocks(blocks_until(3 * 240) - 1 - late);

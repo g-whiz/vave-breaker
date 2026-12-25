@@ -282,12 +282,13 @@ fn a_swing_moves_random_notes_as_in_a_simple_model() {
     }
 }
 
+/// The second eighth comes after 480 x 66 / 50 = 634 pulses, which is 86 pulses before
+/// step 3.
 #[test]
 fn eighths_swing_in_a_clip_of_sixteenths() {
     let hats = [0, 2, 4, 6].map(|step| note(step, 100, 42));
     let mut song = song(8, StepLength::Sixteenth, &hats);
     song.apply(&swing(SwingGrid::Eighth, 66)).unwrap();
-    // 480 x 66 / 50 = 634 pulses, which is 86 pulses before step 3.
     let times: Vec<i32> = places(&song)
         .iter()
         .map(|(step, timing, _)| 240 * i32::from(*step) + ((i32::from(*timing) * 240) >> 8))
@@ -340,6 +341,8 @@ fn a_note_and_its_end_move_together() {
     );
 }
 
+/// After the first swing, the note has 192 pulses left to the end of its pair, and 20%
+/// of them is 38.
 #[test]
 fn a_second_swing_begins_at_the_present_places() {
     let hats = [note(0, 10, 42), note(1, 10, 42)];
@@ -348,7 +351,6 @@ fn a_second_swing_begins_at_the_present_places() {
     song.apply(&swing(SwingGrid::Sixteenth, 60)).unwrap();
     assert_eq!(timing(&song), 48);
     song.apply(&swing(SwingGrid::Sixteenth, 60)).unwrap();
-    // The note has 192 pulses left to the end of its pair, and 20% of them is 38.
     assert_eq!(timing(&song), 48 + 38);
     let before = notes(&song);
     song.apply(&swing(SwingGrid::Sixteenth, 50)).unwrap();
@@ -364,6 +366,7 @@ fn a_pair_that_the_end_cuts_stays_as_it_is() {
     assert_eq!(timings, [0, 127, 0, 127, 0, 0, 0, 127]);
 }
 
+/// The note lies 128 pulses before the end of the clip, and 64 after the swing.
 #[test]
 fn a_late_note_at_the_end_goes_to_the_first_step() {
     let late = note(15, 100, 42).with_micro_timing(120);
@@ -372,7 +375,6 @@ fn a_late_note_at_the_end_goes_to_the_first_step() {
     let [(step, timing, _)] = places(&song)[..] else {
         panic!("the note is gone");
     };
-    // It was 128 pulses before the end and is 64 before it now.
     assert_eq!((step, (i32::from(timing) * 240) >> 8), (0, -64));
 }
 
