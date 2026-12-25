@@ -1,10 +1,13 @@
-use core::{cell::Cell, fmt::Debug};
+use core::{cell::Cell, fmt::Debug, num::NonZeroU32};
 
-use vave_mod::{InsertIndex, Interpolation, LaneIndex, ModuleDescriptor, ModuleKind, Patch, Place};
+use vave_mod::{
+    Curve, Descriptor, InsertIndex, Interpolation, LaneIndex, ModuleDescriptor, ModuleKind, Norm,
+    Patch, Place, Unit as ValueUnit,
+};
 use vave_project::{
     DeleteError, FlashError, FlashPlace, LoadFault, PAGE_BYTES, PLACE_BYTES, PLACES, PageIndex,
-    Progress, Project, ProjectFlash, ProjectName, SaveError, SaveStart, SectorIndex, SlotContent,
-    Store,
+    Progress, Project, ProjectFlash, ProjectName, SaveError, SaveStart, SectorIndex, SharedModule,
+    SlotContent, Store, write_copy,
 };
 
 use vave_seq::{Edit, LaneSettings, PhantomStep};
@@ -13,7 +16,7 @@ use crate::{
     compare::assert_same,
     flash::{CONFIRMATION, Fault, HEADER, Unit, ZEROS, slot},
     modules::{CATALOGUE, FILTER, SAMPLER},
-    projects::{add_module, clip, edit, largest, note, random, typical},
+    projects::{add_module, clip, edit, insert, largest, note, random, typical},
     raw::{BODY, Image, body_of, correct, crc, stored},
 };
 
@@ -265,6 +268,61 @@ fn refused_projects() -> Vec<(LoadFault, Project)> {
         (LoadFault::UnknownModule, unknown),
         (LoadFault::TooManyTracks, twice),
     ]
+}
+
+const fn one_parameter(number: u8) -> [Descriptor; 1] {
+    let curve = Curve::Linear { min: 0.0, max: 1.0 };
+    [Descriptor::new(
+        number,
+        "Value",
+        ValueUnit::Percent,
+        curve,
+        Norm::ZERO,
+    )]
+}
+
+/// Returns a project whose first insert is `last`. No catalogue would accept its modules.
+fn oversized(last: &'static ModuleDescriptor) -> Project {
+    static LONGEST: ModuleDescriptor =
+        ModuleDescriptor::declare(ModuleKind::new(98), &one_parameter(254));
+    let mut project = named("Oversized");
+    project
+        .shared_mut()
+        .fill(SharedModule::new(&LONGEST).unwrap());
+    for on in 0..4 {
+        for number in 0..3 {
+            add_module(&mut project, on, insert(number), &LONGEST);
+        }
+    }
+    add_module(&mut project, 0, insert(0), last);
+    for (place, count) in [(0, 128), (1, 128), (2, 128), (3, 79)] {
+        for number in 0..count {
+            let note = note(number / 8, number % 8);
+            edit(&mut project, Edit::Note(clip(0, place), note));
+        }
+    }
+    project
+}
+
+#[test]
+fn a_body_of_more_than_15_872_bytes_is_too_large() {
+    static FITTING: ModuleDescriptor =
+        ModuleDescriptor::declare(ModuleKind::new(97), &one_parameter(253));
+    static TOO_LONG: ModuleDescriptor =
+        ModuleDescriptor::declare(ModuleKind::new(97), &one_parameter(254));
+    let fitting = oversized(&FITTING);
+    assert_eq!(body_of(&stored(&fitting)).len(), 15_872);
+    let mut unit = Unit::new(1);
+    let error = unit.save(0, &fitting).unwrap_err();
+    assert!(matches!(error, SaveError::Refused(_)), "{error}");
+
+    let too_long = oversized(&TOO_LONG);
+    let mut bytes = [0x5a; PLACE_BYTES];
+    assert!(!write_copy(&too_long, slot(0), NonZeroU32::MIN, &mut bytes));
+    assert_eq!(bytes, [0x5a; PLACE_BYTES]);
+    let writes = unit.writes();
+    assert_eq!(unit.save(0, &too_long), Err(SaveError::TooLarge));
+    assert_eq!(unit.writes(), writes);
 }
 
 /// A module that the catalogue does not have.

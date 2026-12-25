@@ -98,11 +98,11 @@ fn older_firmware_refuses_a_later_parameter_with_another_value() {
         set_insert(&mut insert, number, value);
         let mut shared = with(&NEW);
         shared.shared_mut()[0].set(number, value).unwrap();
-        for project in [insert, shared] {
-            let fault = load_with(&OLD, &project).unwrap_err().fault();
+        for project in [&insert, &shared] {
+            let fault = load_with(&OLD, project).unwrap_err().fault();
             assert_eq!(fault, LoadFault::UnknownParameter);
-            let loaded = load_with(&NEW, &project).unwrap();
-            assert_eq!(values(&loaded, number), values(&project, number));
+            let loaded = load_with(&NEW, project).unwrap();
+            assert_eq!(values(&loaded, number), values(project, number));
         }
     }
 }

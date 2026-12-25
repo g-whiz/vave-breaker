@@ -47,7 +47,9 @@ impl Place {
         start..start + count
     }
 
-    pub(crate) fn of(parameter: ParameterIndex) -> Self {
+    /// Returns the place to which a parameter belongs.
+    #[must_use]
+    pub fn of(parameter: ParameterIndex) -> Self {
         let position = parameter.position();
         if let Some(slot) =
             small_index(position / SLOT_PARAMETERS).and_then(|slot| SlotIndex::new(slot).ok())

@@ -3,7 +3,7 @@ use vave_mod::Patch;
 use crate::{
     Catalogue, DamagedCopy, DeleteError, FlashPlace, LoadError, PageIndex, Project, ProjectFlash,
     ProjectName, ProjectSlot, SaveError, SectorIndex, Store,
-    counts::{BODY_BYTES, BODY_START, PAGE_BYTES, PLACES, SECTOR_BYTES},
+    counts::{BODY_START, PAGE_BYTES, PLACES, SECTOR_BYTES},
     crc::Crc,
     header::Header,
     read::{self, Check, Reading, Source},
@@ -102,9 +102,7 @@ impl<F: ProjectFlash> Store<F> {
         scratch: &'a mut Patch,
     ) -> Result<SaveStart<'a, F>, SaveError> {
         self.rescan();
-        let length = u16::try_from(write::length(project)).ok();
-        let length = length.filter(|length| usize::from(*length) <= BODY_BYTES);
-        let length = length.ok_or(SaveError::TooLarge)?;
+        let length = write::stored_length(project).ok_or(SaveError::TooLarge)?;
         if self.holds(slot, Some(project)) {
             return Ok(SaveStart::AlreadySaved);
         }

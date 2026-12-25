@@ -11,7 +11,7 @@ use vave_seq::{
 use crate::{
     Project, SharedModule,
     code::{self, Section},
-    counts::{CLIP_RECORD, LANE_RECORD, SECTION_HEADER, VALUE},
+    counts::{BODY_BYTES, CLIP_RECORD, LANE_RECORD, SECTION_HEADER, VALUE},
     value::{self, NO_VALUE},
 };
 
@@ -214,8 +214,14 @@ pub(crate) fn is_body(project: &Project, body: &[u8]) -> bool {
     comparison.0.is_some_and(<[u8]>::is_empty)
 }
 
-/// Returns the length of the body of a project.
-pub(crate) fn length(project: &Project) -> usize {
+/// Returns the length of the body of a project, or `None` if a flash place is too small for
+/// it.
+pub(crate) fn stored_length(project: &Project) -> Option<u16> {
+    let length = u16::try_from(length(project)).ok()?;
+    (usize::from(length) <= BODY_BYTES).then_some(length)
+}
+
+fn length(project: &Project) -> usize {
     let sections = (0..=u8::MAX).filter_map(Section::from_code);
     let lengths = sections.map(|section| section_length(project, section));
     let stored = lengths.filter(|length| *length > 0);
@@ -403,14 +409,11 @@ fn connections(sink: &mut dyn Sink, patch: &Patch) {
 /// Returns the place and the number of a parameter. A parameter that no module
 /// declares gets a place that a load refuses.
 fn address(patch: &Patch, parameter: ParameterIndex) -> [u8; 2] {
-    let slots = code::slots().map(Place::Slot);
-    let place = code::module_places()
-        .chain(slots)
-        .find(|place| place.contains(parameter));
-    match (place, patch.descriptor(parameter)) {
-        (Some(place), Some(descriptor)) => [code::place_code(place), descriptor.number()],
-        _ => [u8::MAX; 2],
-    }
+    patch
+        .descriptor(parameter)
+        .map_or([u8::MAX; 2], |descriptor| {
+            [code::place_code(Place::of(parameter)), descriptor.number()]
+        })
 }
 
 fn chops(sink: &mut dyn Sink, chops: &Chops) {

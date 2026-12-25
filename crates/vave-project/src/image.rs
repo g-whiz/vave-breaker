@@ -4,7 +4,7 @@ use vave_mod::Patch;
 
 use crate::{
     Catalogue, FORMAT_VERSION, LoadError, LoadFault, Project, ProjectName, ProjectSlot,
-    counts::{BODY_BYTES, BODY_START, CONFIRMATION_START, PLACE_BYTES},
+    counts::{BODY_START, CONFIRMATION_START, PLACE_BYTES},
     crc::Crc,
     header::Header,
     read::{self, Check, Transfer},
@@ -184,10 +184,7 @@ pub fn write_copy(
     sequence: NonZeroU32,
     place: &mut [u8; PLACE_BYTES],
 ) -> bool {
-    let Some(length) = u16::try_from(write::length(project))
-        .ok()
-        .filter(|length| usize::from(*length) <= BODY_BYTES)
-    else {
+    let Some(length) = write::stored_length(project) else {
         return false;
     };
     place.fill(0xff);

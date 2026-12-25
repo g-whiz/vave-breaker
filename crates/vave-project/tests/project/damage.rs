@@ -1,4 +1,4 @@
-use vave_project::{LoadFault, StoredCopy};
+use vave_project::{LoadError, LoadFault, StoredCopy};
 
 use crate::{
     compare::assert_same,
@@ -88,7 +88,7 @@ fn section_ends(body: &[u8]) -> Vec<usize> {
 /// Checks that a body with only some of its bytes loads if whole sections are left, and is
 /// refused otherwise.
 fn check_truncation(name: &str, file: &Bytes, length: usize) {
-    let fault = load_over(&SMALL, &truncate(file, length)).map_err(|error| error.fault());
+    let fault = load_over(&SMALL, &truncate(file, length)).map_err(LoadError::fault);
     let expected = match length {
         0 => Err(LoadFault::MissingSection),
         _ if section_ends(body_of(file)).contains(&length) => Ok(()),

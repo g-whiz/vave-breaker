@@ -1,14 +1,11 @@
-use vave_engine::chops::{Chop, Chops};
+use vave_engine::chops::Chops;
 use vave_mod::{Descriptor, ModuleDescriptor, Norm, Patch, PatchChange, PatchError, Place};
 use vave_seq::{
     Changed, Edit, EditError, History, HistoryError, Key, LaunchQuantization, Mode, OTHER_BYTES,
     Other, Song, TRACKS, Tempo, TrackIndex,
 };
 
-use crate::{
-    SharedPlace,
-    counts::{NAME_BYTES, SHARED_PARAMETERS, SHARED_PLACES},
-};
+use crate::counts::{NAME_BYTES, SHARED_PARAMETERS, SHARED_PLACES};
 
 /// The reason why a text is not a name.
 #[non_exhaustive]
@@ -527,17 +524,6 @@ impl Project {
 
     pub(crate) const fn patch_mut(&mut self, track: u8) -> &mut Patch {
         of_track(&mut self.patches, track)
-    }
-
-    pub(crate) fn set_chop(&mut self, track: u8, number: u8, chop: Chop) {
-        let chops = of_track(&mut self.chops, track);
-        let _is_set = chops.set(number, Some(chop)).is_ok();
-    }
-
-    pub(crate) fn set_shared(&mut self, place: SharedPlace, module: SharedModule) {
-        if let Some(entry) = self.shared.get_mut(usize::from(place.number())) {
-            *entry = module;
-        }
     }
 
     /// Gives every patch the seed that follows from that of the project.
