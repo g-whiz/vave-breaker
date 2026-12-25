@@ -16,6 +16,10 @@ use crate::{Digest, Event, Memory, bits, load::Stage, random::Random};
 
 const BLOCKS: usize = 24;
 
+/// The setting of each parameter of an insert at rest, at which an equalizer changes the
+/// signal.
+const AT_REST: Norm = Norm::saturating(3 << 13);
+
 /// The blocks at which every slot changes its module at once, and to which one.
 const CHANGES: [(usize, [Option<&ModuleDescriptor>; INSERTS]); 6] = [
     (0, [Some(&DISTORTION), Some(&FILTER), Some(&DISTORTION)]),
@@ -47,7 +51,82 @@ impl State {
     }
 }
 
-pub(super) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+/// What the first slot holds in a kernel, while the others are empty.
+pub(super) struct Single {
+    module: Option<&'static ModuleDescriptor>,
+    /// Whether every parameter that a modulator can move moves.
+    moves: bool,
+    /// The largest sample.
+    level: f32,
+}
+
+impl Single {
+    const fn moving(module: &'static ModuleDescriptor) -> Self {
+        Self {
+            module: Some(module),
+            ..NONE
+        }
+    }
+}
+
+pub(super) const NONE: Single = Single {
+    module: None,
+    moves: true,
+    level: 1.0,
+};
+
+pub(super) const ONE_FILTER: Single = Single::moving(&FILTER);
+
+/// The signal is quiet, because a distortion takes longer for one that hardly changes.
+pub(super) const ONE_DISTORTION: Single = Single {
+    level: 0.001,
+    ..Single::moving(&DISTORTION)
+};
+
+pub(super) const ONE_EQ_AT_REST: Single = Single {
+    moves: false,
+    ..ONE_EQ
+};
+
+pub(super) const ONE_EQ: Single = Single::moving(&EQ);
+pub(super) const ONE_COMPRESSOR: Single = Single::moving(&COMPRESSOR);
+pub(super) const ONE_GATE: Single = Single::moving(&GATE);
+pub(super) const ONE_RING_MODULATOR: Single = Single::moving(&RING_MODULATOR);
+
+/// Reports two blocks of one insert, after the block in which it enters the slot.
+pub(super) fn run_single(memory: &mut Memory, single: &Single, emit: &mut dyn FnMut(Event)) {
+    let state = start(memory);
+    load(&mut state.modulation, [single.module, None, None]);
+    if !single.moves {
+        for index in ConnectionIndex::all() {
+            change(&mut state.modulation, &PatchChange::Connection(index, None));
+        }
+        let places = InsertIndex::all().map(Place::Insert).take(1);
+        for (place, number) in places.flat_map(|place| (1..=10).map(move |number| (place, number)))
+        {
+            if let Some(target) = state.modulation.patch().parameter(place, number) {
+                change(&mut state.modulation, &PatchChange::Base(target, AT_REST));
+            }
+        }
+    }
+    let mut random = Random::new();
+    for block in 0..3 {
+        for (left, right) in state.left.iter_mut().zip(&mut state.right) {
+            (*left, *right) = (
+                single.level * random.sample(),
+                single.level * random.sample(),
+            );
+        }
+        if block == 0 {
+            process(state, &mut |_| {});
+        } else {
+            process(state, emit);
+        }
+    }
+}
+
+/// Returns empty slots, and a modulation whose slots all hold LFOs of the track.
+fn start(memory: &mut Memory) -> &mut State {
     let state: &mut State = memory.start().state;
     for (slot, index) in state.slots.iter_mut().zip(InsertIndex::all()) {
         *slot = Some(InsertSlot::new(index));
@@ -56,6 +135,11 @@ pub(super) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
     for slot in SlotIndex::all() {
         change(&mut state.modulation, &PatchChange::Slot(slot, Some(lfo)));
     }
+    state
+}
+
+pub(super) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+    let state = start(memory);
     let mut random = Random::new();
     for block in 0..BLOCKS {
         for (start, modules) in &CHANGES {

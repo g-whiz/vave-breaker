@@ -177,12 +177,51 @@ pub const RING_DOWN_LATER: Cycles = Cycles::thousands(3);
 /// A kit in which no hit sounds.
 pub const KIT: Cycles = Cycles::thousands(6);
 
-/// The three inserts and the channel of a track, from the kernels `load-track-synthesizer`
-/// and `mixer`.
-pub const INSERTS_AND_CHANNEL: Cycles = Cycles::thousands(62);
+/// What a slot holds.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InsertKind {
+    /// A filter.
+    Filter,
+    /// A distortion.
+    Distortion,
+    /// An equalizer whose bands rest.
+    EqAtRest,
+    /// An equalizer of which any band moves.
+    Eq,
+    /// A compressor.
+    Compressor,
+    /// A gate.
+    Gate,
+    /// A ring modulator.
+    RingModulator,
+}
+
+impl InsertKind {
+    /// Returns what an insert of this kind costs in a slot, without its modulation.
+    ///
+    /// The figures come from the kernels `insert-*`. All parameters move, except those of
+    /// [`EqAtRest`](Self::EqAtRest). A distortion gets a quiet signal, which takes the
+    /// longest. While an insert changes, the old and the new one both count.
+    #[must_use]
+    pub const fn cost(self) -> Cycles {
+        Cycles::thousands(match self {
+            Self::Filter => 11,
+            Self::Distortion => 19,
+            Self::EqAtRest => 29,
+            Self::Eq => 42,
+            Self::Compressor | Self::RingModulator => 9,
+            Self::Gate => 6,
+        })
+    }
+}
+
+/// The channel of a track and its three slots without inserts, from the kernels `mixer` and
+/// `insert-none`.
+pub const CHANNEL: Cycles = Cycles::thousands(8);
 
 /// The sum of the tracks, both sends, and the master, from the kernels `mixer` and `load`.
-pub const MIXER: Cycles = Cycles::thousands(225);
+pub const MIXER: Cycles = Cycles::thousands(229);
 
 /// The modulation of a synthesizer track with all connections in use and 4 voices, without
 /// the start of a note, from the kernel `synthesizer`.

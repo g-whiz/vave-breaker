@@ -222,6 +222,7 @@ impl Kernel {
     /// - The kernels of `vave-engine`, each named after a module of that crate: an
     ///   instrument or another part while all its parameters move. A suffix names a
     ///   further setting.
+    /// - `insert-*`: One insert in the first of three slots.
     /// - `song-slowest`, `song-busy`: Four tracks with the whole mixer of `vave-engine`,
     ///   with every voice taken over while everything moves, and with a usual patch for each
     ///   instrument. `-cpu0` and `-cpu1` report the share of each core. A stage stands for a

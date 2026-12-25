@@ -1,7 +1,7 @@
 use vave_emulator_runner::{CostFigure, CostTableError, KernelCycles, compare_cost_table};
 use vave_engine::overload::{
     Cycles,
-    costs::{self, VoiceKind},
+    costs::{self, InsertKind, VoiceKind},
 };
 use vave_kernels::load::Stage;
 
@@ -87,7 +87,10 @@ fn exact() -> Vec<KernelCycles> {
         _ => decision + 4 * notes * note + 2 * sum,
     });
     let plans = [of_plan, of_kits, of_plan];
-    let part = number(costs::INSERTS_AND_CHANNEL) / 4;
+    let empty = 2500;
+    let insert = |name, kind: InsertKind| {
+        one_block(name, &[(Stage::Distortion, empty + number(kind.cost()))])
+    };
     let of_mixer = number(costs::MIXER) / 5;
     vec![
         synthesizer("synthesizer", Synthesizer, costs::SYNTHESIZER_MODULATION),
@@ -120,21 +123,21 @@ fn exact() -> Vec<KernelCycles> {
         one_block(
             "mixer",
             &[
-                (Stage::Channel, 4 * part),
+                (Stage::Channel, 4 * (number(costs::CHANNEL) - empty)),
                 (Stage::Mix, of_mixer),
                 (Stage::Delay, of_mixer),
                 (Stage::Reverb, of_mixer),
                 (Stage::Limiter, of_mixer),
             ],
         ),
-        one_block(
-            "load-track-synthesizer",
-            &[
-                (Stage::Distortion, part),
-                (Stage::Compressor, part),
-                (Stage::Eq, part),
-            ],
-        ),
+        one_block("insert-none", &[(Stage::Distortion, empty)]),
+        insert("insert-filter", InsertKind::Filter),
+        insert("insert-distortion", InsertKind::Distortion),
+        insert("insert-eq-at-rest", InsertKind::EqAtRest),
+        insert("insert-eq", InsertKind::Eq),
+        insert("insert-compressor", InsertKind::Compressor),
+        insert("insert-gate", InsertKind::Gate),
+        insert("insert-ring-modulator", InsertKind::RingModulator),
         one_block(
             "load",
             &[(Stage::MasterEq, of_mixer), (Stage::MasterCompressor, 0)],
@@ -206,7 +209,8 @@ fn each_part_that_costs_more_than_the_table_says_is_too_low() {
         ("kit-plain", Stage::Modulation),
         ("hit-kick-moving", Stage::Drums),
         ("hit-hat-moving", Stage::Drums),
-        ("load-track-synthesizer", Stage::Eq),
+        ("insert-eq", Stage::Distortion),
+        ("insert-gate", Stage::Distortion),
         ("mixer", Stage::Reverb),
         ("voice-plan-quiet", Stage::Modulation),
     ] {

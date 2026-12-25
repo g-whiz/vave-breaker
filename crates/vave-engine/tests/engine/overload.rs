@@ -1,8 +1,9 @@
 use vave_engine::overload::{
     Cycles, NewNote, Sharing, TrackLoad, TrackPlan, VoiceLoad, VoiceState,
     costs::{
-        DECISION, DECISION_NOTE, EXACT_SUM, KIT_RING_DOWN_FIRST, KIT_RING_DOWN_FURTHER,
-        RING_DOWN_FIRST, RING_DOWN_FURTHER, RING_DOWN_LATER, VoiceCost, VoiceKind,
+        CHANNEL, DECISION, DECISION_NOTE, EXACT_SUM, InsertKind, KIT_RING_DOWN_FIRST,
+        KIT_RING_DOWN_FURTHER, RING_DOWN_FIRST, RING_DOWN_FURTHER, RING_DOWN_LATER, VoiceCost,
+        VoiceKind,
     },
     plan,
 };
@@ -35,6 +36,13 @@ fn in_state(age: u32, note: u8, state: VoiceState) -> VoiceLoad {
 
 fn cycles(numbers: impl IntoIterator<Item = Cycles>) -> Cycles {
     numbers.into_iter().fold(NO_CYCLES, Cycles::plus)
+}
+
+/// Returns the cost of the channel and the inserts of a track in the kernels `song-*`.
+fn channel() -> Cycles {
+    use InsertKind::{Distortion, Filter};
+    let inserts = [Distortion, Filter, Distortion].map(InsertKind::cost);
+    inserts.into_iter().fold(CHANNEL, Cycles::plus)
 }
 
 fn ended(plan: TrackPlan) -> Vec<u8> {

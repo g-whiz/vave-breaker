@@ -3,7 +3,7 @@ use core::hint::black_box;
 use vave_engine::overload::{
     Budget, CorePlan, Cycles, NewNote, PressureState, Sharing, TrackLoad, TrackPlan, VoiceLoad,
     VoiceState,
-    costs::{INSERTS_AND_CHANNEL, SYNTHESIZER_MODULATION, VoiceCost, VoiceKind},
+    costs::{CHANNEL, InsertKind, SYNTHESIZER_MODULATION, VoiceCost, VoiceKind},
     plan,
 };
 use vave_mod::{VOICES, VoiceIndex};
@@ -40,7 +40,16 @@ fn run_with(limit: Cycles, emit: &mut dyn FnMut(Event)) {
     let Some(notes) = black_box(notes(kind)) else {
         return;
     };
-    let fixed = INSERTS_AND_CHANNEL.plus(SYNTHESIZER_MODULATION);
+    let inserts = [
+        InsertKind::Distortion,
+        InsertKind::Filter,
+        InsertKind::Distortion,
+    ];
+    let fixed = inserts
+        .map(InsertKind::cost)
+        .into_iter()
+        .fold(CHANNEL, Cycles::plus);
+    let fixed = fixed.plus(SYNTHESIZER_MODULATION);
     for sharing in SHARINGS {
         for count in COUNTS {
             let notes = notes.get(..count).unwrap_or(&[]);

@@ -3,15 +3,14 @@ use std::collections::HashSet;
 use vave_engine::overload::{
     Budget, Cycles, NewNote, Pressure, Sharing, TrackLoad, VoiceLoad, VoiceState,
     costs::{
-        INSERTS_AND_CHANNEL, KIT, KIT_MODULATION, MIXER, PLAIN_KIT_MODULATION,
-        PLAIN_SAMPLER_MODULATION, PLAIN_SYNTHESIZER_MODULATION, SAMPLER_MODULATION,
-        SYNTHESIZER_MODULATION, VoiceKind,
+        KIT, KIT_MODULATION, MIXER, PLAIN_KIT_MODULATION, PLAIN_SAMPLER_MODULATION,
+        PLAIN_SYNTHESIZER_MODULATION, SAMPLER_MODULATION, SYNTHESIZER_MODULATION, VoiceKind,
     },
     plan,
 };
 use vave_mod::VOICES;
 
-use super::{cycles, ended, just_too_little, new_note, number, skipped};
+use super::{channel, cycles, ended, just_too_little, new_note, number, skipped};
 
 /// A track whose voices all give way to new ones in one block.
 struct Track {
@@ -24,7 +23,7 @@ impl Track {
     fn synthesizer(kind: VoiceKind, modulation: Cycles) -> Self {
         Self {
             sharing: Sharing::Voices(4),
-            fixed: INSERTS_AND_CHANNEL.plus(modulation),
+            fixed: channel().plus(modulation),
             kinds: vec![kind; VOICES],
         }
     }
@@ -32,7 +31,7 @@ impl Track {
     fn sampler(kind: VoiceKind, modulation: Cycles) -> Self {
         Self {
             sharing: Sharing::Single,
-            fixed: INSERTS_AND_CHANNEL.plus(modulation),
+            fixed: channel().plus(modulation),
             kinds: vec![kind],
         }
     }
@@ -40,7 +39,7 @@ impl Track {
     fn kit(cymbal: VoiceKind, snare: VoiceKind, modulation: Cycles) -> Self {
         Self {
             sharing: Sharing::Hits,
-            fixed: cycles([INSERTS_AND_CHANNEL, KIT, modulation]),
+            fixed: cycles([channel(), KIT, modulation]),
             kinds: vec![cymbal, snare, snare, snare],
         }
     }
@@ -138,7 +137,7 @@ fn the_planned_loads_lose_this_many_voices() {
             "busy",
             [moving_chop, synthesizer()],
             [kit(), synthesizer()],
-            [2, 2, 1],
+            [2, 2, 0],
         ),
         (
             "breaks",

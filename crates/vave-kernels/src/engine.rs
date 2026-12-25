@@ -50,6 +50,46 @@ pub(crate) const KERNELS: &[Kernel] = &[
         (80, 0x6812_d742_7e21_c93e),
     ),
     Kernel::from_state("inserts", inserts::run, (240, 0x3426_f1da_7d93_65a5)),
+    Kernel::from_state(
+        "insert-none",
+        |memory, emit| inserts::run_single(memory, &inserts::NONE, emit),
+        (20, 0xdb0d_8096_967d_55e2),
+    ),
+    Kernel::from_state(
+        "insert-filter",
+        |memory, emit| inserts::run_single(memory, &inserts::ONE_FILTER, emit),
+        (20, 0x1690_533f_7bbb_5992),
+    ),
+    Kernel::from_state(
+        "insert-distortion",
+        |memory, emit| inserts::run_single(memory, &inserts::ONE_DISTORTION, emit),
+        (20, 0x1783_cd03_a489_de0d),
+    ),
+    Kernel::from_state(
+        "insert-eq-at-rest",
+        |memory, emit| inserts::run_single(memory, &inserts::ONE_EQ_AT_REST, emit),
+        (20, 0xa154_07fb_8c3e_1542),
+    ),
+    Kernel::from_state(
+        "insert-eq",
+        |memory, emit| inserts::run_single(memory, &inserts::ONE_EQ, emit),
+        (20, 0x60b1_c1fd_d4f5_cad4),
+    ),
+    Kernel::from_state(
+        "insert-compressor",
+        |memory, emit| inserts::run_single(memory, &inserts::ONE_COMPRESSOR, emit),
+        (20, 0x5684_b923_5b67_e8a3),
+    ),
+    Kernel::from_state(
+        "insert-gate",
+        |memory, emit| inserts::run_single(memory, &inserts::ONE_GATE, emit),
+        (20, 0xdaaa_bda8_e86b_8df9),
+    ),
+    Kernel::from_state(
+        "insert-ring-modulator",
+        |memory, emit| inserts::run_single(memory, &inserts::ONE_RING_MODULATOR, emit),
+        (20, 0x926d_f262_e3c4_97b7),
+    ),
     Kernel::from_state("waveform", waveform::run, (33, 0x512c_b617_817f_5d56)),
     Kernel::from_state("kit-models", kit::run_models, (82, 0x1af6_e9af_bf4f_1dfd)),
     Kernel::from_state("kit-plain", kit::run_plain, (82, 0x4756_4cf5_e6b4_00ba)),
