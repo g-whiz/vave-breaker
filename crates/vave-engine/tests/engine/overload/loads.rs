@@ -143,9 +143,9 @@ fn the_planned_loads_lose_this_many_voices() {
             "breaks",
             [fast_chop, synthesizer()],
             [kit(), kit()],
-            [2, 4, 1],
+            [2, 3, 1],
         ),
-        ("slowest", slow(), [kit(), kit()], [5, 4, 4]),
+        ("slowest", slow(), [kit(), kit()], [5, 3, 4]),
         ("synthesizers", slow(), slow(), [5, 1, 4]),
     ] {
         let lost = [

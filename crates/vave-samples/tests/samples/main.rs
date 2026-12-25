@@ -1,5 +1,7 @@
-//! Integration tests of `vave-samples` with generated signals.
+//! Integration tests of `vave-samples` with generated signals, and of the breaks that it made.
 
+#[cfg(test)]
+mod breaks;
 #[cfg(test)]
 mod encode;
 #[cfg(test)]

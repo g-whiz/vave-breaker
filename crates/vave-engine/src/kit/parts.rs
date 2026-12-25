@@ -11,7 +11,10 @@ use vave_dsp::{
 };
 
 use super::settings::PartValues;
-use crate::{Recording, RecordingError, SampleFormat, TickBuffer, tables::kit::NOISE};
+use crate::{
+    Recording, RecordingError, SampleFormat, TickBuffer, overload::costs::VoiceKind,
+    tables::kit::NOISE,
+};
 
 const TICK: usize = TICK_FRAMES as usize;
 
@@ -264,6 +267,16 @@ impl Parts {
     /// Returns whether the hit lacks the recording that `entry` names.
     pub(super) const fn lacks_recording(&self, entry: u8) -> bool {
         entry != 0 && !self.plays_a_sample()
+    }
+
+    /// Returns what the hit plays now. A recording that is over or missing leaves its tone.
+    pub(super) const fn kind(&self) -> VoiceKind {
+        match self.sample {
+            Sample::Nothing => VoiceKind::Tone,
+            Sample::Noise(_) => VoiceKind::Noise,
+            Sample::ThreeBit(_, _) => VoiceKind::Recording,
+            Sample::FourBit(_, _) => VoiceKind::LargeRecording,
+        }
     }
 
     /// Returns the sum of what the envelopes and the levels give to both parts.

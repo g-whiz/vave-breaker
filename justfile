@@ -9,7 +9,7 @@ default:
 
 # Run every check: prose, shell, the self-tests of the checkers, spelling, TOML formatting, workflows, references to project documents, the tables of the interface, the Rust checks that no target affects, and the Rust checks on the host
 [group('checks')]
-check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test publish-page-self-test flash-gate-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-interface-shapes check-rust check-host
+check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test publish-page-self-test flash-gate-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-breaks check-breaks-self-test check-interface-shapes check-rust check-host
 
 # Check the prose of Markdown files and of Rust documentation comments in the given files, or in every Markdown and Rust file when none are given
 [group('checks')]
@@ -473,6 +473,17 @@ music DIRECTORY:
 [group('host')]
 interface-shapes:
     @scripts/interface-shapes write
+
+# Check that assets/breaks holds only the files of the breaks, compare the breaks, their table, and their licence note with their checksums, and decode every block
+[group('checks')]
+check-breaks:
+    @scripts/check-breaks-files assets/breaks
+    @cargo nextest run ${CI:+--locked} --package vave-samples -E 'test(the_breaks_of_the_firmware)'
+
+# Check with changed copies of assets/breaks that check-breaks rejects any other file and any changed one
+[group('checks')]
+check-breaks-self-test:
+    @scripts/self-test-breaks-files
 
 # Check that crates/vave-ui/src/shapes.rs holds what interface-shapes draws
 [group('checks')]

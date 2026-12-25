@@ -445,6 +445,39 @@ fn a_snare_holds_both_of_its_sines_at_their_levels() {
     assert!((9.0..11.0).contains(&ratio), "{ratio} dB apart");
 }
 
+/// The phase of a sine that nobody hears runs on.
+#[test]
+fn the_second_sine_of_a_snare_comes_back_at_the_place_that_it_would_have_reached() {
+    let Sound::Snare(kind, settings) = SNARE_808.sound else {
+        panic!("the preset is no snare");
+    };
+    let with = |balance| snare::Settings {
+        balance,
+        decay: FallTime::MAX,
+        drive: Amount::MIN,
+        noise: Amount::MIN,
+        ..settings
+    };
+    let half = Amount::new(0.5).unwrap();
+    let play = |settings: [snare::Settings; 2]| {
+        let mut hit = Snare::new(kind, 1, settings[0]);
+        hit.render(&mut [0.0; 9 * TICK]);
+        hit.set(settings[1]);
+        hit.render(&mut [0.0; 60 * TICK]);
+        let mut rest = [0.0; 10 * TICK];
+        hit.render(&mut rest);
+        rest
+    };
+    let [never, back, always] =
+        [[Amount::MIN; 2], [Amount::MIN, half], [half; 2]].map(|balances| play(balances.map(with)));
+    let largest = |other: [f32; 10 * TICK]| {
+        let differences = other.iter().zip(always).map(|(a, b)| (a - b).abs());
+        differences.fold(0.0, f32::max)
+    };
+    assert!(largest(back) < 0.001, "{} apart", largest(back));
+    assert!(largest(never) > 0.1, "{} apart", largest(never));
+}
+
 #[test]
 fn the_loops_hold_the_six_oscillators_and_no_aliases() {
     let (mut pair, mut all) = (vec![0.0; 65_536], vec![0.0; 65_536]);

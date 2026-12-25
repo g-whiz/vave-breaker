@@ -126,13 +126,15 @@ impl VoiceKind {
     /// | --- | --- |
     /// | Synthesizers | A quarter of the kernels `synthesizer` and `synthesizer-plain`, with a quarter of what 4 new notes add to the modulation |
     /// | Chops | The kernel `sampler`, whose chops play at the largest speed and start inside a block of the format, and the kernel `sampler-plain` |
-    /// | Recordings, snares, and cymbals | A quarter of the kernels `kit-recordings` and `kit-recordings-4-bit`, and the kernel `kit-models` with the difference between a snare and a cymbal in a trial of one hit, each with 8 settings of a hit that move |
-    /// | Snares and cymbals of a usual patch | The kernel `kit-plain`, which gives only the sum of 3 snares and a cymbal, with the same difference |
-    /// | Bass drums and claps | The kernels `hit-kick-moving` and `hit-clap-moving`, with what a hit of the kernel `kit-models` takes beside its model, and the start from a trial of one hit |
-    /// | Other hits | A trial of one hit with 8 settings that move, raised by 8%, because it gave up to 8% less than the kernels for the hits above |
+    /// | Other hits without a metal model | A quarter of a trial of 4 equal hits, each with 8 settings that move |
+    /// | Snares and cymbals of a usual patch | The same, less a quarter of what the kernel `kit-plain` takes less than `kit-models` |
+    /// | Bass drums | The start from that trial, and the later blocks from the kernel `hit-kick-moving` with what a snare takes in a kit beside its model |
+    /// | Cymbals | The kernel `kit-models`, less [`KIT`] and 3 snares |
+    /// | Hats | A trial of one hit, with what a cymbal of the kernel `kit-models` takes more than one in the same trial |
     ///
-    /// The hits do not include [`KIT`]. A second hit with a metal model costs less than the
-    /// first one, which the table leaves out.
+    /// The hits do not include [`KIT`]. A single hit costs up to 5 thousand cycles less than
+    /// the table says, because the kit then has no silence to write. A second hit with a metal
+    /// model costs less too, because the oscillators run once.
     #[must_use]
     pub const fn cost(self) -> VoiceCost {
         match self {
@@ -141,16 +143,17 @@ impl VoiceKind {
             Self::Chop => VoiceCost::thousands(48, 36),
             Self::ReplacingChop => VoiceCost::thousands(62, 36),
             Self::PlainChop => VoiceCost::thousands(57, 26),
-            Self::Tone => VoiceCost::thousands(32, 32),
-            Self::Recording => VoiceCost::thousands(40, 39),
-            Self::LargeRecording | Self::Snare => VoiceCost::thousands(38, 37),
-            Self::Noise => VoiceCost::thousands(40, 40),
-            Self::Kick => VoiceCost::thousands(31, 28),
-            Self::Hat => VoiceCost::thousands(35, 32),
-            Self::Cymbal => VoiceCost::thousands(44, 43),
-            Self::Clap => VoiceCost::thousands(27, 25),
-            Self::PlainSnare => VoiceCost::thousands(36, 34),
-            Self::PlainCymbal => VoiceCost::thousands(42, 40),
+            Self::Tone => VoiceCost::thousands(31, 30),
+            Self::Recording => VoiceCost::thousands(38, 38),
+            Self::LargeRecording => VoiceCost::thousands(36, 36),
+            Self::Noise => VoiceCost::thousands(39, 39),
+            Self::Kick => VoiceCost::thousands(29, 28),
+            Self::Snare => VoiceCost::thousands(33, 31),
+            Self::Hat => VoiceCost::thousands(33, 32),
+            Self::Cymbal => VoiceCost::thousands(42, 42),
+            Self::Clap => VoiceCost::thousands(26, 25),
+            Self::PlainSnare => VoiceCost::thousands(31, 29),
+            Self::PlainCymbal => VoiceCost::thousands(41, 40),
         }
     }
 }

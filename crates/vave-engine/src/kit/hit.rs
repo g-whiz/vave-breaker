@@ -14,7 +14,9 @@ use super::{
     parts::Parts,
     settings::{HitParameters, moves_level, number},
 };
-use crate::{Recording, TickBuffer, note::pan_gains, tables::models::Model};
+use crate::{
+    Recording, TickBuffer, note::pan_gains, overload::costs::VoiceKind, tables::models::Model,
+};
 
 /// What a hit needs of its note.
 #[derive(Clone, Copy, Debug)]
@@ -248,6 +250,24 @@ impl Hit {
 
     pub(super) const fn number(&self) -> u8 {
         self.note.hit
+    }
+
+    /// Returns the choke group with which the hit started, or 0 for none.
+    pub(super) const fn group(&self) -> u8 {
+        self.group
+    }
+
+    pub(super) fn kind(&self) -> VoiceKind {
+        match &self.sound {
+            Sound::Parts(parts) => parts.kind(),
+            Sound::Kick(_) => VoiceKind::Kick,
+            Sound::Snare(_) => VoiceKind::Snare,
+            Sound::Metal(_) | Sound::Cowbell(_) => match Model::of(self.entry) {
+                Some(Model::Metal(Kind::ClosedHat | Kind::OpenHat)) => VoiceKind::Hat,
+                _ => VoiceKind::Cymbal,
+            },
+            Sound::Clap(_) => VoiceKind::Clap,
+        }
     }
 
     pub(super) const fn is_metal(&self) -> bool {

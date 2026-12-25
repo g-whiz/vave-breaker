@@ -69,7 +69,7 @@ pub use log2::log2;
 pub use parameter::{Frequency, RangeError};
 pub use ramp::Ramp;
 pub use ring_down::RingDown;
-pub use sine::sine;
+pub use sine::{SteadySine, sine};
 pub use switch::Switch;
 pub use tan::tan;
 
