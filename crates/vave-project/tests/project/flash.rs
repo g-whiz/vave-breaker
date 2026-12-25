@@ -52,6 +52,8 @@ pub(crate) struct RamFlash {
     dead: RefCell<Vec<u8>>,
     /// The places in which each program changes nothing, and whether it reports that.
     read_only: RefCell<Vec<(u8, bool)>>,
+    /// The places in which every erase reports a success and changes nothing.
+    unerasable: RefCell<Vec<u8>>,
     /// The places in which the zeros over a header leave weak bits, although they report a
     /// success and read back as zeros until the next start.
     fading: RefCell<Vec<u8>>,
@@ -83,6 +85,7 @@ impl RamFlash {
             bad: RefCell::default(),
             dead: RefCell::default(),
             read_only: RefCell::default(),
+            unerasable: RefCell::default(),
             fading: RefCell::default(),
             bad_sector: Cell::default(),
             later: RefCell::default(),
@@ -231,6 +234,12 @@ impl ProjectFlash for RamFlash {
             "the header of place {place_number} is valid before its erase"
         );
         self.erased.push(place_number);
+        if self.unerasable.borrow().contains(&place_number) {
+            self.settle();
+            self.writes += 1;
+            self.has_failed_erase[usize::from(place_number)] = true;
+            return Ok(());
+        }
         let is_bad = self.bad.borrow().contains(&place_number)
             || self.bad_sector.get() == Some((place_number, sector.try_into().unwrap()));
         let start = sector * SECTOR_BYTES;
@@ -259,11 +268,6 @@ impl ProjectFlash for RamFlash {
         let is_zeros = bytes == &[0; PAGE_BYTES];
         let is_invalidation = is_zeros && (page == 0 || page == 1 && self.has_failed_erase[number]);
         self.zeroed = (is_zeros && page == 0).then_some(place.number());
-        let is_second = core::mem::replace(&mut self.is_programmed[number][page], true);
-        assert!(
-            !is_second || is_invalidation,
-            "page {page} is programmed twice"
-        );
         self.settle();
         let read_only = self
             .read_only
@@ -279,6 +283,11 @@ impl ProjectFlash for RamFlash {
                 Ok(())
             };
         }
+        let is_second = core::mem::replace(&mut self.is_programmed[number][page], true);
+        assert!(
+            !is_second || is_invalidation,
+            "page {page} is programmed twice"
+        );
         if page > 1 {
             self.body_writes.push(self.writes);
         }
@@ -390,6 +399,11 @@ impl Unit {
     pub(crate) fn ignore_programs(&self, places: Vec<u8>) {
         let places = places.into_iter().map(|place| (place, false)).collect();
         self.flash().read_only.replace(places);
+    }
+
+    /// Lets each erase in these places report a success and change nothing.
+    pub(crate) fn ignore_erases(&self, places: Vec<u8>) {
+        self.flash().unerasable.replace(places);
     }
 
     /// Lets the zeros over a header in these places hold only until the next start.

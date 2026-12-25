@@ -140,7 +140,7 @@ impl<F: ProjectFlash> Store<F> {
         Some(Delete(Writer {
             store: self,
             replace,
-            header: Header::new(slot, 0, (0, Crc::of(&[])), &ProjectName::EMPTY),
+            header: Header::new(slot, 0, (0, 0), &ProjectName::EMPTY),
             project: None,
             stage: Stage::Clean(Cleaning::START),
             encoding: Encoding::START,
@@ -280,6 +280,16 @@ enum Next {
     EraseCopies(Erasing),
 }
 
+/// The page that zeros make invalid next.
+#[derive(Clone, Copy, Debug)]
+enum Zeros {
+    Header,
+    Confirmation {
+        /// Whether the zeros did not reach the header.
+        keeps_header: bool,
+    },
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Stage {
     /// Checks the project before anything is written.
@@ -293,26 +303,24 @@ enum Stage {
     CheckHeader(FlashPlace),
     Confirmation(FlashPlace),
     CheckConfirmation(FlashPlace),
-    /// Programs zeros over the header, and then over the confirmation, after an erase
-    /// that failed.
-    Invalidate {
-        place: FlashPlace,
-        is_second: bool,
-        has_failed: bool,
-        next: Next,
-    },
+    /// Programs zeros after an erase that failed.
+    Invalidate(FlashPlace, Zeros, Next),
     EraseCopies(Erasing),
     Ended(Result<(), Stop>),
 }
 
 const ZEROS: [u8; PAGE_BYTES] = [0; PAGE_BYTES];
 
+/// A page after an erase.
+const BLANK: [u8; PAGE_BYTES] = [0xff; PAGE_BYTES];
+
 /// Writes a copy of a project, or a deletion mark without one.
 #[derive(Debug)]
 struct Writer<'a, F> {
     store: &'a mut Store<F>,
     replace: Option<DamagedCopy>,
-    /// The header of the new copy. Its sequence number follows with the place.
+    /// The header of the new copy. Its sequence number and the CRC of the body follow with
+    /// the place.
     header: Header,
     project: Option<&'a Project>,
     stage: Stage,
@@ -345,19 +353,7 @@ impl<F: ProjectFlash> Writer<'_, F> {
     /// Does the work of a stage and returns the next one.
     fn advance(&mut self, check: &mut CheckBody<'_>) -> Result<Stage, Stop> {
         match self.stage {
-            Stage::Check => {
-                if let Some(project) = self.project {
-                    let source = &mut |start: usize, part: &mut [u8]| {
-                        let length = self.header.length.into();
-                        self.encoding.read(project, length, (start, part));
-                    };
-                    if !check(&mut self.reading, source).map_err(Stop::Refused)? {
-                        return Ok(Stage::Check);
-                    }
-                    self.header.body_crc = self.encoding.crc.value();
-                }
-                Ok(Stage::Clean(Cleaning::START))
-            }
+            Stage::Check => self.check_project(check),
             Stage::Clean(cleaning) => self.clean(cleaning),
             Stage::Erase(place, sector) => {
                 if self.store.flash.erase(place, sector).is_err() {
@@ -365,39 +361,8 @@ impl<F: ProjectFlash> Writer<'_, F> {
                 }
                 Ok(self.after_sector(place, sector))
             }
-            Stage::Body(place, page) => {
-                let mut bytes = [0xff; PAGE_BYTES];
-                let before = (usize::from(page.number()) * PAGE_BYTES).saturating_sub(BODY_START);
-                if let Some(project) = self.project {
-                    write::write_part(project, &mut self.encoding.cursor, before, &mut bytes);
-                }
-                if self.store.flash.program(place, page, &bytes).is_err() {
-                    return Err(self.fail(place, Stop::Flash));
-                }
-                let next = PageIndex::new(page.number() + 1).ok();
-                let next = next.filter(|next| usize::from(next.number()) * PAGE_BYTES < self.end());
-                if let Some(next) = next {
-                    return Ok(Stage::Body(place, next));
-                }
-                self.reading = Reading::new(self.header.length.into());
-                Ok(Stage::CheckBody(place))
-            }
-            Stage::CheckBody(place) => {
-                let body = self.store.flash.bytes(place).get(BODY_START..self.end());
-                let body = body.unwrap_or_default();
-                if self.reading.is_at_start() && Crc::of(body) != self.header.body_crc {
-                    return Err(self.fail(place, Stop::Verify));
-                }
-                let is_checked = check(&mut self.reading, &mut read::stored(body));
-                match is_checked {
-                    Ok(true) => Ok(Stage::Header(place)),
-                    Ok(false) => Ok(Stage::CheckBody(place)),
-                    Err(_) if Crc::of(body) != self.header.body_crc => {
-                        Err(self.fail(place, Stop::Verify))
-                    }
-                    Err(error) => Err(Stop::Refused(error)),
-                }
-            }
+            Stage::Body(place, page) => self.program_body(place, page),
+            Stage::CheckBody(place) => self.check_body(place, check),
             Stage::Header(place) => {
                 let page = self.header.page();
                 self.program(place, PageIndex::HEADER, &page)?;
@@ -418,19 +383,60 @@ impl<F: ProjectFlash> Writer<'_, F> {
                 self.compare(place, PageIndex::CONFIRMATION, &page)?;
                 self.store.rescan();
                 if !self.store.has_sound_copy(place) {
-                    return Err(self.fail(place, Stop::Verify));
+                    return Err(self.fail_after_rescan(place, Stop::Verify));
                 }
                 self.store.finished = Some(place);
                 Ok(Stage::Ended(Ok(())))
             }
-            Stage::Invalidate {
-                place,
-                is_second,
-                has_failed,
-                next,
-            } => self.invalidate(place, (is_second, has_failed), next),
+            Stage::Invalidate(place, zeros, next) => self.invalidate(place, zeros, next),
             Stage::EraseCopies(erasing) => Ok(self.erase_copies(erasing)),
             Stage::Ended(result) => Ok(Stage::Ended(result)),
+        }
+    }
+
+    /// Checks a part of the project, before anything is written.
+    fn check_project(&mut self, check: &mut CheckBody<'_>) -> Result<Stage, Stop> {
+        if let Some(project) = self.project {
+            let source = &mut |start: usize, part: &mut [u8]| {
+                let length = self.header.length.into();
+                self.encoding.read(project, length, (start, part));
+            };
+            if !check(&mut self.reading, source).map_err(Stop::Refused)? {
+                return Ok(Stage::Check);
+            }
+        }
+        Ok(Stage::Clean(Cleaning::START))
+    }
+
+    fn program_body(&mut self, place: FlashPlace, page: PageIndex) -> Result<Stage, Stop> {
+        let mut bytes = BLANK;
+        let before = (usize::from(page.number()) * PAGE_BYTES).saturating_sub(BODY_START);
+        if let Some(project) = self.project {
+            write::write_part(project, &mut self.encoding.cursor, before, &mut bytes);
+        }
+        self.program(place, page, &bytes)?;
+        let next = PageIndex::new(page.number() + 1).ok();
+        let next = next.filter(|next| usize::from(next.number()) * PAGE_BYTES < self.end());
+        if let Some(next) = next {
+            return Ok(Stage::Body(place, next));
+        }
+        self.reading = Reading::new(self.header.length.into());
+        Ok(Stage::CheckBody(place))
+    }
+
+    /// Checks a part of the body in flash.
+    fn check_body(&mut self, place: FlashPlace, check: &mut CheckBody<'_>) -> Result<Stage, Stop> {
+        let body = self.store.flash.bytes(place).get(BODY_START..self.end());
+        let body = body.unwrap_or_default();
+        if self.reading.is_at_start() && Crc::of(body) != self.header.body_crc {
+            return Err(self.fail(place, Stop::Verify));
+        }
+        let is_checked = check(&mut self.reading, &mut read::stored(body));
+        match is_checked {
+            Ok(true) => Ok(Stage::Header(place)),
+            Ok(false) => Ok(Stage::CheckBody(place)),
+            Err(_) if Crc::of(body) != self.header.body_crc => Err(self.fail(place, Stop::Verify)),
+            Err(error) => Err(Stop::Refused(error)),
         }
     }
 
@@ -463,7 +469,7 @@ impl<F: ProjectFlash> Writer<'_, F> {
         if self.project.is_none() && self.store.has_failed(place) {
             return Err(Stop::NoGoodPlace);
         }
-        self.header = self.header.with_sequence(sequence);
+        self.header = self.header.completed(sequence, self.encoding.crc.value());
         Ok(self.erase_first(place, Next::Copy))
     }
 
@@ -485,19 +491,18 @@ impl<F: ProjectFlash> Writer<'_, F> {
             .flash
             .program(place, PageIndex::HEADER, &ZEROS)
             .is_ok();
-        let is_erased = self.store.flash.erase(place, SectorIndex::FIRST).is_ok();
+        let is_reported = self.store.flash.erase(place, SectorIndex::FIRST).is_ok();
+        let is_blank = [PageIndex::HEADER, PageIndex::CONFIRMATION]
+            .iter()
+            .all(|page| holds(&self.store.flash, place, *page, &BLANK));
+        let is_erased = is_reported && is_blank;
         self.store.rescan();
         if !is_erased {
             self.store.fail(place);
             if let Next::Clean(cleaning) = &mut next {
                 cleaning.has_failed = true;
             }
-            return Stage::Invalidate {
-                place,
-                is_second: false,
-                has_failed: false,
-                next,
-            };
+            return Stage::Invalidate(place, Zeros::Header, next);
         }
         self.store.end_erase(place);
         match next {
@@ -548,10 +553,16 @@ impl<F: ProjectFlash> Writer<'_, F> {
         }
     }
 
-    /// Remembers that a place has failed, and returns what to tell the user.
+    /// Reads the flash again, remembers that a place has failed, and returns what to tell
+    /// the user.
     fn fail(&mut self, place: FlashPlace, stop: Stop) -> Stop {
-        self.store.fail(place);
         self.store.rescan();
+        self.fail_after_rescan(place, stop)
+    }
+
+    /// Does the same when the store has read the flash since the last write.
+    fn fail_after_rescan(&mut self, place: FlashPlace, stop: Stop) -> Stop {
+        self.store.fail(place);
         if self.store.has_no_good_place(self.header.slot, self.replace) {
             Stop::NoGoodPlace
         } else {
@@ -559,28 +570,20 @@ impl<F: ProjectFlash> Writer<'_, F> {
         }
     }
 
-    fn invalidate(
-        &mut self,
-        place: FlashPlace,
-        (is_second, first_failed): (bool, bool),
-        next: Next,
-    ) -> Result<Stage, Stop> {
-        let page = if is_second {
-            PageIndex::CONFIRMATION
-        } else {
-            PageIndex::HEADER
+    fn invalidate(&mut self, place: FlashPlace, zeros: Zeros, next: Next) -> Result<Stage, Stop> {
+        let page = match zeros {
+            Zeros::Header => PageIndex::HEADER,
+            Zeros::Confirmation { .. } => PageIndex::CONFIRMATION,
         };
         let is_written = self.store.flash.program(place, page, &ZEROS).is_ok();
-        let has_failed =
-            first_failed || !is_written || !holds(&self.store.flash, place, page, &ZEROS);
-        if !is_second {
-            return Ok(Stage::Invalidate {
-                place,
-                is_second: true,
-                has_failed,
-                next,
-            });
-        }
+        let keeps_page = !is_written || !holds(&self.store.flash, place, page, &ZEROS);
+        let Zeros::Confirmation { keeps_header } = zeros else {
+            let zeros = Zeros::Confirmation {
+                keeps_header: keeps_page,
+            };
+            return Ok(Stage::Invalidate(place, zeros, next));
+        };
+        let has_failed = keeps_header || keeps_page;
         if !has_failed {
             self.store.end_erase(place);
         }
@@ -591,13 +594,13 @@ impl<F: ProjectFlash> Writer<'_, F> {
                 erasing.has_failed |= has_failed;
                 Ok(Stage::EraseCopies(erasing))
             }
-            Next::Copy => Err(self.fail(place, Stop::Flash)),
+            Next::Copy => Err(self.fail_after_rescan(place, Stop::Flash)),
         }
     }
 
-    /// Goes on with erasing after no mark could be written.
+    /// Goes on with erasing after no mark could be written. The store has read the flash
+    /// since the last write.
     fn start_erasing(&mut self) {
-        self.store.rescan();
         let slot = self.header.slot;
         self.stage = Stage::EraseCopies(Erasing {
             places: self.store.places_to_erase(slot, self.replace),

@@ -404,7 +404,7 @@ Two project slots can have a kept copy at the same time. The error then stands f
 
 After that, `Save::step` does one step per call:
 
-1. Program the header page of the place with zeros, and in the same call erase sector 0, which holds the old header and its confirmation.
+1. Program the header page of the place with zeros, and in the same call erase sector 0, which holds the old header and its confirmation. Read both pages back.
 2. Erase the other sectors that the new copy needs, in ascending order.
 3. Program the pages of the body, in ascending order from byte 512.
 4. Read the body back from flash. Compare its CRC with that of the first check, and run the check of Section 6 on it again. This takes several calls. If the check refuses the body, compare the CRC once more: with another CRC, the flash has changed, and the save ends with `Verify` and not with `Refused`. Here and in step 8, `NoGoodPlace` takes the place of `Verify` if every free place has now failed.
@@ -435,7 +435,7 @@ These rules protect the copies against weak bits:
 
 - A sector is always erased before it is programmed, even when it reads as blank.
 - Before every erase of sector 0, the store programs the header page of the place with zeros. An erase that is cut or fails can then not leave the old copy valid at some starts and invalid at others. The erase follows even if the zeros report an error, and in the same call of `step`. If a save could be dropped in between, zeros that do not hold would leave a weak header, and a single power cut before that could then lose a project.
-- After an erase of sector 0 that reports an error, the store programs the header page and the confirmation page of that place with zeros, one per call, and reads them back. The place counts as failed even if the zeros succeed. A save that fails in step 1 ends only after the zeros. If both the first zeros and these fail, the old copy may still come back.
+- After an erase of sector 0 that reports an error, or that leaves the header page or the confirmation page not blank, the store programs the header page and the confirmation page of that place with zeros, one per call, and reads them back. The place counts as failed even if the zeros succeed. A save that fails in step 1 ends only after the zeros. If both the first zeros and these fail, the old copy may still come back.
 - Apart from these zeros, a page is programmed at most once after an erase.
 - The old copy is not erased after a save. It stays until another save needs its place, and until then it can replace a new copy that turns out to be damaged.
 - Older copies of a project slot are erased before newer ones, except in failed places. Otherwise a newer copy with a weak confirmation could lose to a copy that is older than the one it replaced.
@@ -586,7 +586,7 @@ An erase that fails does not end the deletion, because the zeros of Section 7.2 
 - If it held an older copy of the same project, the deletion stops before it erases the newest one. Otherwise the older version could take its place, now or at a later start. The project is still there in its newest version, and its place stays in use.
 - In all other cases, the deletion erases the newest copy too. The place becomes free, unless it is a bad place itself, so the other projects can be saved again.
 
-The store remembers for each place the project slot and the sequence number of a copy that an erase has not removed, because a copy whose header reads as invalid after a failed erase can still come back. The note stays until an erase of the place succeeds or zeros in it can be read back. Every deletion until the next start uses it, also after one that was dropped, so a second attempt stops with `NotErased` before it erases the newest version, too. A failed erase by a save leaves the same note.
+The store remembers for each place the project slot and the sequence number of a copy that an erase has not removed, because a copy whose header reads as invalid after a failed erase can still come back. The note stays until an erase of the place succeeds, with both pages read back as blank, or zeros in it can be read back. Every deletion until the next start uses it, also after one that was dropped, so a second attempt stops with `NotErased` before it erases the newest version, too. A failed erase by a save leaves the same note.
 
 If a place that has not failed becomes free, for example after the deletion of another project, the next attempt writes a mark there and ends with `Done`. The mark is newer than the old copy, because its number is above all that the store can read or has a note about. The same is true for a new save in the slot.
 
@@ -642,7 +642,7 @@ Both data sheets give a page of 256 bytes. Their times are typical and maximum v
 
 The erase time used here is above both typical values, below the maximum of the P25Q80H, and above that of the UC25HQ80. The page time lies within the range of both chips. With the largest values of the table, 20 and 3 ms, the largest project takes 257 ms without the cleaning, and the longest call 23 ms (calculated). Question 5 in Section 12 asks whether the data sheets fit the chips of the FM-1.
 
-Encoding, checking, and calculating the CRCs take additional time, an estimated 0.10 s for the largest project (Section 9). The encoder and both checks go on from step to step (Section 7.2), so the longest call computes for an estimated 4.6 ms, or about 7.5 ms after a write that failed (Section 9). Reading the states of all places takes 3.8 ms when each place holds the largest project. A test on the unit measures the whole save and its longest step in M5.
+Encoding, checking, and calculating the CRCs take additional time, an estimated 0.10 s for the largest project (Section 9). The encoder and both checks go on from step to step (Section 7.2), so the longest call computes for an estimated 4.6 ms (Section 9). Reading the states of all places takes 3.8 ms when each place holds the largest project. A test on the unit measures the whole save and its longest step in M5.
 
 ### 7.8. List of Projects
 
@@ -811,27 +811,27 @@ Saving and loading run on the main stack, which Section 7.1 of `docs/design/arch
 
 The check before a save runs the encoder inside the decoder, so both of their buffers are on the stack at once, 2,048 bytes. In step 4, the decoder reads from flash and needs only its own. The encoder sorts the notes with a heap. The sort of `core` calls itself, so its need for stack would depend on the notes.
 
-The kernels `store-usual` and `store-largest` save, check, and load a project of `CATALOGUE` with a `Store` whose flash is in RAM. `just device-cost` ran them in the emulator on 2026-12-24, with the firmware profile. It gave these figures, of which the cycles are the calibrated estimate (Section 5.5 of `docs/design/benchmark.md`):
+The kernels `store-usual` and `store-largest` save, check, and load a project of `CATALOGUE` with a `Store` whose flash is in RAM. `just device-cost` ran them in the emulator on 2026-12-25, with the firmware profile. It gave these figures, of which the cycles are the calibrated estimate (Section 5.5 of `docs/design/benchmark.md`):
 
 | Function | Stack in bytes | Usual project, in cycles | Largest project, in cycles |
 | --- | --- | --- | --- |
-| `Store::scan` | 856 | 339,039 | 1,208,030 |
-| `Store::save`, before a write | 2,504 | 543,002 | 1,920,086 |
-| `Store::save`, which returns `AlreadySaved` | 2,504 | 1,759,377 | 6,992,457 |
-| `Save::step`, the longest call | 3,808 | 433,196 | 1,472,861 |
-| `Save::step`, all calls | 3,808 | 7,099,933 | 29,099,038 |
-| `Store::check` | 1,484 | 657,287 | 2,283,783 |
-| `Store::load`, with its check | 1,720 | 1,554,794 | 5,954,081 |
+| `Store::scan` | 856 | 337,986 | 1,206,507 |
+| `Store::save`, before a write | 2,496 | 547,384 | 1,906,203 |
+| `Store::save`, which returns `AlreadySaved` | 2,496 | 1,769,199 | 6,921,407 |
+| `Save::step`, the longest call | 3,804 | 445,108 | 1,470,772 |
+| `Save::step`, all calls | 3,804 | 7,237,284 | 29,049,886 |
+| `Store::check` | 1,492 | 709,429 | 2,386,841 |
+| `Store::load`, with its check | 2,184 | 1,659,965 | 6,167,253 |
 | `Store::delete` | 2,000 | | |
-| `Delete::step` | 2,380 | | |
+| `Delete::step` | 2,372 | | |
 
-- The largest project had 12,655 bytes when this was measured, 18 more than `Catalogue::new` calculates now (Section 4). The usual one is the typical project of Section 4 with a synthesizer in place of the drum kit, and its body took 3,208 bytes then, 10 more than now. With the kit, one record grows by 206 bytes. The other 4 places hold copies of the same size, so every reading of the states takes as long as it can.
-- At 320 MHz, a load takes 4.9 ms for the usual project and 18.6 ms for the largest one (calculated). A whole save takes 24 and 97 ms, and its longest step 1.4 and 4.6 ms, without the time of the flash.
-- After a write that failed, a step reads the states of all places twice. With the usual project, the longest such step of a save takes 2.0 ms, and that of a deletion 2.4 ms (estimated from `store-faults`). When each place holds the largest project, two readings take about 7.5 ms (calculated), which is then the longest step.
-- The longest call for the largest project is the `Store::save` that returns `AlreadySaved`, with 21.9 ms. It writes nothing and compares the whole project with flash.
+- The largest project has the size that `Catalogue::new` calculates (Section 4). The usual one is the typical project of Section 4 with a synthesizer in place of the drum kit, and its body takes 3,198 bytes. With the kit, one record grows by 206 bytes. The other 4 places hold copies of the same size, so every reading of the states takes as long as it can.
+- At 320 MHz, a load takes 5.2 ms for the usual project and 19.3 ms for the largest one (calculated). A whole save takes 24 and 97 ms, and its longest step 1.4 and 4.6 ms, without the time of the flash.
+- No step reads the states of all places more than once, also after a write that failed. With the usual project, the longest step of a save with faults takes 1.4 ms, and that of a deletion 1.7 ms (estimated from `store-faults`). When each place holds the largest project, one reading takes 3.8 ms.
+- The longest call for the largest project is the `Store::save` that returns `AlreadySaved`, with 21.6 ms. It writes nothing and compares the whole project with flash.
 - The cycles leave out the misses of the caches, for code and for the bytes in flash, so the unit is slower.
-- The stack counts from the caller down, with everything that the function calls, and is the largest value of three kernels. The third one, `store-faults`, runs saves, deletions, checks, and loads while erases or programs fail, a page gets a wrong bit, copies are damaged, or the flash changes during a load. None of these paths goes deeper than the others, except that a failed deletion needs the 2,380 bytes of the table.
-- The stack stays within the 6,308 bytes that Section 11.1 of `docs/design/engine.md` leaves for the screen, the controls, and saving. No function of this crate has a frame above 2 KiB. The largest ones are the encoder with 1,652 bytes and the decoder with 864 (measured in the linked image).
+- The stack counts from the caller down, with everything that the function calls, and is the largest value of three kernels. The third one, `store-faults`, runs saves, deletions, checks, and loads while erases or programs fail, a page gets a wrong bit, copies are damaged, or the flash changes during a load. None of these paths goes deeper than the others, except that a failed deletion needs the 2,372 bytes of the table.
+- The stack stays within the 6,308 bytes that Section 11.1 of `docs/design/engine.md` leaves for the screen, the controls, and saving. No function of this crate has a frame above 2 KiB. The largest ones are the encoder with 1,644 bytes and the decoder with 868, without the registers that they save (measured in the linked image).
 
 Once the firmware saves projects, `just check-device-stack-depth` also covers the paths that the kernels do not reach (Section 5 of `docs/design/device-toolchain.md`). That check stops at calls through a pointer until they are listed, and the encoder and the decoder have such calls.
 
@@ -917,7 +917,7 @@ The test normalizes the sequence numbers and the order of the project slots, so 
 
 The searches with 4 project slots begin with a stored project in each, so one place is free. The others begin with empty slots.
 
-The searches of the first two rows run in CI, so they cover the present `Save` and `Delete`. The large ones do not run in CI. They ran on 2026-12-24 with the present `Save` and `Delete`, and they have to run again after each change of these two. These are the results:
+The searches of the first two rows run in CI, so they cover the present `Save` and `Delete`. The large ones do not run in CI, and they have to run again after each change to the order of the writes. They ran on 2026-12-24. The changes since then keep the order of the writes: the store reads each erase of sector 0 back, forgets its last completed write only at the next erase, and reads the states of the places once in a step. The rule for the damaged project slot after a completed write is newer too, so only the searches of the first two rows have checked it. These are the results:
 
 | Project slots | Fault | States | Result |
 | --- | --- | --- | --- |

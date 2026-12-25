@@ -231,6 +231,33 @@ fn an_ended_save_writes_nothing_more() {
 }
 
 #[test]
+fn a_deletion_that_changes_nothing_is_not_done() {
+    let mut unit = Unit::new(1);
+    for number in 0..4 {
+        unit.save(number, &named("Old")).unwrap();
+    }
+    unit.ignore_erases(vec![0, 1, 2, 3, 4]);
+    unit.ignore_programs(vec![0, 1, 2, 3, 4]);
+    for _ in 0..2 {
+        assert_eq!(unit.delete(0), Err(DeleteError::NotErased));
+        assert_eq!(unit.load(0).unwrap().name().as_str(), "Old");
+    }
+}
+
+#[test]
+fn an_erase_that_changes_nothing_ends_a_save() {
+    let mut unit = Unit::new(1);
+    for name in ["First", "Second", "Third", "Fourth", "Fifth"] {
+        unit.save(0, &named(name)).unwrap();
+    }
+    unit.ignore_erases(vec![0]);
+    assert_eq!(unit.save(0, &named("Sixth")), Err(SaveError::Flash));
+    assert_eq!(unit.load(0).unwrap().name().as_str(), "Fifth");
+    unit.save(0, &named("Sixth")).unwrap();
+    assert_eq!(unit.load(0).unwrap().name().as_str(), "Sixth");
+}
+
+#[test]
 fn an_ended_deletion_writes_nothing_more() {
     let mut unit = Unit::new(1);
     unit.save(0, &named("A")).unwrap();
@@ -248,7 +275,7 @@ fn an_ended_deletion_writes_nothing_more() {
     assert_eq!(end_deletion(&unit), Err(DeleteError::NotErased));
 }
 
-/// Projects that `Project` can hold and no load takes, each with the fault.
+/// Projects that [`Project`] can hold and no load takes, each with the fault.
 fn refused_projects() -> Vec<(LoadFault, Project)> {
     let mut fixed = named("Refused");
     let insert = Place::Insert(InsertIndex::new(0).unwrap());

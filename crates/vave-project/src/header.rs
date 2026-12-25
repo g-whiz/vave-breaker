@@ -49,9 +49,13 @@ impl Header {
         header
     }
 
-    /// Returns the same header with another sequence number.
-    pub(crate) const fn with_sequence(self, sequence: u32) -> Self {
-        let mut header = Self { sequence, ..self };
+    /// Returns the same header with another sequence number and another CRC of the body.
+    pub(crate) const fn completed(self, sequence: u32, body_crc: u32) -> Self {
+        let mut header = Self {
+            sequence,
+            body_crc,
+            ..self
+        };
         header.crc = Crc::of(&header.covered());
         header
     }
