@@ -1504,8 +1504,8 @@ The table of costs is never lower than the kernels `song-*`, which play the real
 
 | Kernel | By the table, CPU0 | By the kernel, CPU0 | By the table, CPU1 | By the kernel, CPU1 |
 | --- | --- | --- | --- | --- |
-| `song-busy` | 335 | 279 | 640 | 552 |
-| `song-slowest` | 466 | 456 | 769 | 664 |
+| `song-busy` | 335 | 279 | 652 | 572 |
+| `song-slowest` | 466 | 456 | 799 | 705 |
 
 Two entries explain most of the difference on CPU1. `INSERTS_AND_CHANNEL` comes from the hand-made inserts, among them an EQ. `MIXER` includes the EQ and the compressor of the master chain, which the engine does not have yet. The plan can therefore end voices in blocks that would fit by the kernels.
 
@@ -1563,8 +1563,8 @@ These sizes were measured with `size_of` on a target with addresses of 32 bits:
 
 | Type | Bytes |
 | --- | --- |
-| `Engine` | 45,764 |
-| `Track` | 9,968, of the 15,360 that the limits allow without the reserved rows |
+| `Engine` | 46,724 |
+| `Track` | 10,208, of the 15,360 that the limits allow without the reserved rows |
 | `TrackModulation` | 5,732 |
 | `Kit`, `Synthesizer`, `Sampler` | 2,816, 1,532, and 556 |
 | `InsertSlot` | 164 |
@@ -1604,13 +1604,13 @@ The limits leave room for what exists. These depths include every function below
 | `Reverb::process` | 1,428 |
 | `TrackModulation::tick` | 592 |
 | `Synthesizer::render`, with the frame of the kernel `synthesizer`, into which the compiler puts it | 1,548 |
-| `Kit::render`, the deepest that renders | 1,764 |
+| `Kit::render`, the deepest that renders | 2,600, through `Metal::render` |
 | The function of the kernel `synthesizer` that creates a synthesizer | 1,648 |
 | `Instrument::replace`, which starts a new instrument in its place | 1,720 |
 | `ReverbSend::run` | 1,792 |
-| `Track::render`, with the frame of the kernels `song-*`, into which the compiler puts it | 2,956, through `Kit::render`. The path through `Instrument::replace` takes 2,912. |
+| `Track::render`, with the frame of the kernels `song-*`, into which the compiler puts it | 3,816, through `Kit::render`. The path through `Instrument::replace` takes 2,936. |
 
-The largest frames of the engine in these songs are those of `Instrument::replace` with 1,672 bytes, `Kit::render` with 1,488, and `Track::render` with 1,192. All stay below 2 KiB.
+The largest frames of the engine in these songs are those of `Instrument::replace` with 1,672 bytes, `Kit::render` with 2,012, and `Track::render` with 1,216. All stay below 2 KiB, and `Kit::render` by only 36 bytes. A larger model has to come with a smaller frame there.
 
 `vave-dsp-check` uses up to 4,800 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,164 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
 
