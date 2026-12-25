@@ -167,15 +167,15 @@ The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (
 | `Patch` of each track | 4 x 944 | 3,776 |
 | Content of a project, in RAM | | 13,984 |
 | Held, sounding, and waiting notes, effect state, pitches for glide, returned modulation | 4 x (16 x 12 + 16 x 12 + 48 x 24 + 128 + 2 x 4 x 4 + 36 x 4) | 7,360 |
-| The notes of the step that each track reads, and the repeats of sounding notes (Section 4.1) | 4 x (148 + 16 x 24 + 4) | 2,144 |
+| The notes of the step that each track reads, and the repeats of sounding notes (Section 4.1) | 4 x (172 + 16 x 24 + 4) | 2,240 |
 | The note effects at two steps, which the notes of a block share | 4 x 2 x 24 | 192 |
 | The movement that each lane makes, a count of the edits of each clip, and one of the replaced and removed modules of each track | 4 x 8 x 24 + 16 x 2 + 4 x 4 | 816 |
 | Arriving notes, external clock | 32 x 12 + 128 | 512 |
 | Output of a block | Section 3.5 | 3,728 |
 | History for the undo (Section 6.3) | 256 x 16 + 60 | 4,156 |
-| Total in RAM, 32.1 KiB | | 32,892 |
+| Total in RAM, 32.2 KiB | | 32,988 |
 
-The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. Of the 48 KiB for the open project (Section 7.1 of `docs/design/architecture.md`), 15.9 KiB stay free. Names, the chops of a sampler, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
+The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. Of the 48 KiB for the open project (Section 7.1 of `docs/design/architecture.md`), 15.8 KiB stay free. Names, the chops of a sampler, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
 
 These are sizes in RAM and not in flash, where a project is stored in another form. `docs/design/project-format.md` specifies that form, its size, and how a save survives a power cut.
 
@@ -201,7 +201,7 @@ A note with n repeats divides its length into n equal parts, and each part is on
 - The repeats start at the time of the note plus i x length / n, rounded down, for i from 0 to n - 1. They have equal distances, also in a clip that has swung (Section 3.2).
 - Each repeat sounds until the next one starts, and the last one until the end of the note. There is no gap, for any instrument (OD-123): "no gap. gaps either come from an arpegiator's gate param, or from adsr settings". Section 5.4 of `docs/design/engine.md` says how the envelope of the synthesizer starts again with each repeat.
 - With a level that falls, repeat i has 4^(-i / (n - 1)) of the level of the note, and one that rises counts from the other end. The loudest repeat thus has the full level, and the quietest one a quarter of it, whatever n is. The instruments square the level (Section 4.5 of `docs/design/engine.md`), so the quietest repeat has 1/16 of the gain and is 24 dB quieter (calculated). The owner heard 1/8 of the gain and asked for less (OD-122): "not bad. definitely could go a bit quieter". They did not name the quietest level again when they heard it.
-- The steps between are equal in decibels. The owner heard them beside steps that are equal in the level and chose them on 2026-12-25 (OD-122): "The first two rolls sound better." Each repeat then differs as much from the one before it as all others. Steps that are equal in the level would be small at the loud end and large at the quiet one. The result is rounded to the nearest of the 128 steps of the level, and only a note with the level 0 has repeats with the level 0.
+- The steps between are equal in decibels. The owner heard them beside steps that are equal in the level and chose them on 2026-12-25 (OD-122): "The first two rolls sound better." Each repeat then differs as much from the one before it as all others. Steps that are equal in the level would be small at the loud end and large at the quiet one. The share of the level is rounded to 1/256, and its product with the level of the note to the nearest of the 128 steps, and only a note with the level 0 has repeats with the level 0.
 - If two repeats fall on the same pulse, the later one is left out, and so is a repeat at the end of the note. A note of 3 pulses therefore plays at most 3 times.
 - The chance and the condition, also with the fill switch, are decided once, when the note starts, for all of its repeats (OD-121): "chance should skip the note (and thus the whole roll)".
 - All repeats keep the number, the pitch, the pan, and the engine value of the first one. A new key, mode, or tuning applies from the next note on. The random values differ between the repeats, because the note count contains the number of the repeat (Section 3.5).
@@ -298,7 +298,7 @@ Three ways to go back were compared. The RAM is calculated. The cycles come from
 | Changes in several clips | One step | A copy of each clip | One step |
 | Scenes, tunings, and the seed | The same ring | Need a second way | Included |
 
-The crate uses the ring of old values. It gives by far the most steps, and most steps change one or two things. The copy of the song is the simplest, but two steps would take 20 KiB, and only 19.9 KiB would be free without the undo.
+The crate uses the ring of old values. It gives by far the most steps, and most steps change one or two things. The copy of the song is the simplest, but two steps would take 20 KiB, and only 19.8 KiB would be free without the undo.
 
 `History` takes 4,156 bytes and holds 256 entries. The firmware keeps it beside the `Project`, whose methods `edit_song_in`, `undo`, and `redo` take it, and calls `end_step` when a gesture ends. The rules for keys and the pause of 1 s therefore belong to the interface, and the crate knows nothing of them.
 
@@ -326,7 +326,7 @@ A larger ring was compared. The largest gesture that is realistic clears a track
 | More than now | 7.6 KiB | 4.5 KiB, if both forms share one buffer |
 | Effect on the rest | A position no longer fits into a byte | A second kind of entry of variable length, for which undo and redo have to swap a clip with its stored form |
 
-The ring keeps 256 entries. They cover four clips of 63 notes with settings of their own and no lanes, or four of 40 notes with two lanes of 16 steps each. A denser form would take about 28% of the 15.9 KiB that are free, for a gesture that is rare and is now refused instead of half undone.
+The ring keeps 256 entries. They cover four clips of 63 notes with settings of their own and no lanes, or four of 40 notes with two lanes of 16 steps each. A denser form would take about 28% of the 15.8 KiB that are free, for a gesture that is rare and is now refused instead of half undone.
 
 These are the slowest calls, measured as in Section 12. The stack is that of the deepest path from the call, and `next_block` needs 1,360 bytes on its own. The path of `apply` is that of a swing, whichever edit it gets:
 
@@ -497,7 +497,7 @@ impl Sequencer {
 - Hanging notes, in 10,000 random sequences of 1,000 operations, which `just test-host-long` runs, and 100 of them in `just test-host` (keys, MIDI, clip changes, jumps, stops, edits, effect changes): each start has exactly one later end once `release_all` has run, and then no note sounds. Named cases are triads on C and E in one step, 8 notes on one step with chords of 4, a key pressed and released between two blocks, a note shorter than a tick, a source that starts twice without an end, also on two tracks, a 17th held note with latch on, and `release_all` between two arriving notes.
 - Output: after `release_all` and after a second stop, with keys held and the arpeggiator on, 100 later blocks start no note. Full tables and dense clips on all tracks lose no end. A busy track leaves the starts of the others unchanged, and a refused note steals none.
 - Automation: with random edits, launches, and tempos, the engine follows the lanes of the song in each tick, and no lane gets more than two segments in a block. After `reset` and any other command in the same block, each parameter is back at its base value. A `load` in any block, also around a launch and a stop, with the lanes of the clip, those of the next one, or none, leaves the values of the lanes as they are without it.
-- Modulation: a held value changes in the tick of its note, a segment reaches its keyframe to within one tick after a tempo change, and a modulator that restarts with the clip has the same phase after a jump as after playing from the start.
+- Modulation: a held value changes in the tick of its step, also if the note comes earlier or later, a segment reaches its keyframe to within one tick after a tempo change, and a modulator that restarts with the clip has the same phase after a jump as after playing from the start.
 - Phantom step: for each setting and interpolation, every pass gives the same values, and an own value is reached at the end of the clip, both to within one tick. Cases are one automated step, a first automated step after step 1, a jump, and legato into the middle of a segment.
 - Glide: single notes, chords of different sizes with and without strum, an arpeggio, and a ratchet get the pitches of Section 7.4. A change of tuning moves no sounding note.
 - Launches and landings: no note of the old clip whose step lies at or after the launch plays early. A jump moves a waiting launch. After a start, a jump, and a launch with legato, a note whose early time lies before the landing and whose step does not plays once, at the landing. After a stop and a continue between its early time and its step, it does not play again.

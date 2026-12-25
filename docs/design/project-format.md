@@ -674,13 +674,13 @@ The firmware holds a second `Project` in RAM. It loads the next project there be
 | Memory | Bytes |
 | --- | --- |
 | Room for the open project, 48 KiB | 49,152 |
-| Song, patches, and state of `vave-seq`, with 4,156 bytes for the history of the undo | 32,892 |
+| Song, patches, and state of `vave-seq`, with 4,156 bytes for the history of the undo | 32,988 |
 | Name, settings, chops, and shared modules of the open project | 1,028 |
 | Scratch `Patch` of a check | 944 |
 | Second `Project` | 15,060 |
-| Missing, without the state of the screen | 772 |
+| Missing, without the state of the screen | 868 |
 
-The sizes are calculated for the device. The second `Project` therefore needs a room of its own, for which Section 7.1 of `docs/design/architecture.md` proposes a row of 15 KiB. The open project then has 14,288 bytes left for the state of the screen. The history belongs to the open project and is emptied by a switch, so it needs no second one.
+The sizes are calculated for the device. The second `Project` therefore needs a room of its own, for which Section 7.1 of `docs/design/architecture.md` proposes a row of 15 KiB. The open project then has 14,192 bytes left for the state of the screen. The history belongs to the open project and is emptied by a switch, so it needs no second one.
 
 1. **Load in steps.** One call of `Store::load` takes an estimated 5 ms of a whole core for the usual project and 19 ms for the largest one (Section 9), and a block lasts 2.9 ms. The main loop therefore reads a few records at a time in the time that the engine leaves. The reader can go on in another call, as the check of a save does, but `Store::load` has no such form yet. The second `Project` is not playing, so one pass that empties it after a fault can replace the check and the transfer.
 2. **Switch.** At the launch time, the sequencer takes the song and the settings of the second project, and the engine takes its patches. It takes at most one patch per block, so the 4 tracks need 4 blocks, or 11.6 ms. All voices of the old project end, while the tails of the delay and the reverb go on. The first notes of a track can be late by up to 4 blocks, and by one more fade length if its instrument is of another kind (Section 9 of `docs/design/engine.md`).

@@ -552,6 +552,11 @@ enum Dense {
     /// The notes repeat, and the same things change. The notes of a step share a pulse,
     /// just before that of the next step, and are degrees of a mode.
     EditedChords,
+    /// The notes repeat, and the same things change. The notes of a step share two
+    /// pulses, just before those of the next step, and lie outside the mode, which
+    /// lanes choose on every step together with the key and the tuning. They play in
+    /// every second pass.
+    EditedEffects,
 }
 
 /// Plays a clip on every track in which the late notes of a step come just before
@@ -579,38 +584,97 @@ fn play_dense(state: &mut State, dense: Dense, emit: &mut dyn FnMut(u32)) {
 }
 
 fn fill_dense_clip(state: &mut State, clip: ClipId, dense: Dense) {
-    let is_chord = dense == Dense::EditedChords;
+    let has_effects = dense == Dense::EditedEffects;
+    let (steps, length) = match dense {
+        Dense::EditedChords => (15, 8),
+        Dense::EditedEffects => (16, 9),
+        Dense::Repeats | Dense::EditedRepeats | Dense::Edited => (16, 14),
+    };
     let count = if dense == Dense::Edited { 1 } else { 8 };
+    let level = if has_effects {
+        RepeatLevel::Rises
+    } else {
+        RepeatLevel::Falls
+    };
     let (Ok(steps), Ok(chance), Ok(length), Ok(repeats)) = (
-        StepCount::new(if is_chord { 15 } else { 16 }),
+        StepCount::new(steps),
         Chance::new(99),
-        NoteLength::new(if is_chord { 8 } else { 14 }),
-        Repeats::new(count, RepeatLevel::Falls),
+        NoteLength::new(length),
+        Repeats::new(count, level),
     ) else {
         return;
     };
     let step_length = StepLength::ThirtySecondTriplet;
     let settings = ClipSettings::new(steps, step_length);
     fill_lanes(state, clip, settings, &EVERY_STEP);
+    let mut condition = Condition::Always;
+    if has_effects {
+        fill_effect_lanes(state, clip);
+        condition = PassCycle::new(1, 2).map_or(condition, Condition::Cycle);
+    }
     for step in ClipStep::all().take(steps.number().into()) {
-        let odd = step.number() % 2;
         for note in 0..8_u8 {
-            let (pitch, timing) = if is_chord {
-                let number = (7 * note + odd).cast_signed() - 30;
-                let pitch = Degree::new(number).map(Pitch::Degree);
-                (pitch, if odd == 0 { i8::MAX } else { i8::MIN })
-            } else {
-                let pitch = NoteNumber::new(30 + 6 * note + odd).map(Pitch::Note);
-                let first = if odd == 0 { 100 } else { -127 };
-                (pitch, first + 3 * note.cast_signed())
-            };
-            if let Ok(pitch) = pitch {
+            let is_odd = step.number() % 2 == 1;
+            let (pitch, timing) = dense_place(dense, note, is_odd);
+            if let Some(pitch) = pitch {
                 let note = Note::new(step, length, pitch)
                     .with_chance(chance)
+                    .with_condition(condition)
                     .with_micro_timing(timing)
                     .with_repeats(repeats);
                 let _is_accepted = state.song.apply(&Edit::Note(clip, note)).is_ok();
             }
+        }
+    }
+}
+
+/// Returns the pitch and the micro-timing of a note of a dense clip, of which the even
+/// steps have late notes and the odd ones early notes.
+fn dense_place(dense: Dense, note: u8, is_odd: bool) -> (Option<Pitch>, i8) {
+    let odd = u8::from(is_odd);
+    let fixed = |number| NoteNumber::new(number).map(Pitch::Note).ok();
+    match dense {
+        Dense::EditedChords => {
+            let number = (7 * note + odd).cast_signed() - 30;
+            let pitch = Degree::new(number).map(Pitch::Degree).ok();
+            (pitch, if is_odd { i8::MIN } else { i8::MAX })
+        }
+        Dense::EditedEffects => {
+            let apart = if note < 4 { 0 } else { 3 };
+            let timing = if is_odd {
+                i8::MIN + apart
+            } else {
+                i8::MAX - apart
+            };
+            (fixed(122 - 7 * note - odd), timing)
+        }
+        Dense::Repeats | Dense::EditedRepeats | Dense::Edited => {
+            let first = if is_odd { -127 } else { 100 };
+            (fixed(30 + 6 * note + odd), first + 3 * note.cast_signed())
+        }
+    }
+}
+
+/// Moves the first four lanes of a clip to the key, the mode, the rule for notes
+/// outside it, and the tuning.
+fn fill_effect_lanes(state: &mut State, clip: ClipId) {
+    let patch = &state.patches[usize::from(clip.track().number())];
+    for (lane, number) in LaneIndex::all().zip(0..4) {
+        let Some(parameter) = patch.parameter(Place::NoteEffects, number) else {
+            continue;
+        };
+        let settings = LaneSettings::new(parameter, Interpolation::Smooth, PhantomStep::Wrap);
+        let edit = Edit::Lane(clip, lane, Some(settings));
+        let _is_accepted = state.song.apply(&edit).is_ok();
+        for step in ClipStep::all().take(STEPS_PER_PAGE) {
+            let value = match number {
+                0 => Norm::for_choice(1 + step.number() % 12, 13),
+                1 => Norm::for_choice(16, 19),
+                2 => Norm::for_choice(0, 3),
+                _ => Norm::for_choice(1 + step.number() % 9, 10),
+            };
+            let edit = Edit::Value(clip, lane, step, Some(value));
+            let _is_accepted = state.song.apply(&edit).is_ok();
         }
     }
 }
@@ -631,6 +695,7 @@ pub(crate) fn run(state: &mut State, emit: &mut dyn FnMut(u32)) {
         Dense::EditedRepeats,
         Dense::Edited,
         Dense::EditedChords,
+        Dense::EditedEffects,
     ] {
         play_dense(state, dense, emit);
     }

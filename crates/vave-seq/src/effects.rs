@@ -225,21 +225,17 @@ impl Scale {
     pub(crate) fn note(self, pitch: Pitch) -> Option<NoteNumber> {
         let note = match pitch {
             Pitch::Degree(degree) => return Some(self.mode.note(degree, self.key)),
-            Pitch::Note(note) => i32::from(note.number()),
+            Pitch::Note(note) => note.number(),
         };
-        let has_note = |note: &i32| self.mode.contains(*note, self.key);
-        if has_note(&note) {
-            return Some(NoteNumber::folded(note));
-        }
-        let above = || (note + 1..=note + 6).find(has_note);
-        let note = match self.outside_mode {
-            OutsideMode::Nearest => (1..=6)
-                .flat_map(|distance| [note - distance, note + distance])
-                .find(has_note),
-            OutsideMode::Up => above(),
-            OutsideMode::Drop => None,
+        let semitone = (usize::from(note) + OCTAVE - usize::from(self.key.semitones())) % OCTAVE;
+        let distance = self.mode.distances().get(semitone)?;
+        let semitones = match self.outside_mode {
+            OutsideMode::Nearest => distance.nearest,
+            OutsideMode::Up => distance.up,
+            OutsideMode::Drop if distance.nearest == 0 => 0,
+            OutsideMode::Drop => return None,
         };
-        note.map(NoteNumber::folded)
+        Some(NoteNumber::folded(i32::from(note) + i32::from(semitones)))
     }
 }
 

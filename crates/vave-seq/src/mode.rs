@@ -30,6 +30,45 @@ impl Key {
     }
 }
 
+/// The semitones from a note to the ones that a mode has.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Distance {
+    /// To the nearest one, which is the lower one of two.
+    pub(crate) nearest: i8,
+    /// To the next one from there upwards.
+    pub(crate) up: i8,
+}
+
+/// Finds the distances for a mode, so that no note has to search it.
+const fn distances_to(mode: &[u8]) -> [Distance; OCTAVE] {
+    let mut has_note = [false; OCTAVE];
+    let mut rest = mode;
+    while let [semitone, others @ ..] = rest {
+        has_note[*semitone as usize] = true;
+        rest = others;
+    }
+    let mut distances = [Distance { nearest: 0, up: 0 }; OCTAVE];
+    let mut place = 0;
+    while place < OCTAVE {
+        let mut up = 0;
+        let mut above = place;
+        while !has_note[above % OCTAVE] {
+            above += 1;
+            up += 1;
+        }
+        let mut down = 0;
+        let mut below = place + OCTAVE;
+        while !has_note[below % OCTAVE] {
+            below -= 1;
+            down += 1;
+        }
+        let nearest = if down <= up { -down } else { up };
+        distances[place] = Distance { nearest, up };
+        place += 1;
+    }
+    distances
+}
+
 macro_rules! modes {
     ($($(#[$doc:meta])* $name:ident $text:literal [$($semitone:literal)*],)*) => {
         /// The notes of an octave that a melody uses, counted from its key.
@@ -63,6 +102,13 @@ macro_rules! modes {
             pub const fn semitones(self) -> &'static [u8] {
                 match self {
                     $(Self::$name => &[$($semitone),*],)*
+                }
+            }
+
+            /// Returns the way from each semitone above the key to the notes of the mode.
+            pub(crate) const fn distances(self) -> &'static [Distance; OCTAVE] {
+                match self {
+                    $(Self::$name => const { &distances_to(&[$($semitone),*]) },)*
                 }
             }
         }
@@ -137,13 +183,5 @@ impl Mode {
             .unwrap_or_default();
         let octave = degree.div_euclid(count);
         NoteNumber::folded(MIDDLE_C + i32::from(key.0) + octave * SEMITONES + i32::from(semitone))
-    }
-
-    /// Returns whether the mode has the note.
-    pub(crate) fn contains(self, note: i32, key: Key) -> bool {
-        let semitone = (note - i32::from(key.0)).rem_euclid(SEMITONES);
-        self.semitones()
-            .iter()
-            .any(|entry| i32::from(*entry) == semitone)
     }
 }
