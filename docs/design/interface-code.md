@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-24 |
+| Date | 2026-12-25 |
 | Applies to | The crates `vave-ui`, `vave-demo`, and `vave-web`, the image `vave-prototype`, and the two pages |
 
 ## Abstract
@@ -12,7 +12,7 @@ The crate `vave-ui` turns presses and turns of the controls into changes of a so
 
 ## 1. Introduction
 
-The screens and what each control does are planned on the branch `feature/interface-design`. This document covers only the code. Everything here is a proposal, except these points, which the owner decided on 2026-12-24:
+`docs/design/interface.md` plans the screens and what each control does. This document covers only the code. Everything here is a proposal, except these points, which the owner decided on 2026-12-24:
 
 - The interface can be tried in the emulator.
 - The palette.
