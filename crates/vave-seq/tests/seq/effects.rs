@@ -1,10 +1,9 @@
 use vave_mod::{Curve, Interpolation, LaneIndex, Norm, Patch, PatchChange, Place};
 use vave_seq::{
-    BLOCK_FRAMES, BuiltInTuning, ClipId, ClipSettings, ClipStep, ClipSwing, Command, Degree, Edit,
-    FineOffset, Frames, Key, LaneSettings, Launch, LaunchQuantization, Level, LiveNote,
-    MELODIC_EFFECTS, Mode, Note, NoteLength, NoteNumber, NoteSource, NoteStart, PhantomStep, Pitch,
-    SceneIndex, StepCount, StepLength, Swing, SwingGrid, Tempo, Tuning, TuningOffset,
-    UserTuningIndex,
+    BLOCK_FRAMES, BuiltInTuning, ClipId, ClipSettings, ClipStep, Command, Degree, Edit, FineOffset,
+    Frames, Key, LaneSettings, Launch, LaunchQuantization, Level, LiveNote, MELODIC_EFFECTS, Mode,
+    Note, NoteLength, NoteNumber, NoteSource, NoteStart, PhantomStep, Pitch, SceneIndex, StepCount,
+    StepLength, Tempo, Tuning, TuningOffset, UserTuningIndex,
 };
 
 use crate::stage::{Stage, clip, note, track};
@@ -416,7 +415,7 @@ fn an_edit_of_a_lane_applies_to_the_next_note_of_the_same_step() {
 fn an_early_note_of_a_new_clip_takes_no_key_of_the_old_one() {
     let settings = |steps| {
         let steps = StepCount::new(steps).unwrap();
-        ClipSettings::new(steps, StepLength::ThirtySecondTriplet, ClipSwing::Follows)
+        ClipSettings::new(steps, StepLength::ThirtySecondTriplet)
     };
     let first = |timing| {
         let (step, length) = (ClipStep::new(0).unwrap(), NoteLength::new(1).unwrap());
@@ -431,9 +430,7 @@ fn an_early_note_of_a_new_clip_takes_no_key_of_the_old_one() {
             lock_keys(&mut stage, on, &[(0, key)]);
             stage.add_notes(0, on, [first(timing)]);
         }
-        let swing = Swing::new(SwingGrid::Eighth, 53).unwrap();
         for command in [
-            Command::Swing(swing),
             Command::Tempo(Tempo::MAX),
             Command::Quantization(LaunchQuantization::Off),
             Command::Start,

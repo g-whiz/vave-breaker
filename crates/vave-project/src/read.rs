@@ -370,8 +370,6 @@ impl Reader<'_> {
         let tempo = input.half_word()?;
         let tempo = input.in_range(Tempo::new(tempo).ok())?;
         let settings = Settings::new().with_tempo(tempo);
-        let grid = input.code(code::swing_grid)?;
-        let settings = input.code(|share| settings.with_swing(grid, share).ok())?;
         let key = input.code(|key| Key::new(key).ok())?;
         let settings = settings.with_mode(key, input.code(code::mode)?);
         let settings = settings.with_quantization(input.code(code::quantization)?);
@@ -542,10 +540,9 @@ impl Reader<'_> {
             let clip = ClipId::new(track, clip);
             let steps = input.code(|steps| StepCount::new(steps).ok())?;
             let length = input.code(code::step_length)?;
-            let swing = input.code(code::clip_swing)?;
             let notes = input.code(|count| (usize::from(count) <= CLIP_NOTES).then_some(count))?;
             let lanes = input.code(|count| (usize::from(count) <= LANES).then_some(count))?;
-            let settings = Edit::Settings(clip, ClipSettings::new(steps, length, swing));
+            let settings = Edit::Settings(clip, ClipSettings::new(steps, length));
             self.edit(&settings, LoadFault::Range)?;
             self.notes(clip, notes)?;
             self.lanes(clip, lanes)?;

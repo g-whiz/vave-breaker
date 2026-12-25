@@ -2,8 +2,7 @@ use vave_mod::Patch;
 
 use crate::{
     BLOCK_FRAMES, BlockOutput, ClipIndex, Clock, Frame, Frames, InboxFull, Key, Launch, LiveNote,
-    Mode, NoteSource, Scene, SceneIndex, Song, SongTime, Swing, TRACKS, Tempo, TickIndex,
-    TrackIndex,
+    Mode, NoteSource, Scene, SceneIndex, Song, SongTime, TRACKS, Tempo, TickIndex, TrackIndex,
     live::{Action, Inbox},
     output::TrackOutput,
     playing::Fill,
@@ -57,8 +56,6 @@ pub enum Command {
     Stop,
     /// Sets the tempo.
     Tempo(Tempo),
-    /// Sets the swing.
-    Swing(Swing),
     /// Sets the key and the mode of the project, until a scene sets others.
     Mode(Key, Mode),
     /// Presses the fill switch.
@@ -137,7 +134,6 @@ pub struct Sequencer {
     time: SongTime,
     /// The first frame of the next block.
     block_start: Frames,
-    swing: Swing,
     mode: (Key, Mode),
     waiting_mode: Option<WaitingMode>,
     quantization: LaunchQuantization,
@@ -159,8 +155,8 @@ impl Default for Sequencer {
 }
 
 impl Sequencer {
-    /// Creates a sequencer that is stopped, at 120 BPM and without swing, in the
-    /// chromatic mode of C, with launches that wait for the next bar.
+    /// Creates a sequencer that is stopped, at 120 BPM, in the chromatic mode of C,
+    /// with launches that wait for the next bar.
     ///
     /// A constant or a static holds the result without the temporary copies that
     /// a call at run time puts on the stack.
@@ -172,7 +168,6 @@ impl Sequencer {
             clock: Clock::new(Tempo::DEFAULT),
             time: SongTime::START,
             block_start: Frames::new(0),
-            swing: Swing::STRAIGHT,
             mode: (Key::C, Mode::Chromatic),
             waiting_mode: None,
             quantization: LaunchQuantization::Bar,
@@ -197,7 +192,6 @@ impl Sequencer {
                     self.refresh.has_new_tempo = true;
                 }
             }
-            Command::Swing(swing) => self.swing = swing,
             Command::Mode(key, mode) => self.mode = (key, mode),
             Command::PressFill => self.fill = Fill::Held,
             Command::ReleaseFill => self.fill = Fill::Released,
@@ -291,8 +285,7 @@ impl Sequencer {
     /// Stops playback, ends every note, forgets which clips play and wait, and
     /// goes to the start of the song.
     ///
-    /// The caller does this after it has loaded a song. The tempo, the swing, the
-    /// key, the mode, and the launch quantization stay.
+    /// The caller does this after it has loaded a song. The tempo, the key, the mode, and the launch quantization stay.
     pub fn reset(&mut self) {
         TrackIndex::all().for_each(|track| self.release_all(track));
         self.inbox.clear();
@@ -332,7 +325,6 @@ impl Sequencer {
                 song,
                 block,
                 start: self.time,
-                swing: self.swing,
                 mode: self.mode,
                 waiting_mode: self.waiting_mode,
                 fill: self.fill,
@@ -426,7 +418,6 @@ impl Sequencer {
             tracks,
             waiting_mode: self.waiting_mode.map(|waiting| waiting.scene),
             tempo: self.clock.tempo(),
-            swing: self.swing,
             quantization: self.quantization,
             is_running: self.is_running,
         }

@@ -2,10 +2,9 @@ use std::collections::HashSet;
 
 use vave_mod::{Interpolation, LaneIndex, PatchChange, Place};
 use vave_seq::{
-    ClipId, ClipPosition, ClipSettings, ClipStep, ClipSwing, Command, Degree, Edit, Key,
-    LaneSettings, Launch, LaunchQuantization, Level, LiveNote, Mode, NoteNumber, NoteSource,
-    PhantomStep, Pitch, SceneIndex, Sequencer, StepCount, StepLength, Swing, SwingGrid, Tempo,
-    TrackStatus,
+    ClipId, ClipPosition, ClipSettings, ClipStep, Command, Degree, Edit, Key, LaneSettings, Launch,
+    LaunchQuantization, Level, LiveNote, Mode, NoteNumber, NoteSource, PhantomStep, Pitch,
+    SceneIndex, Sequencer, StepCount, StepLength, Tempo, TrackStatus,
 };
 
 use crate::{
@@ -31,8 +30,8 @@ fn position(stage: &Stage, on: u8) -> ClipPosition {
     status(stage, on).position().unwrap()
 }
 
-fn set_up_clip(stage: &mut Stage, on: u8, steps: u8, length: StepLength, swing: ClipSwing) {
-    let settings = ClipSettings::new(StepCount::new(steps).unwrap(), length, swing);
+fn set_up_clip(stage: &mut Stage, on: u8, steps: u8, length: StepLength) {
+    let settings = ClipSettings::new(StepCount::new(steps).unwrap(), length);
     stage.edit(Edit::Settings(ClipId::new(track(on), clip(0)), settings));
     stage.add_notes(on, 0, (0..steps).map(|step| note(step, 1, step)));
 }
@@ -54,17 +53,13 @@ fn the_step_is_the_one_whose_notes_played_last() {
     let mut random = Random::new(0x5eed_0007);
     for round in 0..40_usize {
         let mut stage = Stage::new();
-        let grid = random.item(&[SwingGrid::Eighth, SwingGrid::Sixteenth]);
-        let swing = Swing::new(grid, 50 + random.byte_below(26)).unwrap();
-        stage.sequencer.command(Command::Swing(swing));
         let off = Command::Quantization(LaunchQuantization::Off);
         stage.sequencer.command(off);
         stage.sequencer.command(Command::Start);
         let steps = [0; 4].map(|_: u8| 1 + random.byte_below(64));
         for (on, steps) in (0..4).zip(steps) {
             let length = STEP_LENGTHS[(round + usize::from(on)) % 7];
-            let clip_swing = random.item(&[ClipSwing::Follows, ClipSwing::Ignores]);
-            set_up_clip(&mut stage, on, steps, length, clip_swing);
+            set_up_clip(&mut stage, on, steps, length);
             stage.blocks(random.below(40));
             stage.launch(on, 0);
         }
@@ -102,7 +97,7 @@ fn the_step_is_the_one_whose_notes_played_last() {
 }
 
 #[test]
-fn the_progress_without_swing_is_the_exact_part_of_the_clip() {
+fn the_progress_is_the_exact_part_of_the_clip() {
     let tempo = Tempo::new(17_321).unwrap();
     for (steps, length) in [
         (1, StepLength::ThirtySecondTriplet),
@@ -111,7 +106,7 @@ fn the_progress_without_swing_is_the_exact_part_of_the_clip() {
         (64, StepLength::Quarter),
     ] {
         let mut stage = Stage::new();
-        set_up_clip(&mut stage, 0, steps, length, ClipSwing::Follows);
+        set_up_clip(&mut stage, 0, steps, length);
         stage.sequencer.command(Command::Tempo(tempo));
         stage.play(1);
         let step_length = u32::from(length.pulses());
@@ -125,26 +120,6 @@ fn the_progress_without_swing_is_the_exact_part_of_the_clip() {
             assert_eq!(u32::from(shown.step().number()), passed / step_length);
         }
     }
-}
-
-#[test]
-fn a_clip_that_waits_for_its_delayed_first_step_stays_at_its_start() {
-    let mut stage = Stage::new();
-    set_up_clip(&mut stage, 0, 16, StepLength::Sixteenth, ClipSwing::Follows);
-    let swing = Swing::new(SwingGrid::Sixteenth, 75).unwrap();
-    stage.sequencer.command(Command::Swing(swing));
-    let off = Command::Quantization(LaunchQuantization::Off);
-    stage.sequencer.command(off);
-    stage.sequencer.command(Command::Start);
-    stage.blocks(20);
-    stage.launch(0, 0);
-    let mut waited = 0;
-    while stage.block()[0].starts.is_empty() {
-        let shown = position(&stage, 0);
-        assert_eq!((shown.step().number(), shown.progress().steps()), (0, 0));
-        waited += 1;
-    }
-    assert!(waited > 5);
 }
 
 #[test]
@@ -318,19 +293,16 @@ fn the_settings_are_those_of_the_last_commands() {
     let mut stage = Stage::new();
     let shown = stage.status();
     assert_eq!(shown.tempo().hundredths(), 12_000);
-    assert_eq!(shown.swing(), Swing::STRAIGHT);
     assert_eq!(shown.quantization(), LaunchQuantization::Bar);
     let tempo = Tempo::new(9_123).unwrap();
-    let swing = Swing::new(SwingGrid::Eighth, 61).unwrap();
     for command in [
         Command::Tempo(tempo),
-        Command::Swing(swing),
         Command::Quantization(LaunchQuantization::Quarter),
     ] {
         stage.sequencer.command(command);
     }
     let shown = stage.status();
-    assert_eq!((shown.tempo(), shown.swing()), (tempo, swing));
+    assert_eq!(shown.tempo(), tempo);
     assert_eq!(shown.quantization(), LaunchQuantization::Quarter);
 }
 

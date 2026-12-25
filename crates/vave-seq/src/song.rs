@@ -5,14 +5,15 @@ use vave_mod::{LaneIndex, Modulator, Norm, Patch, PatchChange, PatchError, Place
 use crate::{
     CLIP_NOTES, CLIPS, ClipIndex, ClipSettings, ClipStep, Key, LANE_PAGES, LaneSettings, Launch,
     Mode, NOTE_CHUNKS, NOTES_PER_CHUNK, Note, NoteLength, Pitch, SCENES, STEP_NOTES,
-    STEPS_PER_PAGE, Scene, SceneIndex, TRACKS, TrackIndex, Tuning, USER_TUNINGS, UserTuningIndex,
+    STEPS_PER_PAGE, Scene, SceneIndex, Swing, TRACKS, TrackIndex, Tuning, USER_TUNINGS,
+    UserTuningIndex,
     clip::{Clip, Lane, Page},
     pool::{Pool, PoolIndex},
 };
 
 mod location;
 
-pub(crate) use location::{Entry, Exchanged, Location, NoteCounts, Room, Touched};
+pub(crate) use location::{Content, Entry, Exchanged, Location, NoteCounts, Room, Touched};
 pub use location::{OTHER_BYTES, Other};
 
 type Chunk = [Note; NOTES_PER_CHUNK];
@@ -68,6 +69,8 @@ pub enum Edit {
     Clear(ClipId),
     /// Adds a note, or replaces the one with the same step and pitch.
     Note(ClipId, Note),
+    /// Gives all notes of a clip the same swing, also those after its last step.
+    Swing(ClipId, Swing),
     /// Removes the note with this step and pitch, if there is one.
     RemoveNote(ClipId, ClipStep, Pitch),
     /// Ends the note with this pitch that sounds on the step there, and begins a
@@ -234,6 +237,7 @@ impl Song {
                 .is_some_and(|clip| replace(&mut clip.settings, settings)),
             Edit::Clear(clip) => self.clear(clip),
             Edit::Note(clip, note) => self.set_note(clip, note)?,
+            Edit::Swing(clip, swing) => self.set_swing(clip, swing),
             Edit::RemoveNote(clip, step, pitch) => self.remove_note(clip, step, pitch),
             Edit::Split(clip, step, pitch) => self.split_note(clip, step, pitch)?,
             Edit::Lane(clip, lane, settings) => self.set_lane(clip, lane, settings)?,
@@ -456,6 +460,20 @@ impl Song {
             clip.note_count += 1;
         }
         Ok(true)
+    }
+
+    fn set_swing(&mut self, id: ClipId, swing: Swing) -> bool {
+        let Some(clip) = clip_mut(&mut self.clips, id) else {
+            return false;
+        };
+        let mut has_changed = false;
+        for place in 0..usize::from(clip.note_count) {
+            if let Some(entry) = note_mut(&mut self.chunks, clip, place) {
+                let note = entry.with_swing(swing);
+                has_changed |= replace(entry, note);
+            }
+        }
+        has_changed
     }
 
     fn remove_note(&mut self, id: ClipId, step: ClipStep, pitch: Pitch) -> bool {

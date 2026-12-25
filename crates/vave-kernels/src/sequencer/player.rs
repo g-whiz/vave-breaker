@@ -2,11 +2,11 @@ use vave_mod::{
     Interpolation, LaneIndex, Modulator, ModulatorKind, Norm, PatchChange, Place, Scope, SlotIndex,
 };
 use vave_seq::{
-    BLOCK_FRAMES, BuiltInTuning, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, ClipSwing,
-    Command, Condition, Degree, Edit, Event, Frames, Key, LaneSettings, Launch, LaunchQuantization,
-    Level, LiveNote, MELODIC_EFFECTS, MidiChannel, Mode, Note, NoteLength, NoteNumber, NoteSource,
+    BLOCK_FRAMES, BuiltInTuning, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, Command,
+    Condition, Degree, Edit, Event, Frames, Key, LaneSettings, Launch, LaunchQuantization, Level,
+    LiveNote, MELODIC_EFFECTS, MidiChannel, Mode, Note, NoteLength, NoteNumber, NoteSource,
     PassCycle, PhantomStep, Pitch, RepeatLevel, Repeats, STEPS_PER_PAGE, SceneIndex, Song, Status,
-    StepCount, StepLength, Swing, SwingGrid, Tempo, TickIndex, TrackIndex, Tuning, UserTuningIndex,
+    StepCount, StepLength, Swing, Tempo, TickIndex, TrackIndex, Tuning, UserTuningIndex,
 };
 
 use super::{
@@ -195,10 +195,7 @@ fn fill_clip(state: &mut State, random: &mut Random, place: usize, clip: ClipId)
     };
     if let Ok(steps) = StepCount::new(64) {
         let length = StepLength::Sixteenth;
-        edit(Edit::Settings(
-            clip,
-            ClipSettings::new(steps, length, ClipSwing::Follows),
-        ));
+        edit(Edit::Settings(clip, ClipSettings::new(steps, length)));
     }
     for (lane, (slot, number)) in LaneIndex::all().zip(lane_targets()) {
         let Some(parameter) = state.patches[place].parameter(slot, number) else {
@@ -257,7 +254,8 @@ fn random_note(random: &mut Random) -> Option<Note> {
             .with_chance(chance)
             .with_condition(condition(random))
             .with_micro_timing(item(random, [0, timing]))
-            .with_repeats(repeats(random)?),
+            .with_repeats(repeats(random)?)
+            .with_swing(Swing::new(50 + random.below(26)).ok()?),
     )
 }
 
@@ -266,11 +264,7 @@ fn random_command(song: &Song, random: &mut Random) -> Option<Command> {
     Some(match random.below(32) {
         0 => Command::Start,
         1 => Command::Stop,
-        2 | 3 => Command::Tempo(tempo(random)?),
-        4 | 5 => {
-            let grid = item(random, [SwingGrid::Eighth, SwingGrid::Sixteenth]);
-            Command::Swing(Swing::new(grid, 50 + random.below(26)).ok()?)
-        }
+        2..6 => Command::Tempo(tempo(random)?),
         6 => Command::Mode(Key::new(random.below(12)).ok()?, item(random, MODES)),
         7 => Command::PressFill,
         8 => Command::ReleaseFill,
@@ -370,7 +364,6 @@ fn play_full(state: &mut State, random: &mut Random, emit: &mut dyn FnMut(u32)) 
             }
         }
     };
-    state.sequencer.command(Command::Swing(Swing::STRAIGHT));
     if let Ok(tempo) = Tempo::new(12_000) {
         state.sequencer.command(Command::Tempo(tempo));
     }
@@ -394,8 +387,8 @@ fn play_full(state: &mut State, random: &mut Random, emit: &mut dyn FnMut(u32)) 
 }
 
 /// Plays a clip with 8 notes on each of its first steps on every track. In each
-/// block, the tempo, the swing, and a lane of every clip change, and 32 live
-/// notes start.
+/// block, the tempo and a lane of every clip change, and 32 live notes
+/// start.
 fn play_edited(
     state: &mut State,
     step_length: StepLength,
@@ -426,20 +419,17 @@ fn play_edited(
     }
     state.sequencer.command(Command::Start);
     for block in 0..EDITED_BLOCKS {
-        change_everything(state, block % 2 == 0, 74);
+        change_everything(state, block % 2 == 0);
         play_chords(state);
         emit(play_block(state));
     }
 }
 
-/// Changes the tempo, the swing, and a lane of the first clip of every track, in an
+/// Changes the tempo and a lane of the first clip of every track, in an
 /// even block to other values than in an odd one.
-fn change_everything(state: &mut State, is_even: bool, even_share: u8) {
+fn change_everything(state: &mut State, is_even: bool) {
     if let Ok(tempo) = Tempo::new(if is_even { 30_000 } else { 29_999 }) {
         state.sequencer.command(Command::Tempo(tempo));
-    }
-    if let Ok(swing) = Swing::new(SwingGrid::Sixteenth, if is_even { even_share } else { 75 }) {
-        state.sequencer.command(Command::Swing(swing));
     }
     for (place, track) in TrackIndex::all().enumerate() {
         let slot = SlotIndex::all().last().map(Place::Slot);
@@ -462,10 +452,26 @@ fn fill_edited_clip(
     steps: StepCount,
     keyframes: &[u8],
 ) {
+    let settings = ClipSettings::new(steps, step_length);
+    fill_lanes(state, clip, settings, keyframes);
+    let (Ok(chance), Ok(length)) = (Chance::new(99), NoteLength::new(61_440)) else {
+        return;
+    };
+    for step in ClipStep::all().take(16) {
+        for note in 0..8 {
+            if let Ok(number) = NoteNumber::new(30 + 6 * note + step.number() % 2) {
+                let note = Note::new(step, length, Pitch::Note(number)).with_chance(chance);
+                let _is_accepted = state.song.apply(&Edit::Note(clip, note)).is_ok();
+            }
+        }
+    }
+}
+
+/// Gives a clip its settings and a lane for each of 8 parameters.
+fn fill_lanes(state: &mut State, clip: ClipId, settings: ClipSettings, keyframes: &[u8]) {
     let mut edit = |edit| {
         let _is_accepted = state.song.apply(&edit).is_ok();
     };
-    let settings = ClipSettings::new(steps, step_length, ClipSwing::Follows);
     edit(Edit::Settings(clip, settings));
     let patch = &state.patches[usize::from(clip.track().number())];
     for (lane, (slot, number)) in LaneIndex::all().zip(lane_targets()) {
@@ -480,17 +486,6 @@ fn fill_edited_clip(
         {
             let value = Norm::for_choice(step.number() % 5, 5);
             edit(Edit::Value(clip, lane, step, Some(value)));
-        }
-    }
-    let (Ok(chance), Ok(length)) = (Chance::new(99), NoteLength::new(61_440)) else {
-        return;
-    };
-    for step in ClipStep::all().take(16) {
-        for note in 0..8 {
-            if let Ok(number) = NoteNumber::new(30 + 6 * note + step.number() % 2) {
-                let note = Note::new(step, length, Pitch::Note(number)).with_chance(chance);
-                edit(Edit::Note(clip, note));
-            }
         }
     }
 }
@@ -530,7 +525,7 @@ fn fill_repeated_clip(state: &mut State, clip: ClipId) {
         return;
     };
     let step_length = StepLength::ThirtySecondTriplet;
-    let settings = ClipSettings::new(steps, step_length, ClipSwing::Follows);
+    let settings = ClipSettings::new(steps, step_length);
     edit(Edit::Settings(clip, settings));
     for step in ClipStep::all().take(16) {
         for note in 0..8_u8 {
@@ -550,16 +545,18 @@ fn fill_repeated_clip(state: &mut State, clip: ClipId) {
 enum Dense {
     /// The notes repeat 8 times.
     Repeats,
-    /// The notes repeat, and in each block the tempo, the swing, and a lane of every
-    /// clip change.
+    /// The notes repeat, and in each block the tempo and a lane of every clip
+    /// change.
     EditedRepeats,
     /// The notes do not repeat, and the same things change.
     Edited,
+    /// The notes repeat, and the same things change. The notes of a step share a pulse,
+    /// just before that of the next step, and are degrees of a mode.
+    EditedChords,
 }
 
 /// Plays a clip on every track in which the late notes of a step come just before
-/// the early ones of the next step, each at its own pulse, with 32 live notes in
-/// each block.
+/// the early ones of the next step, with 32 live notes in each block.
 fn play_dense(state: &mut State, dense: Dense, emit: &mut dyn FnMut(u32)) {
     state.reset();
     set_up_patches(state);
@@ -572,13 +569,10 @@ fn play_dense(state: &mut State, dense: Dense, emit: &mut dyn FnMut(u32)) {
         state.sequencer.command(launch);
     }
     state.sequencer.command(Command::Tempo(Tempo::MAX));
-    if let Ok(swing) = Swing::new(SwingGrid::Sixteenth, 75) {
-        state.sequencer.command(Command::Swing(swing));
-    }
     state.sequencer.command(Command::Start);
     for block in 0..DENSE_BLOCKS {
         if dense != Dense::Repeats {
-            change_everything(state, block % 2 == 0, 50);
+            change_everything(state, block % 2 == 0);
         }
         play_chords(state);
         emit(play_block(state));
@@ -586,31 +580,40 @@ fn play_dense(state: &mut State, dense: Dense, emit: &mut dyn FnMut(u32)) {
 }
 
 fn fill_dense_clip(state: &mut State, clip: ClipId, dense: Dense) {
-    let Ok(steps) = StepCount::new(16) else {
-        return;
-    };
-    let step_length = StepLength::ThirtySecondTriplet;
-    fill_edited_clip(state, clip, step_length, steps, &EVERY_STEP);
-    let mut edit = |edit| {
-        let _is_accepted = state.song.apply(&edit).is_ok();
-    };
+    let is_chord = dense == Dense::EditedChords;
     let count = if dense == Dense::Edited { 1 } else { 8 };
-    let (Ok(chance), Ok(length), Ok(repeats)) = (
+    let (Ok(steps), Ok(chance), Ok(length), Ok(repeats)) = (
+        StepCount::new(if is_chord { 15 } else { 16 }),
         Chance::new(99),
-        NoteLength::new(14),
+        NoteLength::new(if is_chord { 8 } else { 14 }),
         Repeats::new(count, RepeatLevel::Falls),
     ) else {
         return;
     };
-    for step in ClipStep::all().take(16) {
+    let step_length = StepLength::ThirtySecondTriplet;
+    let settings = ClipSettings::new(steps, step_length);
+    fill_lanes(state, clip, settings, &EVERY_STEP);
+    let shares = if is_chord { [50, 50] } else { [75, 51] };
+    let swings = shares.map(|share| Swing::new(share).unwrap_or(Swing::STRAIGHT));
+    for step in ClipStep::all().take(steps.number().into()) {
+        let odd = step.number() % 2;
         for note in 0..8_u8 {
-            if let Ok(number) = NoteNumber::new(30 + 6 * note + step.number() % 2) {
-                let first = if step.number() % 2 == 0 { 100 } else { -127 };
-                let note = Note::new(step, length, Pitch::Note(number))
+            let (pitch, timing) = if is_chord {
+                let number = (7 * note + odd).cast_signed() - 30;
+                let pitch = Degree::new(number).map(Pitch::Degree);
+                (pitch, if odd == 0 { i8::MAX } else { i8::MIN })
+            } else {
+                let pitch = NoteNumber::new(30 + 6 * note + odd).map(Pitch::Note);
+                let first = if odd == 0 { 100 } else { -127 };
+                (pitch, first + 3 * note.cast_signed())
+            };
+            if let Ok(pitch) = pitch {
+                let note = Note::new(step, length, pitch)
                     .with_chance(chance)
-                    .with_micro_timing(first + 3 * note.cast_signed())
-                    .with_repeats(repeats);
-                edit(Edit::Note(clip, note));
+                    .with_micro_timing(timing)
+                    .with_repeats(repeats)
+                    .with_swing(swings[usize::from(odd)]);
+                let _is_accepted = state.song.apply(&Edit::Note(clip, note)).is_ok();
             }
         }
     }
@@ -627,7 +630,12 @@ pub(crate) fn run(state: &mut State, emit: &mut dyn FnMut(u32)) {
     play_edited(state, StepLength::Sixteenth, &[0, 63], emit);
     play_edited(state, StepLength::ThirtySecondTriplet, &EVERY_STEP, emit);
     play_repeats(state, emit);
-    for dense in [Dense::Repeats, Dense::EditedRepeats, Dense::Edited] {
+    for dense in [
+        Dense::Repeats,
+        Dense::EditedRepeats,
+        Dense::Edited,
+        Dense::EditedChords,
+    ] {
         play_dense(state, dense, emit);
     }
 }

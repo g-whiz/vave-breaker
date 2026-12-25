@@ -1,7 +1,5 @@
 use vave_mod::{InsertIndex, Interpolation, MacroIndex, Place, STEPS, Scope, SlotIndex, Source};
-use vave_seq::{
-    ClipIndex, ClipSwing, Launch, LaunchQuantization, Mode, Note, StepLength, SwingGrid, TrackIndex,
-};
+use vave_seq::{ClipIndex, Launch, LaunchQuantization, Mode, Note, StepLength, TrackIndex};
 
 use crate::counts::FORMAT_SLOTS;
 
@@ -36,14 +34,6 @@ codes! {
         5 => ThirtySecond,
         6 => ThirtySecondTriplet,
     }
-}
-
-codes! {
-    clip_swing_code, clip_swing: ClipSwing { 0 => Follows, 1 => Ignores, }
-}
-
-codes! {
-    swing_grid_code, swing_grid: SwingGrid { 0 => Eighth, 1 => Sixteenth, }
 }
 
 codes! {
@@ -183,11 +173,14 @@ pub(crate) const STEP_COUNT: u8 = STEPS.to_le_bytes()[0];
 /// The number of steps of a clip that no edit has changed.
 pub(crate) const NEW_CLIP_STEPS: u8 = 16;
 
+/// The bits of the first byte of a stored note that hold its step.
+const STEP_BITS: u8 = 0x3f;
+
 /// Returns the step and the pitch of a stored note, by which a clip sorts its
 /// notes.
 pub(crate) const fn note_order(bytes: &[u8; Note::BYTES]) -> [u8; 2] {
     let [step, _, _, pitch, ..] = *bytes;
-    [step, pitch]
+    [step & STEP_BITS, pitch]
 }
 
 /// A part of the body.

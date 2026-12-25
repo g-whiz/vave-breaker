@@ -2,10 +2,10 @@ use vave_mod::Norm;
 
 use crate::{
     ClipIndex, ClipStep, Key, Launch, LaunchQuantization, Mode, NoteNumber, Pitch, SceneIndex,
-    Swing, TRACKS, Tempo, TrackIndex, effects::Scale,
+    TRACKS, Tempo, TrackIndex, effects::Scale,
 };
 
-const _: () = assert!(size_of::<Status>() == 124);
+const _: () = assert!(size_of::<Status>() == 120);
 
 /// What a [`Sequencer`](crate::Sequencer) plays and what waits, at the start of
 /// a block.
@@ -19,7 +19,6 @@ pub struct Status {
     /// The scene whose key and mode wait.
     pub(crate) waiting_mode: Option<SceneIndex>,
     pub(crate) tempo: Tempo,
-    pub(crate) swing: Swing,
     pub(crate) quantization: LaunchQuantization,
     pub(crate) is_running: bool,
 }
@@ -35,12 +34,6 @@ impl Status {
     #[must_use]
     pub const fn tempo(&self) -> Tempo {
         self.tempo
-    }
-
-    /// Returns the swing of the project.
-    #[must_use]
-    pub const fn swing(&self) -> Swing {
-        self.swing
     }
 
     /// Returns the time for which the next launch would wait.
@@ -172,9 +165,8 @@ impl TrackStatus {
 
 /// A place in a clip that plays.
 ///
-/// It leaves out the swing, so a step begins exactly when its notes play, also
-/// when they are late. A change of the swing, of the step length, or of the number
-/// of steps gives the clip another grid at once. Until the next step plays, the
+/// It leaves out the swing and the micro-timing of the notes, so all steps have the
+/// same length. A change of the step length or of the number of steps gives the clip another grid at once. Until the next step plays, the
 /// place can then go back or name a step that did not play.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClipPosition {

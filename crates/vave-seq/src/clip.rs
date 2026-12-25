@@ -3,7 +3,7 @@ use core::ops::Range;
 use vave_mod::{Interpolation, LANES, LaneIndex, Norm, ParameterIndex};
 
 use crate::{
-    CLIP_CHUNKS, ClipStep, PAGES_PER_LANE, PULSES_PER_QUARTER, STEPS_PER_PAGE, StepCount, Swing,
+    CLIP_CHUNKS, ClipStep, PAGES_PER_LANE, PULSES_PER_QUARTER, STEPS_PER_PAGE, StepCount,
     pool::PoolIndex,
 };
 
@@ -52,42 +52,20 @@ impl StepLength {
     }
 }
 
-/// Whether a clip follows the swing of the project.
-#[expect(
-    clippy::exhaustive_enums,
-    reason = "projects store the choice, so a new one changes their format"
-)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ClipSwing {
-    /// The swing moves the notes and the automation of the clip.
-    Follows,
-    /// All steps have the same length.
-    Ignores,
-}
-
 /// The length of a clip and its rhythm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ClipSettings {
     steps: StepCount,
     step_length: StepLength,
-    swing: ClipSwing,
 }
 
 impl ClipSettings {
-    pub(crate) const DEFAULT: Self = Self::new(
-        StepCount::BAR_OF_SIXTEENTHS,
-        StepLength::Sixteenth,
-        ClipSwing::Follows,
-    );
+    pub(crate) const DEFAULT: Self = Self::new(StepCount::BAR_OF_SIXTEENTHS, StepLength::Sixteenth);
 
     /// Creates the settings of a clip.
     #[must_use]
-    pub const fn new(steps: StepCount, step_length: StepLength, swing: ClipSwing) -> Self {
-        Self {
-            steps,
-            step_length,
-            swing,
-        }
+    pub const fn new(steps: StepCount, step_length: StepLength) -> Self {
+        Self { steps, step_length }
     }
 
     /// Returns the number of steps.
@@ -102,28 +80,14 @@ impl ClipSettings {
         self.step_length
     }
 
-    /// Returns whether the clip follows the swing.
-    #[must_use]
-    pub const fn swing(self) -> ClipSwing {
-        self.swing
-    }
-
-    /// Returns the swing of the clip in a project with the swing `project`.
-    pub(crate) const fn swing_in(self, project: Swing) -> Swing {
-        match self.swing {
-            ClipSwing::Follows => project,
-            ClipSwing::Ignores => Swing::STRAIGHT,
-        }
-    }
-
     /// Returns the length of the clip in pulses, from 80 to 61,440.
     #[must_use]
     pub const fn pulses(self) -> u16 {
         self.steps.number() as u16 * self.step_length.pulses()
     }
 
-    /// Returns the pulses from a step to the next time that another one plays,
-    /// without swing, or `None` when one of them lies after the end of the clip.
+    /// Returns the pulses from a step to the next time that another one plays, or
+    /// `None` when one of them lies after the end of the clip.
     pub(crate) fn pulses_between(self, from: ClipStep, to: ClipStep) -> Option<u16> {
         let steps = self.steps.number();
         let distance = to.number().checked_sub(from.number());

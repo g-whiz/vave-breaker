@@ -1,11 +1,11 @@
 use crate::{
-    ClipSettings, ClipView, Note, STEP_NOTES, SongTime, StepLength, Swing,
+    ClipSettings, ClipView, Note, STEP_NOTES, SongTime, StepLength,
     list::List,
     playing::{Playing, Step},
     repeats::NoteTime,
 };
 
-const _: () = assert!(size_of::<Reader>() == 144);
+const _: () = assert!(size_of::<Reader>() == 148);
 
 /// The largest number of pulses by which a note can come before its step, so that no
 /// early note of a new clip has passed whatever length its steps get.
@@ -24,12 +24,13 @@ pub(crate) struct Reader {
     notes: List<Note, STEP_NOTES>,
     /// The number of `notes` that have played.
     played: u8,
-    /// The time, with swing, of the next note or else of the next step to read.
+    /// The pitches of all notes of the step that have played, also before a change.
+    heard: List<u8, STEP_NOTES>,
+    /// The time of the next note or else of the next step to read.
     due: SongTime,
-    /// The first time, without swing, that had not passed at the last change.
+    /// The first time that had not passed at the last change.
     first: SongTime,
     settings: ClipSettings,
-    swing: Swing,
     /// The number of changes of the song at which `notes` were read.
     changes: u32,
 }
@@ -40,10 +41,10 @@ impl Reader {
         step: Step::first(SongTime::START),
         notes: List::new(Note::UNUSED),
         played: 0,
+        heard: List::new(0),
         due: SongTime::START,
         first: SongTime::START,
         settings: ClipSettings::DEFAULT,
-        swing: Swing::STRAIGHT,
         changes: 0,
     };
 
@@ -51,29 +52,31 @@ impl Reader {
     /// all due at once.
     pub(crate) fn start(&mut self, playing: &Playing, clip: ClipView<'_>) {
         self.settings = playing.settings;
-        self.swing = playing.swing;
         self.step = Step::first(playing.origin);
         self.first = playing.origin.minus(EARLIEST);
-        self.read(clip);
+        self.heard.clear();
+        self.read(clip, &List::new(0));
     }
 
-    /// Takes over what has changed in the clip and in its swing.
+    /// Takes over what has changed in the clip.
     ///
-    /// `now` is the next pulse to play. A note whose time has passed does not play
-    /// again, and a note that still waits because of a launch stays due.
+    /// `now` is the next pulse to play. As long as the steps keep their length, a note
+    /// that has played does not play again, and one that has not plays late if its new
+    /// time has passed. A new note, and each note after a change of the step length,
+    /// plays only if its time has not passed.
     pub(crate) fn update(&mut self, playing: &Playing, clip: ClipView<'_>, now: SongTime) {
-        let (settings, swing) = (playing.settings, playing.swing);
-        if (settings, swing, clip.changes()) == (self.settings, self.swing, self.changes) {
+        let settings = playing.settings;
+        if (settings, clip.changes()) == (self.settings, self.changes) {
             return;
         }
-        let reached = self.swing.remove(now).earlier(self.next_time());
-        self.first = self.first.later(reached);
+        self.first = self.first.later(now.earlier(self.due));
         let is_new_grid = settings.step_length() != self.settings.step_length();
         self.settings = settings;
-        self.swing = swing;
         let mut start = self.step.start;
+        let mut waiting = List::new(0);
         if is_new_grid {
-            self.first = self.first.later(swing.remove(now));
+            self.heard.clear();
+            self.first = self.first.later(now);
             let step_length = settings.step_length().pulses().into();
             let earliest = self.first.minus(self.half_step()).plus(1);
             let earliest = earliest.later(playing.origin);
@@ -81,9 +84,12 @@ impl Reader {
                 0 => earliest,
                 passed => earliest.plus(step_length - passed),
             };
+        } else {
+            let rest = self.notes.as_slice().iter().skip(self.played.into());
+            rest.for_each(|note| waiting.push(note.pitch().to_byte()));
         }
         self.step = Step::at(start, playing.origin, settings);
-        self.read(clip);
+        self.read(clip, &waiting);
     }
 
     /// Returns the step of the notes that are due at `now`, or `None` when no note
@@ -102,35 +108,26 @@ impl Reader {
         }
         if self.next().is_none() {
             self.step = self.step.next(self.settings);
-            self.read(clip);
+            self.heard.clear();
+            self.read(clip, &List::new(0));
         }
-        let is_replaced = launch.is_some_and(|launch| self.step_time().pulses_since(launch) >= 0);
+        let is_replaced = launch.is_some_and(|launch| self.step.start.pulses_since(launch) >= 0);
         (self.next().is_some() && self.is_due(now) && !is_replaced).then_some(self.step)
     }
 
     /// Takes the next note if it is due at `now`.
     pub(crate) fn take(&mut self, now: SongTime) -> Option<(Note, NoteTime)> {
         let note = *self.next().filter(|_| self.is_due(now))?;
-        let length = note.length().number().min(self.settings.pulses());
-        let time = NoteTime::new((self.time(&note), self.due), length, self.swing);
+        let lead = Shift::of(&note, self.settings).lead;
         self.played += 1;
-        let step_length = self.settings.step_length();
-        let shares_pulse = |next: &Note| shift(next, step_length) == shift(&note, step_length);
-        if !self.next().is_some_and(shares_pulse) {
-            self.set_due();
-        }
-        Some((note, time))
+        self.heard.push(note.pitch().to_byte());
+        self.set_due();
+        Some((note, NoteTime::new(note, self.settings, lead)))
     }
 
-    /// Returns the time, with swing, of the step whose notes wait.
-    pub(crate) fn step_time(&self) -> SongTime {
-        self.swing.apply(self.step.start)
-    }
-
-    /// Returns whether the next note, or else the next step to read, lies exactly at
-    /// `now`.
-    pub(crate) fn is_on_time(&self, now: SongTime) -> bool {
-        self.due == now
+    /// Returns the time of the step whose notes wait.
+    pub(crate) const fn step_time(&self) -> SongTime {
+        self.step.start
     }
 
     /// Returns whether the next note, or else the next step to read, is due at `now`.
@@ -147,42 +144,46 @@ impl Reader {
         u32::from(self.settings.step_length().pulses()) / 2
     }
 
-    /// Returns the time of a note without swing.
-    fn time(&self, note: &Note) -> SongTime {
-        let shift = shift(note, self.settings.step_length());
-        match shift {
-            ..0 => self.step.start.minus(shift.unsigned_abs()),
-            0 => self.step.start,
-            1.. => self.step.start.plus(shift.unsigned_abs()),
-        }
-    }
-
-    /// Returns the time without swing of the next note or else of the next step to
-    /// read.
-    fn next_time(&self) -> SongTime {
-        let end = || self.step.start.plus(self.half_step());
-        self.next().map_or_else(end, |note| self.time(note))
-    }
-
+    /// Finds the time of the next note or else of the next step to read.
     fn set_due(&mut self) {
-        self.due = self.swing.apply(self.next_time());
+        let shift = self
+            .next()
+            .map(|note| Shift::of(note, self.settings).pulses);
+        let shift = shift.unwrap_or_else(|| self.half_step().cast_signed());
+        self.due = if shift < 0 {
+            self.step.start.minus(shift.unsigned_abs())
+        } else {
+            self.step.start.plus(shift.unsigned_abs())
+        };
     }
 
-    /// Reads the notes of the step whose time has not passed.
-    fn read(&mut self, clip: ClipView<'_>) {
+    /// Reads the notes of the step that have not played and whose time has not passed,
+    /// and those with a pitch in `waiting`, whatever their time is.
+    fn read(&mut self, clip: ClipView<'_>, waiting: &List<u8, STEP_NOTES>) {
         self.changes = clip.changes();
         self.notes.clear();
         self.played = 0;
         let earliest = self.first.pulses_since(self.step.start);
-        clip.visit_step(self.step.number, |note| self.insert(note, earliest));
+        clip.visit_step(self.step.number, |note| {
+            let is_in = |list: &List<u8, STEP_NOTES>| {
+                let pitch = note.pitch().to_byte();
+                list.as_slice().contains(&pitch)
+            };
+            if is_in(waiting) {
+                self.insert(note, i32::MIN);
+            } else if !is_in(&self.heard) {
+                self.insert(note, earliest);
+            }
+        });
         self.set_due();
     }
 
     /// Adds a note in its order, unless it lies earlier than `earliest` pulses after
     /// the step.
     fn insert(&mut self, note: Note, earliest: i32) {
-        let step_length = self.settings.step_length();
-        if shift(&note, step_length) < earliest {
+        let settings = self.settings;
+        let new = order(&note, settings);
+        if new.0 < earliest {
             return;
         }
         self.notes.push(note);
@@ -190,7 +191,7 @@ impl Reader {
         while let Some([before, last]) = place
             .checked_sub(2)
             .and_then(|first| self.notes.as_mut_slice().get_mut(first..place))
-            && order(last, step_length) < order(before, step_length)
+            && new < order(before, settings)
         {
             core::mem::swap(before, last);
             place -= 1;
@@ -198,13 +199,33 @@ impl Reader {
     }
 }
 
-/// Returns the pulses from the step of a note to the note.
-fn shift(note: &Note, step_length: StepLength) -> i32 {
-    (i32::from(note.micro_timing()) * i32::from(step_length.pulses())) >> 8
+/// How far a note lies from its step.
+#[derive(Clone, Copy, Debug)]
+struct Shift {
+    /// The pulses from the step to the note, less than half a step.
+    pulses: i32,
+    /// The pulses by which the note would come later without this limit.
+    lead: u16,
+}
+
+impl Shift {
+    /// Adds the swing of a note to its micro-timing.
+    fn of(note: &Note, clip: ClipSettings) -> Self {
+        let step_length = clip.step_length().pulses();
+        let delay = note.swing().delay_of_step(note.step(), step_length);
+        let step_length = i32::from(step_length);
+        let micro_timing = (i32::from(note.micro_timing()) * step_length) >> 8;
+        let sum = micro_timing + delay.cast_signed();
+        let pulses = sum.min(step_length / 2 - 1);
+        Self {
+            pulses,
+            lead: u16::try_from(sum - pulses).unwrap_or_default(),
+        }
+    }
 }
 
 /// Returns the key by which the notes of a step are sorted, which decides their
 /// order in a frame.
-fn order(note: &Note, step_length: StepLength) -> (i32, u8) {
-    (shift(note, step_length), note.pitch().to_byte())
+fn order(note: &Note, clip: ClipSettings) -> (i32, u8) {
+    (Shift::of(note, clip).pulses, note.pitch().to_byte())
 }

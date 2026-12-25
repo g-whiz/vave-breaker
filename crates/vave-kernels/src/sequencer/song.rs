@@ -2,9 +2,9 @@ use core::hint::black_box;
 
 use vave_mod::{Interpolation, LaneIndex, ParameterIndex};
 use vave_seq::{
-    BuiltInTuning, ClipId, ClipIndex, ClipSettings, ClipStep, ClipSwing, Clock, Edit, History, Key,
+    BuiltInTuning, ClipId, ClipIndex, ClipSettings, ClipStep, Clock, Edit, History, Key,
     LaneSettings, Note, Other, PhantomStep, Pitch, Song, SongTime, StepCount, StepLength, Swing,
-    SwingGrid, Tempo, TickIndex, TrackIndex, Tuning,
+    Tempo, TickIndex, TrackIndex, Tuning,
 };
 
 use crate::{Digest, bits, random::Random};
@@ -54,11 +54,11 @@ fn edit(random: &mut Random) -> Option<Edit> {
     let step = ClipStep::new(random.below(64)).ok()?;
     Some(match random.below(128) {
         0 => Edit::Clear(clip),
-        1..8 => {
+        1 | 2 => Edit::Swing(clip, Swing::new(50 + random.below(26)).ok()?),
+        3..8 => {
             let steps = StepCount::new(random.below(65)).ok()?;
             let step_length = item(random, STEP_LENGTHS);
-            let swing = item(random, [ClipSwing::Follows, ClipSwing::Ignores]);
-            Edit::Settings(clip, ClipSettings::new(steps, step_length, swing))
+            Edit::Settings(clip, ClipSettings::new(steps, step_length))
         }
         8..12 => Edit::Lane(clip, lane, None),
         12..32 => {
@@ -74,9 +74,10 @@ fn edit(random: &mut Random) -> Option<Edit> {
             Edit::Lane(clip, lane, Some(settings))
         }
         32..80 => {
-            let mut bytes = [step.number(), 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 1];
+            let mut bytes = [step.number(), 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0];
             let [length, pitch, micro_timing, level] = random.word().to_le_bytes();
             [bytes[1], bytes[3], bytes[5], bytes[6]] = [length, pitch, micro_timing, level];
+            bytes[11] = (pitch % 26) << 3;
             Edit::Note(clip, Note::from_bytes(bytes).ok()?)
         }
         80..90 => Edit::Value(clip, lane, step, None),
@@ -179,12 +180,9 @@ pub(super) fn run(song: &mut Song, history: &mut History, emit: &mut dyn FnMut(u
     let mut clock = Clock::new(Tempo::MAX);
     let origin = SongTime::START.plus(black_box(2_640));
     let mut time = origin.minus(100);
-    let mut swing = Swing::STRAIGHT;
     for block_number in 0..BLOCKS {
         if block_number % 8 == 0 {
             clock.set_tempo(tempo(&mut random).unwrap_or(Tempo::MAX));
-            let grid = item(&mut random, [SwingGrid::Eighth, SwingGrid::Sixteenth]);
-            swing = Swing::new(grid, 50 + random.below(26)).unwrap_or(Swing::STRAIGHT);
         }
         let mut digest = Digest::new();
         let block = clock.next_block();
@@ -197,7 +195,7 @@ pub(super) fn run(song: &mut Song, history: &mut History, emit: &mut dyn FnMut(u
             digest.add(tick.position().fraction());
             for clip in clips().map(|clip| song.clip(clip)) {
                 for lane in LaneIndex::all().filter_map(|lane| clip.lane(lane)) {
-                    if let Some(span) = lane.span(origin, swing, tick) {
+                    if let Some(span) = lane.span(origin, tick) {
                         let mut segment = span.segment(tick);
                         digest.add(bits(segment.value()));
                         segment.advance();

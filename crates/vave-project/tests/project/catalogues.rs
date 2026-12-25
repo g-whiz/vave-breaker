@@ -31,7 +31,7 @@ fn error(lists: ModuleLists) -> CatalogueError {
 
 #[test]
 fn the_largest_body_counts_every_list_at_its_limit() {
-    assert_eq!(CATALOGUE.largest_body(), 14_028);
+    assert_eq!(CATALOGUE.largest_body(), 14_010);
 }
 
 #[test]

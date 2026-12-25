@@ -8,7 +8,7 @@
 
 ## Abstract
 
-A project is stored as a header of fixed layout and a body of tagged sections, each with its length. The body of the largest project takes 14,256 bytes, so 4 projects and one free place fit in 80 KiB. The firmware saves only when the user asks for it. A save writes to a free place, then programs the header, and then confirms it on a page of its own, so a power cut leaves the old project or the new one. A load checks every byte before it changes the open project, and refuses a project as a whole.
+A project is stored as a header of fixed layout and a body of tagged sections, each with its length. The body of the largest project takes 14,238 bytes, so 4 projects and one free place fit in 80 KiB. The firmware saves only when the user asks for it. A save writes to a free place, then programs the header, and then confirms it on a page of its own, so a power cut leaves the old project or the new one. A load checks every byte before it changes the open project, and refuses a project as a whole.
 
 ## 1. Introduction
 
@@ -49,12 +49,12 @@ The type `Project` holds everything that a save writes and a load fills:
 | Clips, scenes, user tunings, seed | `Song` of `vave-seq` | 16 clips with their notes and lanes, 4 scenes, 4 user tunings, and the seed |
 | Sound of each track | 4 x `Patch` of `vave-mod` | The modules in their places (instrument, 3 inserts, note effects, and channel) with the base value of each parameter, 4 slots, and 32 connections. The channel holds the mixer settings, the send levels, and the 4 macros. The note effects hold the tuning, the key, and the mode of the track. |
 | Chops of each track | 4 x `Chops` of `vave-engine` | 16 chops, each with a recording, a start, and an end, or not set |
-| Settings | `Settings`, new | Tempo, swing grid and share, key and mode of the project, and launch quantization |
+| Settings | `Settings`, new | Tempo, key and mode of the project, and launch quantization |
 | Shared modules | 8 x `SharedModule`, new | The mixer with the send effects, and later the master chain, as modules with up to 12 parameters each |
 
 The chops lie beside the `Patch`, because they are no parameters (Section 4.2.2 of `docs/design/engine.md`). Every track has room for them, although only a sampler plays them, so that the type needs no rule about instruments. Each choice of an instrument for a track empties its chops, as it removes the lanes of the old one. This is so even if the same sampler is chosen again.
 
-`Settings` is needed because `Song` does not hold these values. `Sequencer` takes them as commands, and its status returns the tempo, the swing, and the launch quantization, but the key and mode only as they apply to a track. After a load, the firmware calls `Sequencer::reset` and then sends the settings as commands.
+`Settings` is needed because `Song` does not hold these values. `Sequencer` takes them as commands, and its status returns the tempo and the launch quantization, but the key and mode only as they apply to a track. After a load, the firmware calls `Sequencer::reset` and then sends the settings as commands.
 
 `Patch` describes one track and has no place for a send effect or the master chain. `SharedModule` therefore holds a `ModuleDescriptor` and 12 values. It moves to `vave-engine` if that crate needs the same type.
 
@@ -100,23 +100,23 @@ The largest body follows from the counts in `vave-seq` and `vave-mod`, with 4 sl
 
 | Part | Arithmetic | Largest | Typical |
 | --- | --- | --- | --- |
-| Settings | 12 | 12 | 12 |
+| Settings | 10 | 10 | 10 |
 | Shared modules | 8 x (3 + 12 x 2) | 216 | 27 |
 | User tunings | 4 x (1 + 12 x 2) | 100 | 0 |
 | Scenes | 4 x 7 | 28 | 28 |
 | Modules of the tracks | 4 x ((3 + 128 x 2) + 3 x (3 + 12 x 2) + (3 + 36 x 2) + (3 + 8 x 2)) | 1,736 | 552 |
 | Slots | 4 x 4 x (4 + 8 x 2 + 1 + 16 x 2) | 848 | 272 |
 | Connections | 4 x 32 x 7 | 896 | 224 |
-| Clip records | 16 x 6 | 96 | 48 |
+| Clip records | 16 x 5 | 80 | 40 |
 | Notes | 512 x 12 | 6,144 | 1,536 |
 | Lane records | 16 x 8 x 15 | 1,920 | 240 |
 | Lane values | 64 x 16 x 2 | 2,048 | 256 |
 | Chops | 16 x 8 | 128 | 128 |
 | Section headers | 21 x 4 | 84 | 80 |
-| Body | | 14,256 | 3,403 |
-| Flash place, with 512 bytes for the pages of the header and the confirmation | | 14,768 | 3,915 |
+| Body | | 14,238 | 3,393 |
+| Flash place, with 512 bytes for the pages of the header and the confirmation | | 14,750 | 3,905 |
 
-`Catalogue::new` calculates the largest body for the real modules. The slots above count the 8 parameters that a slot may have. The step modulator has the largest record of all kinds and only 5 parameters, so with otherwise full places the calculation gives 14,160 bytes. Only one track can have a sampler (OD-49), so the chops count once. With chops on all 4 tracks, the body would take 14,652 bytes and still fit.
+`Catalogue::new` calculates the largest body for the real modules. The slots above count the 8 parameters that a slot may have. The step modulator has the largest record of all kinds and only 5 parameters, so with otherwise full places the calculation gives 14,142 bytes. Only one track can have a sampler (OD-49), so the chops count once. With chops on all 4 tracks, the body would take 14,634 bytes and still fit.
 
 The typical project is an assumption, because no project exists yet. Its modules are those of `docs/design/engine.md`:
 
@@ -127,7 +127,7 @@ The typical project is an assumption, because no project exists yet. Its modules
 
 The drum kit is the largest module of the first version. Its numbers go up to 126 and have 6 gaps, so its record takes 3 + 127 x 2 = 257 bytes for 121 parameters.
 
-A flash place has 4 sectors, which is 16,384 bytes, so its body can take 15,872. The largest body leaves 1,616 bytes. The name is in the header page and takes none of them. A flash place of 3 sectors would be too small, because its body could take only 11,776 bytes.
+A flash place has 4 sectors, which is 16,384 bytes, so its body can take 15,872. The largest body leaves 1,634 bytes. The name is in the header page and takes none of them. A flash place of 3 sectors would be too small, because its body could take only 11,776 bytes.
 
 The store has 5 flash places, for 4 projects (OD-58) and 1 free place. That is 20 sectors, or 80 KiB. A typical project fits in one sector. Section 7.2 of `docs/design/architecture.md` proposes a use for the other 16 KiB of the 96 KiB that were planned before.
 
@@ -227,7 +227,7 @@ Each record starts with its number, and the numbers in a section are strictly as
 
 | Section | Record | Bytes |
 | --- | --- | --- |
-| Settings | One record without a number: tempo in 0.01 BPM (2), swing grid (1), swing share (1), key (1), mode (1), launch quantization (1), seed (4), seed mode (1) | 12 |
+| Settings | One record without a number: tempo in 0.01 BPM (2), key (1), mode (1), launch quantization (1), seed (4), seed mode (1) | 10 |
 | Shared modules | Shared place 0 to 7 (1), kind (1), count n (1), n values (2 each) | 3 + 2 n |
 | User tunings | Number 0 to 3 (1), 12 offsets in 0.1 cent (2 each) | 25 |
 | Scenes | Number 0 to 3 (1), a launch per track (4), key plus 1 or 0 for none (1), mode or 0 without a key (1) | 7 |
@@ -235,14 +235,15 @@ Each record starts with its number, and the numbers in a section are strictly as
 | Slots | Slot 0 to 3 (1), kind (1), scope (1), count n (1), n values (2 each). The step modulator adds the number of steps, 16 (1), and an amount per step (2 each). | 4 + 2 n, or 37 + 2 n |
 | Connections | Number 0 to 31 (1), source (1), scaling source or 0 (1), place of the target (1), parameter number of the target (1), amount (2) | 7 |
 | Chops | Number 0 to 15 (1), recording (1), start (3), end (3) | 8 |
-| Clips | Clip 0 to 3 (1), steps (1), step length (1), swing (1), number of notes (1), number of lanes (1), then the notes and the lanes | 6 + notes + lanes |
+| Clips | Clip 0 to 3 (1), steps (1), step length (1), number of notes (1), number of lanes (1), then the notes and the lanes | 5 + notes + lanes |
 | Note, in a clip | The 12 bytes of `Note::to_bytes`, in ascending order of step and then pitch byte | 12 |
 | Lane, in a clip | Lane 0 to 7 (1), place (1), parameter number (1), interpolation (1), phantom step (1), its own value or 0 (2), a bit per step (8), a value for each set bit in ascending order (2 each) | 15 + 2 per value |
 
 - The start and the end of a chop count samples of its recording. The end is the sample after the last one.
-- A clip that is missing has 16 steps of a sixteenth note, follows the swing, and is empty, as after `Edit::Clear`.
+- A clip that is missing has 16 steps of a sixteenth note and is empty, as after `Edit::Clear`.
 - A tuning in equal temperament and a scene that changes nothing are empty items.
 - In the step bits of a lane, bit s modulo 8 of byte s / 8 stands for step s. Notes and values after the last step of a clip are stored too, because the `Song` keeps them.
+- Two bytes of a note hold two values each. In the first byte, bits 0 to 5 are the step, and bits 6 and 7 say how the level of the repeats goes on: 0 stays, 1 falls, 2 rises. In the last byte, bits 0 to 2 are the number of repeats less 1, and bits 3 to 7 the swing less 50%, from 0 to 25. This is how each note has a swing (OD-120) without a 13th byte.
 - The pitch byte holds a note or a scale degree, and the next byte of the note the fine offset, as PROP-13 asks.
 - The count n of a module is its highest parameter number plus 1. The value at place i belongs to parameter number i. A number that the module does not have holds `0xFFFF`, which no value uses.
 - The order of the notes in a clip has no meaning in `Song`, so sorting them loses nothing.
@@ -257,8 +258,6 @@ Each record starts with its number, and the numbers in a section are strictly as
 | Scope | 0 track, 1 voice |
 | Launch | 0 keep, 1 stop, `0x10` to `0x13` start of clip 0 to 3 |
 | Step length | 0 quarter, 1 eighth, 2 eighth triplet, 3 sixteenth, 4 sixteenth triplet, 5 thirty-second, 6 thirty-second triplet |
-| Swing of a clip | 0 follows, 1 ignores |
-| Swing grid | 0 eighth, 1 sixteenth |
 | Interpolation | 0 hold, 1 linear, 2 smooth |
 | Phantom step | 0 wrap, 1 hold, 2 own value |
 | Launch quantization | 0 off, 1 sixteenth, 2 quarter, 3 one bar, 4 two bars, 5 four bars |
@@ -609,7 +608,7 @@ Both data sheets give a page of 256 bytes. Their times are typical and maximum v
 
 The erase time used here is above both typical values, below the maximum of the P25Q80H, and above that of the UC25HQ80. The page time lies within the range of both chips. With the largest values of the table, 20 and 3 ms, the largest project takes 257 ms without the cleaning, and the longest call 23 ms (calculated). Question 5 in Section 12 asks whether the data sheets fit the chips of the FM-1.
 
-Encoding, checking, and calculating the CRCs take additional time. The encoder produces the whole body again for each part, which is a page or, for the check before a save, 1,024 bytes. For the largest project with its body of 14,256 bytes, that is about 0.8 MB for the 56 pages and 0.2 MB for the check (calculated).
+Encoding, checking, and calculating the CRCs take additional time. The encoder produces the whole body again for each part, which is a page or, for the check before a save, 1,024 bytes. For the largest project with its body of 14,238 bytes, that is about 0.8 MB for the 56 pages and 0.2 MB for the check (calculated).
 
 The check before a save is one step. On a computer, it took 2.6 ms for the largest project, and a step that programs a page of the body took 0.13 to 0.4 ms, on 2026-12-23 with overflow checks. The check thus takes about as long as 20 pages. It is not spread over several steps, because it runs before the first write, where nothing is at risk. No figure for the cycles on the unit exists, so this document gives no time for it. A test on the unit measures the whole save and its longest step in M5.
 

@@ -1,6 +1,6 @@
 use vave_seq::{
-    ClipId, ClipIndex, ClipSettings, ClipStep, ClipSwing, Command, Condition, Edit, EditError,
-    Level, Note, NoteLength, NoteNumber, Pitch, StepCount, StepLength, Tempo, TrackIndex,
+    ClipId, ClipIndex, ClipSettings, ClipStep, Command, Condition, Edit, EditError, Level, Note,
+    NoteLength, NoteNumber, Pitch, StepCount, StepLength, Tempo, TrackIndex,
 };
 
 use crate::{Session, notes::STEP_PULSES};
@@ -237,7 +237,7 @@ fn add(
         session.edit(&Edit::Note(clip, note))?;
     }
     if let Ok(steps) = StepCount::new((last / 16 + 1) * 16) {
-        let settings = ClipSettings::new(steps, StepLength::Sixteenth, ClipSwing::Follows);
+        let settings = ClipSettings::new(steps, StepLength::Sixteenth);
         session.edit(&Edit::Settings(clip, settings))?;
     }
     Ok(())

@@ -1,7 +1,7 @@
 use vave_seq::{
-    Balance, CLIP_NOTES, Chance, ClipId, ClipSettings, ClipStep, ClipSwing, Command, Condition,
-    Degree, Edit, EditError, FineOffset, Level, Note, NoteLength, Pitch, RepeatLevel, Repeats,
-    Song, StepCount, StepLength, Swing, SwingGrid,
+    Balance, CLIP_NOTES, Chance, ClipId, ClipSettings, ClipStep, Command, Condition, Degree, Edit,
+    EditError, FineOffset, Level, Note, NoteLength, Pitch, RepeatLevel, Repeats, Song, StepCount,
+    StepLength, Swing,
 };
 
 use crate::{
@@ -62,19 +62,22 @@ fn sound(played: &Played, from: u32) -> (Vec<(u32, u32)>, Vec<u32>) {
 
 #[test]
 fn both_parts_sound_exactly_as_long_as_the_note_did() {
-    let swing = Swing::new(SwingGrid::Sixteenth, 71).unwrap();
+    let swing = Swing::new(71).unwrap();
     let passes = 700;
     for start in [0, 3, 14] {
         for pulses in [2 * STEP, 5 * STEP + 100, BAR - 1] {
-            let whole = note(start, pulses, 60);
+            let whole = note(start, pulses, 60).with_swing(swing);
             let play = |at: Option<u8>| {
                 let mut stage = Stage::new();
-                stage.sequencer.command(Command::Swing(swing));
                 stage.add_notes(0, 0, [whole]);
                 if let Some(at) = at {
                     split(&mut stage.song, at, whole).unwrap();
                 }
-                stage.add_notes(1, 0, (0..16).map(|step| note(step, 1, step)));
+                stage.add_notes(
+                    1,
+                    0,
+                    (0..16).map(|step| note(step, 1, step).with_swing(swing)),
+                );
                 stage.play(2);
                 stage.blocks(3 * passes)
             };
@@ -109,13 +112,14 @@ fn both_parts_keep_every_value() {
     .with_engine_value(Balance::new(21).unwrap())
     .with_chance(Chance::new(42).unwrap())
     .with_condition(Condition::Fill)
-    .with_repeats(Repeats::new(3, RepeatLevel::Falls).unwrap());
+    .with_repeats(Repeats::new(3, RepeatLevel::Falls).unwrap())
+    .with_swing(Swing::new(63).unwrap());
     let mut song = song([whole]);
     split(&mut song, 5, whole).unwrap();
     let mut first = whole.to_bytes();
     first[1..3].copy_from_slice(&720_u16.to_le_bytes());
     let mut second = whole.to_bytes();
-    second[0] = 5;
+    second[0] = whole.to_bytes()[0] - 2 + 5;
     second[1..3].copy_from_slice(&280_u16.to_le_bytes());
     assert_eq!(
         notes(&song)
@@ -140,7 +144,7 @@ fn the_lengths_follow_the_step_length_and_the_steps_of_the_clip() {
     let whole = note(4, 5 * 80, 60);
     let mut song = song([whole]);
     let steps = StepCount::new(6).unwrap();
-    let settings = ClipSettings::new(steps, StepLength::ThirtySecondTriplet, ClipSwing::Follows);
+    let settings = ClipSettings::new(steps, StepLength::ThirtySecondTriplet);
     song.apply(&Edit::Settings(id(0, 0), settings)).unwrap();
     split(&mut song, 1, whole).unwrap();
     assert_eq!(notes(&song), [note(1, 2 * 80, 60), note(4, 3 * 80, 60)]);
@@ -159,7 +163,7 @@ fn a_step_without_a_note_that_began_before_refuses_the_split() {
     let degree = Note::new(degree, length(1), Pitch::Degree(Degree::new(0).unwrap()));
     assert_eq!(split(&mut song, 5, degree), Err(EditError::NoNote));
     let steps = StepCount::new(4).unwrap();
-    let short = ClipSettings::new(steps, settings.step_length(), settings.swing());
+    let short = ClipSettings::new(steps, settings.step_length());
     song.apply(&Edit::Settings(id(0, 0), short)).unwrap();
     for at in [0, 5] {
         assert_eq!(split(&mut song, at, whole), Err(EditError::NoNote), "{at}");

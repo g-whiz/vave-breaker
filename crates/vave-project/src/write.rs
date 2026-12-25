@@ -4,8 +4,8 @@ use vave_mod::{
     ParameterIndex, Patch, Place,
 };
 use vave_seq::{
-    CLIP_NOTES, CLIP_STEPS, ClipId, ClipIndex, ClipStep, ClipSwing, ClipView, LaneView, Launch,
-    Note, PhantomStep, SceneIndex, Song, StepLength, TrackIndex, Tuning, UserTuningIndex,
+    CLIP_NOTES, CLIP_STEPS, ClipId, ClipIndex, ClipStep, ClipView, LaneView, Launch, Note,
+    PhantomStep, SceneIndex, Song, StepLength, TrackIndex, Tuning, UserTuningIndex,
 };
 
 use crate::{
@@ -138,8 +138,6 @@ fn settings(sink: &mut dyn Sink, project: &Project) {
     let settings = project.settings();
     sink.put(&settings.tempo().hundredths().to_le_bytes());
     sink.put(&[
-        code::swing_grid_code(settings.swing_grid()),
-        settings.swing_share(),
         settings.key().semitones(),
         code::mode_code(settings.mode()),
         code::quantization_code(settings.quantization()),
@@ -278,8 +276,7 @@ fn clip(sink: &mut dyn Sink, patch: &Patch, index: ClipIndex, clip: ClipView<'_>
     let settings = clip.settings();
     let (count, lanes) = (clip.notes().count(), lanes(clip).count());
     let is_new = settings.steps().number() == code::NEW_CLIP_STEPS
-        && settings.step_length() == StepLength::Sixteenth
-        && settings.swing() == ClipSwing::Follows;
+        && settings.step_length() == StepLength::Sixteenth;
     if is_new && count == 0 && lanes == 0 {
         return;
     }
@@ -287,7 +284,6 @@ fn clip(sink: &mut dyn Sink, patch: &Patch, index: ClipIndex, clip: ClipView<'_>
         index.number(),
         settings.steps().number(),
         code::step_length_code(settings.step_length()),
-        code::clip_swing_code(settings.swing()),
         u8::try_from(count).unwrap_or(u8::MAX),
         u8::try_from(lanes).unwrap_or(u8::MAX),
     ]);

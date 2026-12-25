@@ -3,7 +3,7 @@ use std::panic::{catch_unwind, resume_unwind};
 
 use vave_mod::PatchChange;
 use vave_project::Project;
-use vave_seq::{Edit, RepeatLevel, Repeats};
+use vave_seq::{Edit, RepeatLevel, Repeats, Swing};
 
 use crate::{
     compare::assert_same,
@@ -44,11 +44,11 @@ fn many_random_projects_survive_a_round_trip() {
 
 #[test]
 fn an_empty_project_holds_only_its_settings() {
-    assert_eq!(round_trip(&Project::new()), 16);
+    assert_eq!(round_trip(&Project::new()), 14);
 }
 
 #[test]
-fn micro_timing_and_repeats_survive_a_round_trip() {
+fn micro_timing_repeats_and_swing_survive_a_round_trip() {
     let mut project = Project::new();
     let timings = [i8::MIN, -1, 0, 1, i8::MAX];
     let levels = [RepeatLevel::Stays, RepeatLevel::Falls, RepeatLevel::Rises];
@@ -57,7 +57,8 @@ fn micro_timing_and_repeats_survive_a_round_trip() {
         let timing = timings[usize::from(place) % timings.len()];
         let note = note(place, 60)
             .with_micro_timing(timing)
-            .with_repeats(repeats.unwrap());
+            .with_repeats(repeats.unwrap())
+            .with_swing(Swing::new(50 + place).unwrap());
         edit(&mut project, Edit::Note(clip(1, 2), note));
     }
     round_trip(&project);

@@ -216,7 +216,7 @@ fn a_longer_clip_keeps_its_length_until_its_last_note_leaves() {
     stage.open(0, 0);
     let place = crate::stage::clip(0, 0);
     let old = stage.session.song().clip(place).settings();
-    let long = ClipSettings::new(StepCount::new(48).unwrap(), old.step_length(), old.swing());
+    let long = ClipSettings::new(StepCount::new(48).unwrap(), old.step_length());
     stage.session.edit(&Edit::Settings(place, long)).unwrap();
     stage.tap(white(0));
     stage.tap(white(1));

@@ -1,8 +1,7 @@
 use vave_mod::{Interpolation, LaneIndex, Norm, ParameterIndex, Segment, TICK_FRAMES};
 use vave_seq::{
-    ClipId, ClipIndex, ClipSettings, ClipStep, ClipSwing, Clock, Edit, LaneSettings, LaneSpan,
-    LaneView, PhantomStep, Song, SongTime, StepCount, StepLength, Swing, SwingGrid, Tempo,
-    TickIndex, TrackIndex,
+    ClipId, ClipIndex, ClipSettings, ClipStep, Clock, Edit, LaneSettings, LaneSpan, LaneView,
+    PhantomStep, Song, SongTime, StepCount, StepLength, Tempo, TickIndex, TrackIndex,
 };
 
 use crate::random::Random;
@@ -31,7 +30,6 @@ struct Case {
     phantom_step: PhantomStep,
     keyframes: Vec<(u8, Norm)>,
     origin: i64,
-    swing: Swing,
 }
 
 impl Case {
@@ -53,13 +51,6 @@ impl Case {
 
     fn length(&self) -> i64 {
         self.settings.pulses().into()
-    }
-
-    fn swung(&self, pulses: i64) -> i64 {
-        match self.settings.swing() {
-            ClipSwing::Follows => pulses_of(self.swing.apply(time(pulses))),
-            ClipSwing::Ignores => pulses,
-        }
     }
 
     /// Lists every movement from some passes before the origin on, as the start,
@@ -93,9 +84,6 @@ impl Case {
                 PhantomStep::Value(value) => (end, value.to_f32().into()),
             };
             movements.push((start + last, to, *last_value, value));
-        }
-        for (start, end, ..) in &mut movements {
-            (*start, *end) = (self.swung(*start), self.swung(*end));
         }
         movements
     }
@@ -134,7 +122,7 @@ impl Case {
                         *segment
                     }
                     playing => {
-                        let span = lane.span(time(self.origin), self.swing, tick).unwrap();
+                        let span = lane.span(time(self.origin), tick).unwrap();
                         assert!(!span.has_ended(tick));
                         let segment = span.segment(tick);
                         *playing = Some((span, segment));
@@ -197,7 +185,7 @@ fn lane(song: &Song) -> LaneView<'_> {
 
 fn sixteenths(steps: u8) -> ClipSettings {
     let steps = StepCount::new(steps).unwrap();
-    ClipSettings::new(steps, StepLength::Sixteenth, ClipSwing::Follows)
+    ClipSettings::new(steps, StepLength::Sixteenth)
 }
 
 fn norm(steps: u16) -> Norm {
@@ -231,13 +219,8 @@ fn random_case(random: &mut Random) -> Case {
         *value = random.norm();
     }
     let value = random.norm();
-    let grid = random.item(&[SwingGrid::Eighth, SwingGrid::Sixteenth]);
     Case {
-        settings: ClipSettings::new(
-            StepCount::new(steps).unwrap(),
-            random.item(&STEP_LENGTHS),
-            random.item(&[ClipSwing::Follows, ClipSwing::Follows, ClipSwing::Ignores]),
-        ),
+        settings: ClipSettings::new(StepCount::new(steps).unwrap(), random.item(&STEP_LENGTHS)),
         interpolation: random.item(&INTERPOLATIONS),
         phantom_step: random.item(&phantom_steps(value)),
         keyframes,
@@ -246,7 +229,6 @@ fn random_case(random: &mut Random) -> Case {
             1 => i64::from(random.below(9)) * 240,
             _ => random.below(4000).into(),
         },
-        swing: Swing::new(grid, 50 + random.byte_below(26)).unwrap(),
     }
 }
 
@@ -276,12 +258,11 @@ fn the_longest_movement_ends_on_time() {
     for hundredths in 2_000..2_025 {
         for interpolation in [Interpolation::Linear, Interpolation::Smooth] {
             let case = Case {
-                settings: ClipSettings::new(steps, StepLength::Quarter, ClipSwing::Ignores),
+                settings: ClipSettings::new(steps, StepLength::Quarter),
                 interpolation,
                 phantom_step: PhantomStep::Value(Norm::ONE),
                 keyframes: vec![(0, Norm::ZERO)],
                 origin: 0,
-                swing: Swing::STRAIGHT,
             };
             let mut tempo = Some(Tempo::new(hundredths).unwrap());
             worst = worst.max(case.play(0, 1, || tempo.take()));
@@ -301,7 +282,7 @@ fn pass_values(case: &Case, pass: i64) -> Vec<u32> {
     while pulses_of(position) < end {
         let block = clock.next_block();
         for tick in TickIndex::all().map(|tick| block.tick(position, tick)) {
-            let span = lane(&song).span(time(case.origin), case.swing, tick);
+            let span = lane(&song).span(time(case.origin), tick);
             values.push(span.unwrap().segment(tick).value().to_bits());
         }
         position = position.plus(block.pulses());
@@ -326,7 +307,6 @@ fn all_passes_sound_the_same() {
                     phantom_step,
                     keyframes: keyframes.clone(),
                     origin: 720,
-                    swing: Swing::new(SwingGrid::Sixteenth, 66).unwrap(),
                 };
                 let first = pass_values(&case, 0);
                 for pass in [1, 2, 1000] {
@@ -352,14 +332,13 @@ fn the_phantom_step_decides_what_comes_after_the_last_value() {
             phantom_step,
             keyframes: vec![(2, from), (4, to)],
             origin: 0,
-            swing: Swing::STRAIGHT,
         };
         let song = case.song();
         for (step, expected) in [6, 9, 7].into_iter().zip(expected) {
             let block = Clock::new(Tempo::MIN).next_block();
             let position = time(1920 * 5 + step * 240);
             let tick = block.tick(position, TickIndex::new(0).unwrap());
-            let span = lane(&song).span(SongTime::START, Swing::STRAIGHT, tick);
+            let span = lane(&song).span(SongTime::START, tick);
             let value = f64::from(span.unwrap().segment(tick).value());
             assert!(
                 (value - expected).abs() < 0.0005,
@@ -379,7 +358,6 @@ fn an_own_value_is_reached_within_a_tick_of_the_end() {
                 phantom_step: PhantomStep::Value(Norm::ONE),
                 keyframes: vec![(1, Norm::ZERO)],
                 origin: 0,
-                swing: Swing::STRAIGHT,
             };
             let song = case.song();
             let mut clock = Clock::new(Tempo::new(hundredths).unwrap());
@@ -391,7 +369,7 @@ fn an_own_value_is_reached_within_a_tick_of_the_end() {
                     if tick.last_pulse().pulses_since(time(960)) >= 0 {
                         break 'pass;
                     }
-                    let span = lane(&song).span(SongTime::START, case.swing, tick);
+                    let span = lane(&song).span(SongTime::START, tick);
                     before_end = span.unwrap().segment(tick).value();
                 }
                 position = position.plus(block.pulses());
@@ -413,35 +391,29 @@ fn a_lane_without_values_in_the_clip_has_no_span() {
             phantom_step: PhantomStep::Value(Norm::ONE),
             keyframes,
             origin: 0,
-            swing: Swing::STRAIGHT,
         };
         let song = case.song();
         let block = Clock::new(Tempo::MAX).next_block();
         let tick = block.tick(SongTime::START, TickIndex::new(0).unwrap());
-        assert_eq!(lane(&song).span(SongTime::START, case.swing, tick), None);
+        assert_eq!(lane(&song).span(SongTime::START, tick), None);
     }
 }
 
 #[test]
 fn times_far_from_the_origin_keep_the_place_in_the_clip() {
     let case = Case {
-        settings: ClipSettings::new(
-            StepCount::new(7).unwrap(),
-            StepLength::SixteenthTriplet,
-            ClipSwing::Ignores,
-        ),
+        settings: ClipSettings::new(StepCount::new(7).unwrap(), StepLength::SixteenthTriplet),
         interpolation: Interpolation::Linear,
         phantom_step: PhantomStep::Wrap,
         keyframes: vec![(1, norm(1000)), (5, norm(31_000))],
         origin: 0,
-        swing: Swing::STRAIGHT,
     };
     let song = case.song();
     let span_at = |position: SongTime, origin| {
         let tick = Clock::new(Tempo::MAX)
             .next_block()
             .tick(position, TickIndex::new(0).unwrap());
-        let segment = lane(&song).span(origin, case.swing, tick).unwrap();
+        let segment = lane(&song).span(origin, tick).unwrap();
         segment.segment(tick)
     };
     let mut random = Random::new(0x5eed_0008);
@@ -463,7 +435,6 @@ fn a_change_of_tempo_does_not_move_the_value() {
         phantom_step: PhantomStep::Wrap,
         keyframes: vec![(0, Norm::ZERO), (8, Norm::ONE)],
         origin: 0,
-        swing: Swing::STRAIGHT,
     };
     let song = case.song();
     let position = time(960);
@@ -473,7 +444,7 @@ fn a_change_of_tempo_does_not_move_the_value() {
             .tick(position, TickIndex::new(0).unwrap())
     };
     let [slow, fast] = [Tempo::MIN, Tempo::MAX].map(tick);
-    let span = lane(&song).span(SongTime::START, case.swing, slow).unwrap();
+    let span = lane(&song).span(SongTime::START, slow).unwrap();
     assert!(!span.has_ended(fast));
     let [slow, fast] = [slow, fast].map(|tick| f64::from(span.segment(tick).value()));
     let frames = f64::from(TICK_FRAMES);

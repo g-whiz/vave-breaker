@@ -130,8 +130,8 @@ const GENERAL: &[Kernel] = &[
     Kernel::new("tan", filters::tan_sweep, (1005, 0x18f0_1c44_7574_0434)),
     Kernel::new("log2", filters::log2_sweep, (1005, 0x838c_3938_1dfa_9786)),
     Kernel::from_state("modulation", modulation::run, (435, 0x540c_5222_d844_f3c6)),
-    Kernel::from_state("sequencer", sequencer::run, (1471, 0xe809_49d7_d2d6_1adb)),
-    Kernel::from_state("project", project::run, (107, 0xc98a_3778_9401_77eb)),
+    Kernel::from_state("sequencer", sequencer::run, (1519, 0x0148_3c6b_869d_42d7)),
+    Kernel::from_state("project", project::run, (107, 0x5303_b919_cd3f_d8bc)),
     Kernel::new(
         "saturating",
         integers::saturating,
@@ -198,7 +198,7 @@ impl Kernel {
     /// - `modulation`: A track of `vave-mod` with every modulator, curve, and
     ///   value of a note, connections, lanes, and a jump in the song.
     /// - `sequencer`: A song of `vave-seq` after random edits, its tuned notes,
-    ///   the clock, and its lanes with swing and changes of tempo. Then a
+    ///   the clock, and its lanes with changes of tempo. Then a
     ///   `Sequencer` plays random clips, commands, and live notes, a song that is
     ///   full, and two whose lanes change in each block.
     /// - `project`: A project of `vave-project` that is saved, loaded, and saved

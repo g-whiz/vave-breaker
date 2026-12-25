@@ -105,7 +105,7 @@ fn connection(random: &mut Random, number: u8) -> Vec<u8> {
 
 fn clip(random: &mut Random, clip: u8) -> Vec<u8> {
     let steps = 1 + small(random, 64) % 64;
-    let mut content = vec![clip, steps, small(random, 7), small(random, 2)];
+    let mut content = vec![clip, steps, small(random, 7)];
     let on_step: u8 = if is_faulty(random) { 9 } else { 8 };
     let notes = if random.chance(20) {
         128
@@ -166,7 +166,7 @@ fn section(random: &mut Random, code: u8) -> Section {
         (0, 1) => {
             let mut settings = SETTINGS.to_vec();
             if is_faulty(random) {
-                settings[random.place(12)] = random.byte_below(3);
+                settings[random.place(10)] = random.byte_below(3);
             }
             settings
         }

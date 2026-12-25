@@ -1,87 +1,117 @@
 use core::num::NonZeroU8;
 
-use crate::{Balance, Level, NoteId, NoteStart, Repeats, SongTime, Swing, TunedPitch};
+use crate::{Balance, ClipSettings, Level, Note, NoteStart, Repeats, Swing, TunedPitch};
 
-const _: () = assert!(size_of::<Repeating>() == 40);
+const _: () = assert!(size_of::<Repeating>() == 32);
 
-/// When a sequenced note starts, and when it and its parts end.
-///
-/// Later changes of the swing do not move them.
+/// When a sequenced note ends, and when its repeats start.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct NoteTime {
-    /// The pulse in its quarter note, without swing. Swing depends on no more than
-    /// this, because each of its pairs lies within a quarter note.
-    pulse: u16,
-    /// The pulse of the start with swing, from the same quarter note on.
-    swung: u16,
     length: u16,
-    /// The pulses for which the note sounds, with swing.
+    /// The pulses for which the note sounds.
     duration: u16,
+    /// The pulses from the start of the note to that of its first repeat without
+    /// swing. They are negative by the delay of the swing at the step.
+    offset: i16,
+    /// The pulses from the start of the clip to the step.
+    start: u16,
+    clip: ClipSettings,
     swing: Swing,
 }
 
 impl NoteTime {
     const UNUSED: Self = Self {
-        pulse: 0,
-        swung: 0,
         length: 0,
         duration: 1,
+        offset: 0,
+        start: 0,
+        clip: ClipSettings::DEFAULT,
         swing: Swing::STRAIGHT,
     };
 
-    /// Creates the time of a note of `length` pulses from its start without and with
-    /// swing.
-    pub(crate) fn new((start, delayed): (SongTime, SongTime), length: u16, swing: Swing) -> Self {
-        let pulse = start.pulse();
-        let delay = u16::try_from(delayed.pulses_since(start)).unwrap_or_default();
+    /// Creates the time of a note in a clip.
+    ///
+    /// The note starts `lead` pulses earlier than its swing and micro-timing say,
+    /// because they move it by half a step at most.
+    pub(crate) fn new(note: Note, clip: ClipSettings, lead: u16) -> Self {
+        let swing = note.swing();
+        let step_length = clip.step_length().pulses();
+        let start = u16::from(note.step().number()) * step_length;
+        let delay = swing.delay_of_step(note.step(), step_length);
+        let offset = lead.cast_signed() - i16::try_from(delay).unwrap_or_default();
         let mut time = Self {
-            pulse,
-            swung: pulse + delay,
-            length,
+            length: note.length().number().min(clip.pulses()),
             duration: 1,
+            offset,
+            start,
+            clip,
             swing,
         };
-        let duration = u16::try_from(time.passed(length.into()));
+        let duration = u16::try_from(time.passed(time.length.into()));
         time.duration = duration.unwrap_or(u16::MAX).max(1);
         time
     }
 
     /// Returns the pulses for which the note sounds.
-    pub(crate) fn duration(self) -> u32 {
+    pub(crate) fn duration(&self) -> u32 {
         self.duration.into()
     }
 
-    /// Returns the pulses from the start of the note to the start of the repeat
-    /// `index`, counted from 0.
-    fn repeat(self, index: u8, repeats: Repeats) -> u32 {
-        let time = u32::from(index) * u32::from(self.length);
-        let time = time.checked_div(repeats.count().into());
-        self.passed(time.unwrap_or_default())
+    /// Returns the pulses with swing from the start of the note to the time `pulses`
+    /// after it without swing.
+    fn passed(&self, pulses: u32) -> u32 {
+        self.groove().passed(pulses)
     }
 
-    /// Returns the pulses with swing in the first `pulses` without it.
-    fn passed(self, pulses: u32) -> u32 {
-        if self.swing == Swing::STRAIGHT {
-            return pulses;
+    #[inline]
+    fn groove(&self) -> Groove {
+        let step_length = u32::from(self.clip.step_length().pulses());
+        let steps = u32::from(self.clip.steps().number());
+        Groove {
+            swing: self.swing,
+            offset: self.offset.into(),
+            start: self.start.into(),
+            step_length,
+            paired: (steps & !1) * step_length,
+            clip_length: steps * step_length,
         }
-        let end = SongTime::START.plus(u32::from(self.pulse) + pulses);
-        let end = self.swing.apply(end).pulses_since(SongTime::START);
-        end.cast_unsigned().saturating_sub(self.swung.into())
+    }
+}
+
+/// How the swing moves the times of a note.
+#[derive(Clone, Copy, Debug)]
+struct Groove {
+    swing: Swing,
+    offset: i32,
+    start: u32,
+    step_length: u32,
+    /// The pulses of the steps that have a partner.
+    paired: u32,
+    clip_length: u32,
+}
+
+impl Groove {
+    #[inline]
+    fn passed(&self, pulses: u32) -> u32 {
+        let end = self.start + pulses;
+        let end = end.checked_sub(self.clip_length).unwrap_or(end);
+        let delay = if self.swing == Swing::STRAIGHT || end >= self.paired {
+            0
+        } else {
+            self.swing.delay_in_pair(end, self.step_length)
+        };
+        (pulses + delay).saturating_add_signed(self.offset)
     }
 }
 
 /// A sounding note that has repeats left, or had some.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Repeating {
-    /// The repeat that sounds.
-    pub(crate) id: NoteId,
     pub(crate) pitch: TunedPitch,
     /// The note count of the first repeat.
     count: u32,
     /// The count of pulses at which the first repeat started.
     start: u32,
-    /// The count of pulses at which the repeat that sounds ends.
-    end: u32,
     time: NoteTime,
     repeats: Repeats,
     /// The number of the repeat that sounds, from 0.
@@ -95,11 +125,9 @@ pub(crate) struct Repeating {
 
 impl Repeating {
     pub(crate) const UNUSED: Self = Self {
-        id: NoteId::new(0),
         pitch: TunedPitch::LOWEST,
         count: 0,
         start: 0,
-        end: 0,
         time: NoteTime::UNUSED,
         repeats: Repeats::ONCE,
         index: 0,
@@ -110,14 +138,16 @@ impl Repeating {
     };
 
     /// Creates the repeats of a note, of which the first starts at the pulse count
-    /// `start`.
-    pub(crate) fn new(note: NoteStart, repeats: Repeats, (start, time): (u32, NoteTime)) -> Self {
+    /// `start`, and returns the count at which that one ends.
+    pub(crate) fn new(
+        note: NoteStart,
+        repeats: Repeats,
+        (start, time): (u32, NoteTime),
+    ) -> (Self, u32) {
         let mut first = Self {
-            id: note.id(),
             pitch: note.pitch(),
             count: note.count(),
             start,
-            end: start,
             time,
             repeats,
             index: 0,
@@ -126,41 +156,37 @@ impl Repeating {
             pan: note.pan(),
             engine_value: note.engine_value(),
         };
-        first.find_next();
-        first
+        let end = first.find_next(start);
+        (first, end)
     }
 
-    pub(crate) const fn with_id(self, id: NoteId) -> Self {
-        Self { id, ..self }
+    /// Goes on to the next repeat, which starts at the count of pulses `now`, and
+    /// returns the count at which it ends. Without a next one, it returns `None`.
+    pub(crate) fn advance(&mut self, now: u32) -> Option<u32> {
+        self.index = self.next?.get();
+        Some(self.find_next(now))
     }
 
-    /// Returns the count of pulses at which the repeat that sounds ends.
-    pub(crate) const fn end(&self) -> u32 {
-        self.end
-    }
-
-    /// Goes on to the next repeat, and returns whether there is one.
-    pub(crate) fn advance(&mut self) -> bool {
-        let Some(next) = self.next else {
-            return false;
+    /// Finds the next repeat, which shares its pulse with neither the start of the
+    /// present one at the count of pulses `now` nor the end of the note. Returns the
+    /// count at which the present one ends.
+    fn find_next(&mut self, now: u32) -> u32 {
+        let now = now.wrapping_sub(self.start);
+        let groove = self.time.groove();
+        let length = u32::from(self.time.length);
+        let count = self.repeats.count();
+        let start_of = |index: u8| {
+            let time = (u32::from(index) * length).checked_div(count.into());
+            groove.passed(time.unwrap_or_default())
         };
-        self.index = next.get();
-        self.find_next();
-        true
-    }
-
-    /// Finds the end of the repeat that starts at `end`, and the next repeat that
-    /// shares its pulse with neither that start nor the end of the note.
-    fn find_next(&mut self) {
-        let now = self.end.wrapping_sub(self.start);
         let duration = self.time.duration();
-        let next = (self.index + 1..self.repeats.count())
-            .map(|index| (index, self.time.repeat(index, self.repeats)))
+        let next = (self.index + 1..count)
+            .map(|index| (index, start_of(index)))
             .find(|(_, start)| *start > now)
             .filter(|(_, start)| *start < duration);
         self.next = next.and_then(|(index, _)| NonZeroU8::new(index));
         let end = next.map_or(duration, |(_, start)| start);
-        self.end = self.start.wrapping_add(end);
+        self.start.wrapping_add(end)
     }
 
     /// Gives a start the values of the repeat that sounds.

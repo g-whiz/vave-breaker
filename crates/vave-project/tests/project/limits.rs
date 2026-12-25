@@ -17,7 +17,7 @@ fn clips(count: u8, content: impl Fn(u8) -> Vec<u8>) -> Vec<Section> {
     let mut sections: Vec<Section> = Vec::new();
     for clip in 0..count {
         let code = clip / 4 * 16 + 0x14;
-        let mut record = vec![clip % 4, 64, 3, 0];
+        let mut record = vec![clip % 4, 64, 3];
         record.extend(content(clip));
         match sections.last_mut() {
             Some((last, content)) if *last == code => content.extend(record),

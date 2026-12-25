@@ -2,10 +2,10 @@ use std::collections::{HashMap, HashSet};
 
 use vave_mod::{Interpolation, Norm, hash};
 use vave_seq::{
-    BLOCK_FRAMES, Balance, Chance, ClipId, ClipSettings, ClipStep, ClipSwing, Command, Condition,
-    Degree, Edit, FineOffset, Key, LaneSettings, LaunchQuantization, Level, Mode, Note, NoteLength,
+    BLOCK_FRAMES, Balance, Chance, ClipId, ClipSettings, ClipStep, Command, Condition, Degree,
+    Edit, FineOffset, Key, LaneSettings, LaunchQuantization, Level, Mode, Note, NoteLength,
     NoteNumber, NoteSource, PassCycle, PhantomStep, Pitch, PreviousNote, RepeatLevel, Repeats,
-    SceneIndex, StepCount, StepLength, Swing, SwingGrid, Tempo,
+    SceneIndex, StepCount, StepLength, Swing, Tempo,
 };
 
 use crate::{
@@ -32,48 +32,49 @@ const NEVER: i64 = i64::MAX;
 struct Rhythm {
     steps: u8,
     step_length: StepLength,
-    is_swung: bool,
-    /// The grid of the swing in pulses, and the share of its first half.
-    swing: (i64, u8),
 }
 
 impl Rhythm {
-    fn random(random: &mut Random, swing: (i64, u8)) -> Self {
+    fn random(random: &mut Random) -> Self {
         Self {
             steps: 1 + random.byte_below(16),
             step_length: random.item(&STEP_LENGTHS),
-            is_swung: random.below(4) > 0,
-            swing,
         }
     }
 
     fn settings(self) -> ClipSettings {
-        let swing = if self.is_swung {
-            ClipSwing::Follows
-        } else {
-            ClipSwing::Ignores
-        };
-        ClipSettings::new(StepCount::new(self.steps).unwrap(), self.step_length, swing)
+        ClipSettings::new(StepCount::new(self.steps).unwrap(), self.step_length)
     }
 
     fn pulses(self) -> i64 {
         i64::from(self.steps) * i64::from(self.step_length.pulses())
     }
 
-    /// Returns the pulse at which something at `time` without swing happens.
-    fn swung(self, time: i64) -> i64 {
-        let (grid, share) = self.swing;
-        if !self.is_swung {
-            return time;
+    /// Returns the pulses by which something at the pulse `time` of a clip, or of the
+    /// pass after it, comes later with the swing of a note.
+    fn delay(self, note: Note, time: i64) -> i64 {
+        let step = i64::from(self.step_length.pulses());
+        let time = time % self.pulses();
+        if time >= i64::from(self.steps / 2 * 2) * step {
+            return 0;
         }
-        let middle = (2 * grid * i64::from(share) + 50) / 100;
-        let (pair, place) = (time.div_euclid(2 * grid), time.rem_euclid(2 * grid));
-        let place = if place < grid {
-            place * middle / grid
+        let place = time % (2 * step);
+        let distance = if place < step {
+            place
         } else {
-            middle + (place - grid) * (2 * grid - middle) / grid
+            2 * step - place
         };
-        2 * grid * pair + place
+        let share = i64::from(note.swing().share());
+        (2 * distance * (share - 50) + 50) / 100
+    }
+
+    /// Returns the pulses from the step of a note to its start, first as its swing and
+    /// its micro-timing say, and then with the limit of less than half a step.
+    fn shifts(self, note: Note) -> (i64, i64) {
+        let step = i64::from(self.step_length.pulses());
+        let start = i64::from(note.step().number()) * step;
+        let own = (i64::from(note.micro_timing()) * step).div_euclid(256) + self.delay(note, start);
+        (own, own.min(step / 2 - 1))
     }
 }
 
@@ -122,11 +123,25 @@ fn is_chosen(note: Note, word: u32, pass: i64) -> bool {
     is_met && percent < f64::from(note.chance().number())
 }
 
+/// Returns the level of a repeat after `quieter` equal ratios, of which all but one of
+/// `count` together make a quarter.
+fn repeat_level(level: u8, quieter: i64, count: i64) -> u8 {
+    if quieter == 0 || level == 0 {
+        return level;
+    }
+    let ratio =
+        f64::from(i32::try_from(quieter).unwrap()) / f64::from(i32::try_from(count - 1).unwrap());
+    let share = (256.0 * (-2.0 * ratio).exp2()).round();
+    let quiet = (f64::from(level) * share / 256.0 + 0.5).floor().max(1.0);
+    (1..=level)
+        .find(|level| f64::from(*level) >= quiet)
+        .unwrap()
+}
+
 /// Returns the repeats of each note that plays before the pulse `until`, one list
 /// for each time that a note plays.
 fn sounds(run: &Run<'_>, until: i64) -> Vec<Vec<Sound>> {
     let rhythm = run.rhythm;
-    let step_length = f64::from(rhythm.step_length.pulses());
     let mut all = Vec::new();
     for pass in 0..=(until - run.origin) / rhythm.pulses() + 1 {
         for note in run.notes {
@@ -142,15 +157,17 @@ fn sounds(run: &Run<'_>, until: i64) -> Vec<Vec<Sound>> {
             let step = run.origin
                 + pass * rhythm.pulses()
                 + i64::from(note.step().number()) * i64::from(rhythm.step_length.pulses());
-            let shift = (f64::from(note.micro_timing()) * step_length / 256.0).floor();
-            #[expect(clippy::cast_possible_truncation, reason = "a shift is below a step")]
-            let time = step + shift as i64;
-            let own = rhythm.swung(time);
-            let mut start = own.max(run.origin);
+            let offset = step - run.origin - pass * rhythm.pulses();
+            let (own, limited) = rhythm.shifts(*note);
+            let swung = |passed: i64| {
+                let moved = rhythm.delay(*note, offset + passed) - rhythm.delay(*note, offset);
+                own + passed + moved - limited
+            };
+            let mut start = (step + limited).max(run.origin);
             if let Some((given, taken_back)) = run.wait
                 && start >= given
                 && start < taken_back
-                && rhythm.swung(step) >= run.launch
+                && step >= run.launch
             {
                 start = taken_back;
             }
@@ -159,17 +176,19 @@ fn sounds(run: &Run<'_>, until: i64) -> Vec<Vec<Sound>> {
             }
             let length = i64::from(note.length().number()).min(rhythm.pulses());
             let count = i64::from(note.repeats().count());
-            let end = start + (rhythm.swung(time + length) - own).max(1);
+            let end = start + swung(length).max(1);
             let first_count = hash(2, &[word, u32::try_from(pass).unwrap()]);
             let mut repeats: Vec<Sound> = Vec::new();
             for index in 0..count {
-                let share = match note.repeats().level() {
-                    RepeatLevel::Stays => count,
-                    RepeatLevel::Falls => count - index,
-                    RepeatLevel::Rises => index + 1,
+                let quieter = match note.repeats().level() {
+                    RepeatLevel::Stays => 0,
+                    RepeatLevel::Falls => index,
+                    RepeatLevel::Rises => count - 1 - index,
                 };
-                let level = i64::from(note.level().number()) * 2 * share + count;
-                let start = start + rhythm.swung(time + index * length / count) - own;
+                let start = match index {
+                    0 => start,
+                    _ => start + swung(index * length / count),
+                };
                 let is_apart = repeats.last().is_none_or(|last| last.start < start);
                 if !is_apart || (index > 0 && start >= end) {
                     continue;
@@ -178,7 +197,7 @@ fn sounds(run: &Run<'_>, until: i64) -> Vec<Vec<Sound>> {
                     start,
                     number: number(*note),
                     end,
-                    level: u8::try_from(level / (2 * count)).unwrap(),
+                    level: repeat_level(note.level().number(), quieter, count),
                     count: if index == 0 {
                         first_count
                     } else {
@@ -283,6 +302,11 @@ fn assert_plays(played: &Played, runs: &[Run<'_>], blocks: u32, tempo: Tempo, na
     assert_eq!(heard.len(), expected.len(), "{name}");
 }
 
+fn random_swing(random: &mut Random) -> Swing {
+    let share = 50 + random.byte_below(26);
+    Swing::new(random.item(&[50, 75, share])).unwrap()
+}
+
 fn random_notes(random: &mut Random, steps: u8, lowest: u8) -> Vec<Note> {
     let mut notes: Vec<Note> = Vec::new();
     for _ in 0..=random.below(14) {
@@ -316,7 +340,8 @@ fn random_notes(random: &mut Random, steps: u8, lowest: u8) -> Vec<Note> {
         .with_chance(Chance::new(random.item(&[100, 60])).unwrap())
         .with_condition(random.item(&conditions))
         .with_micro_timing(random.item(&timings))
-        .with_repeats(random.item(&[Repeats::ONCE, repeats]));
+        .with_repeats(random.item(&[Repeats::ONCE, repeats]))
+        .with_swing(random_swing(random));
         let is_taken = |other: &Note| (other.step(), other.pitch()) == (note.step(), note.pitch());
         if !notes.iter().any(is_taken) {
             notes.push(note);
@@ -332,12 +357,9 @@ fn run(seed: u32) -> bool {
     let mut random = Random::new(seed.wrapping_mul(0x9e37_79b9));
     let mut stage = Stage::new();
     let tempo = random.tempo();
-    let (grid, pulses) = random.item(&[(SwingGrid::Eighth, 480), (SwingGrid::Sixteenth, 240)]);
-    let share = random.item(&[50, 75, 50 + random.clone().byte_below(26)]);
-    let swing = Swing::new(grid, share).unwrap();
     let mut content = Vec::new();
     for place in 0..2 {
-        let rhythm = Rhythm::random(&mut random, (pulses, share));
+        let rhythm = Rhythm::random(&mut random);
         let notes = random_notes(&mut random, rhythm.steps, 40 + 3 * place);
         let id = ClipId::new(track(0), clip(place));
         stage.edit(Edit::Settings(id, rhythm.settings()));
@@ -345,7 +367,6 @@ fn run(seed: u32) -> bool {
         content.push((rhythm, notes));
     }
     stage.sequencer.command(Command::Tempo(tempo));
-    stage.sequencer.command(Command::Swing(swing));
     let (quantization, multiple) = random.item(&[
         (LaunchQuantization::Off, 1),
         (LaunchQuantization::Sixteenth, 240),
@@ -439,18 +460,17 @@ fn many_notes_and_repeats_play_as_in_a_simple_model() {
     run_all(40_000);
 }
 
-/// Returns the notes that play from the pulse `from` on and before `until`, if no
-/// note plays whose time without swing lies before `first`, each with its pulse.
-fn notes_between(run: &Run<'_>, first: i64, (from, until): (i64, i64)) -> Vec<(i64, u8)> {
+/// Returns the notes that play from the pulse `from` on and before `until`, each with
+/// its pulse.
+fn notes_between(run: &Run<'_>, (from, until): (i64, i64)) -> Vec<(i64, u8)> {
     let step_length = i64::from(run.rhythm.step_length.pulses());
     let mut played = Vec::new();
     for step in 0..60 {
         let place = step % i64::from(run.rhythm.steps);
         for note in run.notes {
-            let shift = i64::from(note.micro_timing()) * step_length;
-            let time = run.origin + step * step_length + shift.div_euclid(256);
-            let pulse = run.rhythm.swung(time).max(run.origin);
-            let is_heard = time >= first && (from..until).contains(&pulse);
+            let (_, shift) = run.rhythm.shifts(*note);
+            let pulse = (run.origin + step * step_length + shift).max(run.origin);
+            let is_heard = (from..until).contains(&pulse);
             if i64::from(note.step().number()) == place && is_heard {
                 played.push((pulse, step, number(*note)));
             }
@@ -461,23 +481,18 @@ fn notes_between(run: &Run<'_>, first: i64, (from, until): (i64, i64)) -> Vec<(i
     played.map(|(pulse, _, number)| (pulse, number)).collect()
 }
 
-/// Changes the length of the steps and the swing once, soon after a launch inside a
-/// swung pair, and checks that the clip goes on in the new grid.
+/// Changes the length of the steps once, soon after a launch, and checks that the clip
+/// goes on in the new grid.
 fn change_grid(seed: u32) {
     let mut random = Random::new(seed.wrapping_mul(0x9e37_79b9));
     let mut stage = Stage::new();
-    let swing = |random: &mut Random| {
-        let (grid, pulses) = random.item(&[(SwingGrid::Eighth, 480), (SwingGrid::Sixteenth, 240)]);
-        let share = random.item(&[50, 66, 75]);
-        let command = Command::Swing(Swing::new(grid, share).unwrap());
-        (command, (pulses, share))
-    };
-    let (command, old_swing) = swing(&mut random);
-    let old = Rhythm::random(&mut random, old_swing);
+    let old = Rhythm::random(&mut random);
     let notes: Vec<Note> = (0..old.steps)
         .map(|step| {
             let timing = random.word().to_le_bytes()[0].cast_signed();
-            note(step, 1, 40 + step).with_micro_timing(random.item(&[0, i8::MIN, timing]))
+            note(step, 1, 40 + step)
+                .with_micro_timing(random.item(&[0, i8::MIN, timing]))
+                .with_swing(random_swing(&mut random))
         })
         .collect();
     let id = ClipId::new(track(0), clip(0));
@@ -485,7 +500,7 @@ fn change_grid(seed: u32) {
     stage.add_notes(0, 0, notes.iter().copied());
     let tempo = Tempo::new(12_000).unwrap();
     let off = Command::Quantization(LaunchQuantization::Off);
-    for command in [command, Command::Tempo(tempo), off, Command::Start] {
+    for command in [Command::Tempo(tempo), off, Command::Start] {
         stage.sequencer.command(command);
     }
 
@@ -495,17 +510,11 @@ fn change_grid(seed: u32) {
     stage.launch(0, 0);
     let changed = launched + 1 + random.below(60);
     let [before, ..] = stage.blocks(changed - launched);
-    let (command, new_swing) = if random.below(2) == 0 {
-        swing(&mut random)
-    } else {
-        (command, old_swing)
-    };
-    let mut new = Rhythm::random(&mut random, new_swing);
+    let mut new = Rhythm::random(&mut random);
     new.steps = old.steps;
     while new.step_length == old.step_length {
         new.step_length = random.item(&STEP_LENGTHS);
     }
-    stage.sequencer.command(command);
     stage.edit(Edit::Settings(id, new.settings()));
     let [after, ..] = stage.blocks(150);
 
@@ -526,15 +535,9 @@ fn change_grid(seed: u32) {
             .map(|(pulse, number)| (frame_of(pulse), i32::from(number)))
             .collect()
     };
-    let expected = notes_between(&run(old), i64::MIN, (origin, now));
+    let expected = notes_between(&run(old), (origin, now));
     assert_eq!(before.notes(), frames(expected), "seed {seed}");
-    let has_passed = |rhythm: Rhythm, time: &i64| rhythm.swung(*time) >= now;
-    let first = |rhythm| {
-        let mut times = now - 1_000..=now;
-        times.find(|time| has_passed(rhythm, time)).unwrap()
-    };
-    let first = first(old).max(first(new));
-    let expected = notes_between(&run(new), first, (now, until));
+    let expected = notes_between(&run(new), (now, until));
     assert_eq!(after.notes(), frames(expected), "seed {seed}");
 }
 
@@ -547,35 +550,6 @@ fn a_new_step_length_goes_on_with_the_notes_that_have_not_passed() {
 #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
 fn many_new_step_lengths_go_on_with_the_notes_that_have_not_passed() {
     (0..60_000).for_each(change_grid);
-}
-
-#[test]
-fn an_early_note_on_the_first_step_plays_after_a_change_to_longer_steps() {
-    let id = ClipId::new(track(0), clip(0));
-    let settings =
-        |length| ClipSettings::new(StepCount::new(16).unwrap(), length, ClipSwing::Follows);
-    let swing = |share| Command::Swing(Swing::new(SwingGrid::Eighth, share).unwrap());
-    let mut stage = Stage::new();
-    stage.edit(Edit::Settings(
-        id,
-        settings(StepLength::ThirtySecondTriplet),
-    ));
-    stage.add_notes(0, 0, [note(0, 1, 60).with_micro_timing(-32)]);
-    let off = Command::Quantization(LaunchQuantization::Off);
-    for command in [swing(75), off, Command::Start] {
-        stage.sequencer.command(command);
-    }
-    let launched = blocks_until(440);
-    stage.blocks(launched);
-    let origin = next_pulse(launched, Tempo::new(12_000).unwrap());
-    stage.launch(0, 0);
-    let [before, ..] = stage.block();
-    assert_eq!(before.numbers(), []);
-
-    stage.edit(Edit::Settings(id, settings(StepLength::Quarter)));
-    let [after, ..] = stage.blocks(200);
-    let time = (origin - 120) * 3 / 2;
-    assert_eq!(after.notes(), [(frame_of(time), 60)]);
 }
 
 /// Returns the first frame at or after a pulse at 120 BPM.
@@ -595,11 +569,7 @@ fn repeated(count: u8) -> Repeats {
 /// Returns a stage whose first clip has 4 sixteenths, at 120 BPM.
 fn four_steps(notes: impl IntoIterator<Item = Note>) -> Stage {
     let mut stage = Stage::new();
-    let settings = ClipSettings::new(
-        StepCount::new(4).unwrap(),
-        StepLength::Sixteenth,
-        ClipSwing::Follows,
-    );
+    let settings = ClipSettings::new(StepCount::new(4).unwrap(), StepLength::Sixteenth);
     stage.edit(Edit::Settings(ClipId::new(track(0), clip(0)), settings));
     stage.add_notes(0, 0, notes);
     stage
@@ -634,9 +604,11 @@ fn repeats_of_a_note_share_its_length_and_its_values() {
     let rises = |count| Repeats::new(count, RepeatLevel::Rises).unwrap();
     let cases = [
         (repeated(4), vec![100, 100, 100, 100]),
-        (falls(4), vec![100, 75, 50, 25]),
-        (rises(4), vec![25, 50, 75, 100]),
-        (falls(3), vec![100, 67, 33]),
+        (falls(4), vec![100, 63, 40, 25]),
+        (rises(4), vec![25, 40, 63, 100]),
+        (falls(3), vec![100, 50, 25]),
+        (falls(2), vec![100, 25]),
+        (falls(8), vec![100, 82, 67, 55, 45, 37, 30, 25]),
         (rises(1), vec![100]),
     ];
     for (repeats, levels) in cases {
@@ -730,13 +702,14 @@ fn a_stop_ends_the_repeats() {
 }
 
 #[test]
-fn a_repeat_that_the_swing_moves_onto_the_end_is_left_out() {
-    let mut stage = four_steps([note(1, 3, 60).with_repeats(repeated(3))]);
-    let swing = Swing::new(SwingGrid::Sixteenth, 75).unwrap();
-    stage.sequencer.command(Command::Swing(swing));
+fn repeats_that_the_swing_moves_onto_one_pulse_play_once() {
+    let swing = Swing::new(74).unwrap();
+    let mut stage = four_steps([note(1, 3, 60).with_repeats(repeated(3)).with_swing(swing)]);
     stage.play(1);
     let [played, ..] = stage.blocks(blocks_until(900));
-    assert_eq!(played.notes(), [(frame_of(360), 60)]);
+    let expected = [355, 356].map(|pulse| (frame_of(pulse), 60));
+    assert_eq!(played.notes(), expected);
+    assert_eq!(played.end_frames().last(), Some(&frame_of(357)));
 }
 
 #[test]
@@ -963,8 +936,8 @@ fn a_new_swing_leaves_repeats_that_have_begun_alone() {
         .with_condition(Condition::FirstPass)]);
     stage.play(1);
     stage.block();
-    let swing = Swing::new(SwingGrid::Sixteenth, 75).unwrap();
-    stage.sequencer.command(Command::Swing(swing));
+    let swing = Swing::new(75).unwrap();
+    stage.edit(Edit::Swing(ClipId::new(track(0), clip(0)), swing));
     stage.add_notes(0, 0, [note(0, 1, 60)]);
     let [played, ..] = stage.blocks(blocks_until(900));
     let expected = [240, 480, 720].map(|pulse| (frame_of(pulse), 60));
@@ -977,16 +950,16 @@ fn a_new_swing_moves_the_notes_that_have_not_played() {
     let mut stage = four_steps(notes);
     stage.play(1);
     let [before, ..] = stage.blocks(blocks_until(650));
-    let swing = Swing::new(SwingGrid::Sixteenth, 75).unwrap();
-    stage.sequencer.command(Command::Swing(swing));
+    let swing = Swing::new(75).unwrap();
+    stage.edit(Edit::Swing(ClipId::new(track(0), clip(0)), swing));
     let [after, ..] = stage.blocks(blocks_until(1_400) - blocks_until(650));
     assert_eq!(before.notes(), [(frame_of(240), 61)]);
-    let expected = [(frame_of(840 + 30), 63), (frame_of(960 + 360), 61)];
+    let expected = [(frame_of(720 + 119), 63), (frame_of(960 + 240 + 119), 61)];
     assert_eq!(after.notes(), expected);
 }
 
 #[test]
-fn an_edit_moves_a_note_until_its_time_has_come() {
+fn a_note_that_an_edit_moves_plays_once_in_each_pass() {
     let play = |from: i8, to: i8| {
         let mut stage = four_steps([note(1, 20, 60).with_micro_timing(from)]);
         stage.play(1);
@@ -997,8 +970,9 @@ fn an_edit_moves_a_note_until_its_time_has_come() {
     };
     let at = |pulse| vec![(frame_of(pulse), 60)];
     assert_eq!(play(64, 32), (vec![], at(270)));
-    assert_eq!(play(64, -64), (vec![], vec![]));
-    assert_eq!(play(-64, 64), (at(180), at(300)));
+    let next = (240..250).find(|pulse| frame_of(*pulse) >= blocks_until(240) * 128);
+    assert_eq!(play(64, -64), (vec![], at(next.unwrap())));
+    assert_eq!(play(-64, 64), (at(180), vec![]));
     assert_eq!(play(-64, -32), (at(180), vec![]));
 }
 

@@ -1,15 +1,16 @@
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
+use std::collections::HashSet;
 
 use vave_mod::{
     Interpolation, LaneIndex, Modulator, ModulatorKind, Norm, ParameterIndex, Patch, PatchChange,
     Place, Scope, SlotIndex,
 };
 use vave_seq::{
-    CLIP_NOTES, Changed, ClipId, ClipIndex, ClipSettings, ClipStep, ClipSwing, Edit, EditError,
-    History, HistoryError, Key, LaneSettings, Launch, Level, MELODIC_EFFECTS, Mode, Note,
-    NoteLength, NoteNumber, Other, PhantomStep, Pitch, SceneIndex, Song, StepCount, StepLength,
+    CLIP_NOTES, Changed, ClipId, ClipIndex, ClipSettings, ClipStep, Edit, EditError, History,
+    HistoryError, Key, LaneSettings, Launch, Level, MELODIC_EFFECTS, Mode, Note, NoteLength,
+    NoteNumber, Other, PhantomStep, Pitch, SceneIndex, Song, StepCount, StepLength, Swing,
     TrackIndex, Tuning, TuningOffset, UserTuningIndex,
 };
 
@@ -141,6 +142,7 @@ impl Model {
                 let (_, notes, lanes) = clip_content(&self.song, clip);
                 notes.len() + 13 * lanes.iter().flatten().count() + 1
             }
+            Edit::Swing(clip, _) => clip_content(&self.song, clip).1.len() + 1,
             Edit::Lane(_, _, None) => 13,
             _ => 2,
         };
@@ -309,10 +311,11 @@ fn random_edit(random: &mut Random) -> Edit {
     let scene = SceneIndex::new(random.byte_below(4)).unwrap();
     match random.below(64) {
         0 => Edit::Clear(clip),
-        1..4 => {
+        1 => Edit::Swing(clip, Swing::new(50 + random.byte_below(3)).unwrap()),
+        2..4 => {
             let steps = StepCount::new(1 + random.byte_below(64)).unwrap();
             let length = random.item(&[StepLength::Eighth, StepLength::Sixteenth]);
-            Edit::Settings(clip, ClipSettings::new(steps, length, ClipSwing::Follows))
+            Edit::Settings(clip, ClipSettings::new(steps, length))
         }
         4 => Edit::Lane(clip, lane, None),
         5..12 => Edit::Lane(
@@ -478,11 +481,7 @@ fn random_launch(number: u32) -> Launch {
 #[test]
 fn the_fullest_clip_is_cleared_and_comes_back_in_one_step() {
     let mut model = Model::new(full_song());
-    let settings = ClipSettings::new(
-        StepCount::new(64).unwrap(),
-        StepLength::Eighth,
-        ClipSwing::Follows,
-    );
+    let settings = ClipSettings::new(StepCount::new(64).unwrap(), StepLength::Eighth);
     model.apply(&Edit::Settings(id(0, 0), settings)).unwrap();
     model.end_step();
     model.apply(&Edit::Clear(id(0, 0))).unwrap();
@@ -495,6 +494,32 @@ fn the_fullest_clip_is_cleared_and_comes_back_in_one_step() {
     }
     assert!(model.undo());
     assert!(model.undo());
+}
+
+#[test]
+fn a_new_swing_of_a_clip_is_undone_for_each_note() {
+    let mut model = Model::new(full_song());
+    let share = |song: &Song, on: u8| {
+        let notes = song.clip(id(on, 0)).notes();
+        notes
+            .map(|note| note.swing().share())
+            .collect::<HashSet<_>>()
+    };
+    let one = note(0, 100, 1).with_swing(Swing::new(58).unwrap());
+    model.apply(&Edit::Note(id(0, 0), one)).unwrap();
+    model.end_step();
+    let swing = Edit::Swing(id(0, 0), Swing::new(66).unwrap());
+    model.apply(&swing).unwrap();
+    assert_eq!(share(&model.song, 0), HashSet::from([66]));
+    assert_eq!(share(&model.song, 1), HashSet::from([50]));
+    assert!(model.undo());
+    assert_eq!(share(&model.song, 0), HashSet::from([50, 58]));
+    assert!(model.redo());
+    assert_eq!(share(&model.song, 0), HashSet::from([66]));
+    assert!(model.undo());
+    let same = Edit::Swing(id(1, 0), Swing::STRAIGHT);
+    model.apply(&same).unwrap();
+    assert!(model.redo(), "an edit without an effect keeps the redo");
 }
 
 /// Changes 256 notes of a full song in one step, and returns the song before it.
@@ -513,11 +538,7 @@ fn louder(place: u8, level: u8) -> Note {
 
 #[test]
 fn a_full_step_refuses_another_change_and_comes_back_whole() {
-    let settings = ClipSettings::new(
-        StepCount::new(7).unwrap(),
-        StepLength::Eighth,
-        ClipSwing::Follows,
-    );
+    let settings = ClipSettings::new(StepCount::new(7).unwrap(), StepLength::Eighth);
     let first = louder(0, 1);
     let split = Edit::Split(id(2, 0), step(1), first.pitch());
     let edits = [
@@ -637,11 +658,7 @@ fn clearing_a_track_is_one_step_up_to_256_values() {
 
 #[test]
 fn the_fullest_clip_fits_beside_23_entries_and_no_more() {
-    let settings = ClipSettings::new(
-        StepCount::new(64).unwrap(),
-        StepLength::Eighth,
-        ClipSwing::Follows,
-    );
+    let settings = ClipSettings::new(StepCount::new(64).unwrap(), StepLength::Eighth);
     for (others, held) in [(23, 0), (24, 0), (0, 23), (23, 100), (24, 100)] {
         let mut song = full_song();
         song.apply(&Edit::Settings(id(0, 0), settings)).unwrap();
@@ -837,10 +854,7 @@ fn a_direct_edit_counts_only_if_it_changes_something() {
         Edit::Value(clip, lane(0), step(2), Some(value(8))),
         Edit::Value(clip, lane(0), step(9), Some(value(8))),
         Edit::Value(clip, lane(0), step(2), None),
-        Edit::Settings(
-            clip,
-            ClipSettings::new(steps, StepLength::Sixteenth, ClipSwing::Follows),
-        ),
+        Edit::Settings(clip, ClipSettings::new(steps, StepLength::Sixteenth)),
         Edit::Launch(scene, track(2), Launch::Stop),
         Edit::SceneMode(scene, Some((Key::C, Mode::Dorian))),
         Edit::Tuning(UserTuningIndex::new(2).unwrap(), Tuning::new(offsets)),
@@ -882,7 +896,7 @@ fn a_direct_clear_counts_only_if_the_clip_has_content() {
         Some(Edit::Lane(clip, lane(0), Some(lane_settings(3)))),
         Some(Edit::Settings(
             clip,
-            ClipSettings::new(steps, StepLength::Sixteenth, ClipSwing::Follows),
+            ClipSettings::new(steps, StepLength::Sixteenth),
         )),
     ];
     for content in contents {
@@ -1053,7 +1067,7 @@ fn notes_come_back_from_the_last_to_the_first_into_a_pool_that_is_almost_full() 
 fn a_playing_lane_follows_an_undo_of_its_settings_and_of_the_clip() {
     let clip = id(0, 0);
     let steps = StepCount::new(12).unwrap();
-    let shorter = ClipSettings::new(steps, StepLength::Sixteenth, ClipSwing::Follows);
+    let shorter = ClipSettings::new(steps, StepLength::Sixteenth);
     let edits = |settings: LaneSettings| {
         let held = LaneSettings::new(
             settings.parameter(),

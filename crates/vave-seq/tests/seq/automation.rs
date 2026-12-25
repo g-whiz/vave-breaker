@@ -3,10 +3,9 @@ use vave_mod::{
     Place, Scope, SlotIndex, TICK_FRAMES, TrackModulation,
 };
 use vave_seq::{
-    BLOCK_FRAMES, BlockOutput, ClipId, ClipSettings, ClipStep, ClipSwing, Clock, Command, Degree,
-    Edit, Event, Frames, Key, LaneSettings, Launch, LaunchQuantization, Level, LiveNote, Mode,
-    Note, NoteLength, NoteSource, PhantomStep, Pitch, SceneIndex, SongTime, StepCount, StepLength,
-    Swing, SwingGrid, TICKS, Tempo, TickIndex,
+    BLOCK_FRAMES, BlockOutput, ClipId, ClipSettings, ClipStep, Clock, Command, Degree, Edit, Event,
+    Key, LaneSettings, Launch, LaunchQuantization, Mode, Note, NoteLength, NoteSource, PhantomStep,
+    Pitch, SceneIndex, SongTime, StepCount, StepLength, Swing, TICKS, Tempo, TickIndex,
 };
 
 use crate::{
@@ -263,7 +262,7 @@ fn an_edit_of_the_value_that_sounds_is_heard_in_the_next_block() {
     assert_eq!(stage.blocks(300)[0].segments, []);
 }
 
-/// Plays with random edits, launches, tempos, and swings, and compares the engine
+/// Plays with random edits, launches, and tempos, and compares the engine
 /// in each tick with the movement that the song gives for the same time.
 fn follow(seed: u32) {
     let mut random = Random::new(seed);
@@ -282,7 +281,6 @@ fn follow(seed: u32) {
     stage.play(1);
     let mut clock = Clock::new(Tempo::new(12_000).unwrap());
     let mut time = SongTime::START;
-    let mut swing = Swing::STRAIGHT;
     let mut playing = (ids[0], SongTime::START);
     for block in 0..2_000 {
         match random.below(24) {
@@ -292,9 +290,8 @@ fn follow(seed: u32) {
                 stage.sequencer.command(Command::Tempo(tempo));
             }
             1 | 2 => {
-                let grid = random.item(&[SwingGrid::Eighth, SwingGrid::Sixteenth]);
-                swing = Swing::new(grid, 50 + random.byte_below(26)).unwrap();
-                stage.sequencer.command(Command::Swing(swing));
+                let swing = Swing::new(50 + random.byte_below(26)).unwrap();
+                stage.edit(Edit::Swing(ClipId::new(track(0), clip(0)), swing));
             }
             3 => stage.launch(0, random.byte_below(2)),
             4 | 5 => {
@@ -305,7 +302,7 @@ fn follow(seed: u32) {
             6 => {
                 let steps = StepCount::new(1 + random.byte_below(16)).unwrap();
                 let lengths = [StepLength::Sixteenth, StepLength::ThirtySecondTriplet];
-                let settings = ClipSettings::new(steps, random.item(&lengths), ClipSwing::Follows);
+                let settings = ClipSettings::new(steps, random.item(&lengths));
                 stage.edit(Edit::Settings(playing.0, settings));
             }
             7 | 8 => engine.load(&mut stage, rate, random.item(&[None, Some(0), Some(3)])),
@@ -326,7 +323,7 @@ fn follow(seed: u32) {
             }
             let tick = times.tick(time, index);
             let view = stage.song.clip(playing.0).lane(lane(0)).unwrap();
-            let Some(span) = view.span(playing.1, swing, tick) else {
+            let Some(span) = view.span(playing.1, tick) else {
                 continue;
             };
             let expected = rate_at(span.segment(tick).value().into());
@@ -423,7 +420,6 @@ fn a_reset_ends_the_automation_whatever_command_follows() {
         Command::Start,
         Command::Stop,
         Command::Tempo(Tempo::MAX),
-        Command::Swing(Swing::new(SwingGrid::Eighth, 60).unwrap()),
         Command::Mode(Key::C, Mode::Major),
         Command::PressFill,
         Command::ReleaseFill,
@@ -591,14 +587,12 @@ fn the_seed_goes_out_at_a_start_and_after_a_change() {
 }
 
 #[test]
-fn a_launch_inside_a_swung_pair_sends_at_most_two_segments_for_a_lane() {
+fn a_launch_at_any_time_sends_at_most_two_segments_for_a_lane() {
     let mut stage = Stage::new();
     let [rate, _] = lfo(&mut stage);
     add_lane(&mut stage, 0, 0, rate, &[(0, 0), (1, 32_768)]);
     add_lane(&mut stage, 1, 0, rate, &[(0, 32_768), (1, 0)]);
     stage.add_notes(0, 1, [note(0, 50, 60)]);
-    let swing = Swing::new(SwingGrid::Sixteenth, 51).unwrap();
-    stage.sequencer.command(Command::Swing(swing));
     let quantization = LaunchQuantization::Off;
     stage.sequencer.command(Command::Quantization(quantization));
     stage.play(1);
@@ -609,31 +603,6 @@ fn a_launch_inside_a_swung_pair_sends_at_most_two_segments_for_a_lane() {
         let [played, ..] = stage.block();
         assert!(played.segments.len() <= 2);
     }
-}
-
-#[test]
-fn a_live_note_before_the_delayed_first_step_hears_the_end_of_the_clip() {
-    let mut stage = Stage::new();
-    let mode = stage.patches[0].parameter(Place::NoteEffects, 1).unwrap();
-    let choice = |entry| Norm::for_choice(entry, 19).steps();
-    add_lane(&mut stage, 0, 0, mode, &[(0, choice(2)), (15, choice(3))]);
-    let swing = Swing::new(SwingGrid::Sixteenth, 75).unwrap();
-    stage.sequencer.command(Command::Swing(swing));
-    let off = Command::Quantization(LaunchQuantization::Off);
-    stage.sequencer.command(off);
-    stage.sequencer.command(Command::Start);
-    stage.blocks(20);
-    stage.launch(0, 0);
-    let third = Pitch::Degree(Degree::new(2).unwrap());
-    let play = |stage: &mut Stage| {
-        let live = LiveNote::new(NoteSource::Key(0), third, Level::FULL);
-        let arrival = Frames::new(stage.arrival(100).number());
-        stage.sequencer.note_on(track(0), live, arrival).unwrap();
-        stage.block()[0].numbers()
-    };
-    assert_eq!(play(&mut stage), [63]);
-    stage.blocks(40);
-    assert_eq!(play(&mut stage), [64]);
 }
 
 #[test]

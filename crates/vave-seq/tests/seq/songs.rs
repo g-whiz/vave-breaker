@@ -4,10 +4,10 @@ use alloc::collections::BTreeMap;
 
 use vave_mod::{Interpolation, LaneIndex, Norm, ParameterIndex};
 use vave_seq::{
-    CLIP_NOTES, ClipId, ClipIndex, ClipSettings, ClipStep, ClipSwing, Edit, EditError, Key,
-    LANE_PAGES, LaneSettings, Launch, Level, Mode, NOTE_CHUNKS, NOTES_PER_CHUNK, Note, NoteLength,
-    NoteNumber, PhantomStep, Pitch, STEP_NOTES, STEPS_PER_PAGE, SceneIndex, Song, StepCount,
-    StepLength, TrackIndex, Tuning, TuningOffset, UserTuningIndex,
+    CLIP_NOTES, ClipId, ClipIndex, ClipSettings, ClipStep, Edit, EditError, Key, LANE_PAGES,
+    LaneSettings, Launch, Level, Mode, NOTE_CHUNKS, NOTES_PER_CHUNK, Note, NoteLength, NoteNumber,
+    PhantomStep, Pitch, STEP_NOTES, STEPS_PER_PAGE, SceneIndex, Song, StepCount, StepLength,
+    TrackIndex, Tuning, TuningOffset, UserTuningIndex,
 };
 
 use crate::random::Random;
@@ -247,7 +247,6 @@ fn random_settings(random: &mut Random) -> ClipSettings {
     ClipSettings::new(
         StepCount::new(1 + random.byte_below(64)).unwrap(),
         random.item(&[StepLength::Quarter, StepLength::ThirtySecondTriplet]),
-        random.item(&[ClipSwing::Follows, ClipSwing::Ignores]),
     )
 }
 
@@ -337,7 +336,7 @@ fn a_shorter_clip_keeps_what_lies_after_its_end() {
     let mut song = Song::new();
     song.apply(&Edit::Note(id, note(15, 60))).unwrap();
     let long = song.clip(id).settings();
-    let short = ClipSettings::new(StepCount::new(1).unwrap(), long.step_length(), long.swing());
+    let short = ClipSettings::new(StepCount::new(1).unwrap(), long.step_length());
     assert_eq!((long.pulses(), short.pulses()), (3840, 240));
     song.apply(&Edit::Settings(id, short)).unwrap();
     assert!(song.clip(id).notes().eq([note(15, 60)]));

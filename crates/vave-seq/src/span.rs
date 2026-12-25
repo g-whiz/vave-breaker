@@ -1,6 +1,6 @@
 use vave_mod::{Interpolation, Norm, Segment};
 
-use crate::{ClipSettings, ClipStep, LaneView, PhantomStep, SongTime, Swing, TickTime};
+use crate::{ClipSettings, ClipStep, LaneView, PhantomStep, SongTime, TickTime};
 
 const UNITS_PER_SEGMENT: f32 = 4_294_967_296.0;
 
@@ -59,8 +59,7 @@ impl LaneSpan {
 /// The place of a tick in a clip that plays, the same for all lanes.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PlaceInClip {
-    swing: Swing,
-    /// The start of the pass, without swing.
+    /// The start of the pass.
     pass: SongTime,
     length: u32,
     step_length: u32,
@@ -69,14 +68,13 @@ pub(crate) struct PlaceInClip {
 
 impl PlaceInClip {
     /// Finds the place of the last pulse of a tick in a clip that began at
-    /// `origin` and has the swing `swing`.
-    pub(crate) fn new(clip: ClipSettings, origin: SongTime, swing: Swing, tick: TickTime) -> Self {
+    /// `origin`.
+    pub(crate) fn new(clip: ClipSettings, origin: SongTime, tick: TickTime) -> Self {
         let length = u32::from(clip.pulses());
         let step_length = u32::from(clip.step_length().pulses());
-        let now = swing.latest_until(tick.last_pulse());
+        let now = tick.last_pulse();
         let elapsed = now.offset_in(origin, length);
         Self {
-            swing,
             pass: now.minus(elapsed),
             length,
             step_length,
@@ -105,8 +103,7 @@ impl LaneView<'_> {
     /// Finds the movement to which the last pulse of a tick belongs, or returns
     /// `None` when no step of the clip has a value.
     ///
-    /// The first pass of the clip began at `origin`, which counts before `swing`.
-    /// Every pass plays the same, so before the first step with a value, the
+    /// The first pass of the clip began at `origin`. Every pass plays the same, so before the first step with a value, the
     /// first pass also goes on from the end of an imagined earlier one.
     ///
     /// The function searches only as far as the nearest values, reads each step of
@@ -118,7 +115,7 @@ impl LaneView<'_> {
     /// use vave_mod::{Interpolation, LaneIndex, Norm, ParameterIndex};
     /// use vave_seq::{
     ///     ClipId, ClipIndex, ClipStep, Clock, Edit, LaneSettings, PhantomStep, Song, SongTime,
-    ///     Swing, Tempo, TickIndex, TrackIndex,
+    ///     Tempo, TickIndex, TrackIndex,
     /// };
     ///
     /// let mut song = Song::new();
@@ -133,14 +130,14 @@ impl LaneView<'_> {
     /// let third_quarter = SongTime::new(2, 0)?;
     /// let tick = clock.next_block().tick(third_quarter, TickIndex::new(0)?);
     /// let lane = song.clip(clip).lane(lane).ok_or("no lane")?;
-    /// let span = lane.span(SongTime::START, Swing::STRAIGHT, tick).ok_or("no value")?;
+    /// let span = lane.span(SongTime::START, tick).ok_or("no value")?;
     /// assert!((span.segment(tick).value() - 0.5).abs() < 0.001);
     /// # Ok::<(), Box<dyn core::error::Error>>(())
     /// ```
     #[must_use]
-    pub fn span(self, origin: SongTime, swing: Swing, tick: TickTime) -> Option<LaneSpan> {
+    pub fn span(self, origin: SongTime, tick: TickTime) -> Option<LaneSpan> {
         let clip = self.clip().settings();
-        self.span_at(&PlaceInClip::new(clip, origin, clip.swing_in(swing), tick))
+        self.span_at(&PlaceInClip::new(clip, origin, tick))
     }
 
     /// Finds the movement at a place in the clip, as [`span`](Self::span) does.
@@ -169,8 +166,8 @@ impl LaneView<'_> {
             (None, PhantomStep::Value(value)) => (next_pass, value),
         };
         Some(LaneSpan {
-            start: place.swing.apply(start),
-            end: place.swing.apply(end),
+            start,
+            end,
             from,
             to,
             interpolation: self.settings().interpolation(),

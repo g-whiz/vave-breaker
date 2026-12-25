@@ -150,7 +150,7 @@ fn edit(session: &mut Session, clip: ClipId, edit: &Edit) -> Result<(), EditErro
     let steps = old.steps().number();
     if after > steps || (before == steps && after < steps) {
         let steps = StepCount::new(after).unwrap_or(old.steps());
-        let settings = ClipSettings::new(steps, old.step_length(), old.swing());
+        let settings = ClipSettings::new(steps, old.step_length());
         session.edit(&Edit::Settings(clip, settings))?;
     }
     Ok(())

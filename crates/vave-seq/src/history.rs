@@ -1,10 +1,8 @@
 use core::ops::Range;
 
-use vave_mod::LaneIndex;
-
 use crate::{
     ClipId, Edit, EditError, OTHER_BYTES, Other, SceneIndex, Song, TRACKS, UserTuningIndex,
-    song::{Entry, Exchanged, Location, NoteCounts, Room, Touched},
+    song::{Content, Entry, Exchanged, Location, NoteCounts, Room, Touched},
 };
 
 /// The number of entries. A position in the ring is a byte, which wraps around.
@@ -175,8 +173,8 @@ impl History {
                 song.apply(edit)?;
                 self.keep_or_restore(song, replaced)
             }
-            Touched::Cells(clip, lane) => {
-                let is_fitting = self.keep_content(song, clip, lane);
+            Touched::Cells(clip, content) => {
+                let is_fitting = self.keep_content(song, clip, content);
                 if is_fitting {
                     song.apply(edit)?;
                 }
@@ -359,20 +357,20 @@ impl History {
         true
     }
 
-    /// Adds what an edit removes from a clip, which is all or what belongs to a lane.
+    /// Adds the part of a clip that an edit can change.
     /// If the step has no room for it, adds nothing and returns `false`.
-    fn keep_content(&mut self, song: &Song, clip: ClipId, lane: Option<LaneIndex>) -> bool {
+    fn keep_content(&mut self, song: &Song, clip: ClipId, content: Content) -> bool {
         let kept = self.kept_cells(clip);
         if self.open > 0 {
             let mut missing = 0;
-            song.visit_content(clip, lane, |cell, _| {
+            song.visit_content(clip, content, |cell, _| {
                 missing += u16::from(!kept.contains(cell.byte()));
             });
             if self.open + missing > ENTRIES {
                 return false;
             }
         }
-        song.visit_content(clip, lane, |cell, entry| {
+        song.visit_content(clip, content, |cell, entry| {
             if !kept.contains(cell.byte()) {
                 self.push(entry);
             }

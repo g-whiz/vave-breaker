@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
 use vave_seq::{
-    Chance, ClipId, ClipSettings, ClipSwing, Command, Condition, Edit, NoteId, NoteSource,
-    NoteStart, PassCycle, StepCount, StepLength, Tempo,
+    Chance, ClipId, ClipSettings, Command, Condition, Edit, NoteId, NoteSource, NoteStart,
+    PassCycle, StepCount, StepLength, Tempo,
 };
 
 use crate::stage::{Stage, clip, note, track};
@@ -11,11 +11,7 @@ use crate::stage::{Stage, clip, note, track};
 /// step, so a pass takes 80 pulses.
 fn one_step() -> Stage {
     let mut stage = Stage::new();
-    let settings = ClipSettings::new(
-        StepCount::new(1).unwrap(),
-        StepLength::ThirtySecondTriplet,
-        ClipSwing::Follows,
-    );
+    let settings = ClipSettings::new(StepCount::new(1).unwrap(), StepLength::ThirtySecondTriplet);
     stage.edit(Edit::Settings(ClipId::new(track(0), clip(0)), settings));
     stage.sequencer.command(Command::Tempo(Tempo::MAX));
     stage

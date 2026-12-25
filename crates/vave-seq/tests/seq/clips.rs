@@ -1,7 +1,7 @@
 use vave_seq::{
-    BLOCK_FRAMES, ClipId, ClipSettings, ClipStep, ClipSwing, Command, Condition, Degree, Edit, Key,
-    Launch, LaunchQuantization, Mode, Note, NoteLength, NoteSource, PassCycle, Pitch, SceneIndex,
-    StepCount, StepLength, Swing, SwingGrid, Tempo,
+    BLOCK_FRAMES, ClipId, ClipSettings, ClipStep, Command, Condition, Degree, Edit, Key, Launch,
+    LaunchQuantization, Mode, Note, NoteLength, NoteSource, PassCycle, Pitch, SceneIndex,
+    StepCount, StepLength, Swing, Tempo,
 };
 
 use crate::stage::{Stage, clip, note, track};
@@ -20,7 +20,7 @@ fn blocks_until(pulse: u32) -> u32 {
 }
 
 fn settings(steps: u8, length: StepLength) -> ClipSettings {
-    ClipSettings::new(StepCount::new(steps).unwrap(), length, ClipSwing::Follows)
+    ClipSettings::new(StepCount::new(steps).unwrap(), length)
 }
 
 #[test]
@@ -265,14 +265,17 @@ fn more_notes_than_a_block_can_start_are_refused_and_steal_none() {
 #[test]
 fn the_shortest_note_lasts_a_pulse_also_with_swing() {
     let mut stage = Stage::new();
-    let swing = Swing::new(SwingGrid::Sixteenth, 75).unwrap();
+    let swing = Swing::new(75).unwrap();
     stage.sequencer.command(Command::Tempo(Tempo::MAX));
-    stage.sequencer.command(Command::Swing(swing));
     stage.edit(Edit::Settings(
         ClipId::new(track(0), clip(0)),
         settings(64, StepLength::ThirtySecondTriplet),
     ));
-    stage.add_notes(0, 0, (0..64).map(|step| note(step, 1, step)));
+    stage.add_notes(
+        0,
+        0,
+        (0..64).map(|step| note(step, 1, step).with_swing(swing)),
+    );
     stage.play(1);
     let [played, ..] = stage.blocks(420);
     assert!(played.starts.len() > 64);
@@ -340,7 +343,6 @@ fn a_reset_keeps_the_settings_and_forgets_the_fill_and_the_scene() {
     stage.edit(Edit::SceneMode(scene, Some((Key::C, Mode::NaturalMinor))));
     let commands = [
         Command::Tempo(Tempo::new(24_000).unwrap()),
-        Command::Swing(Swing::new(SwingGrid::Sixteenth, 75).unwrap()),
         Command::Mode(Key::new(2).unwrap(), Mode::Major),
         Command::Quantization(LaunchQuantization::Quarter),
         Command::PressFill,
@@ -360,7 +362,7 @@ fn a_reset_keeps_the_settings_and_forgets_the_fill_and_the_scene() {
     stage.launch(0, 1);
     let [played, ..] = stage.blocks(200);
     let half = |pulse: u32| start + frame(pulse).div_ceil(2);
-    let expected = [(half(960 + 360), 66), (half(960 + 3 * 240 + 120), 67)];
+    let expected = [(half(960 + 240), 66), (half(960 + 3 * 240), 67)];
     for ((frame, number), (exact, expected)) in played.notes().into_iter().zip(expected) {
         assert_eq!(number, expected);
         assert!(frame.abs_diff(exact) <= 12, "{frame} is not {exact}");
@@ -387,40 +389,97 @@ fn a_scene_that_waits_for_a_start_brings_its_mode() {
 }
 
 #[test]
-fn a_swing_delays_the_steps_of_a_clip_that_follows_it() {
-    let delayed = |step: u32| step * SIXTEENTH + 120 * (step % 2);
-    let straight = |step: u32| step * SIXTEENTH;
-    let times: [&dyn Fn(u32) -> u32; 2] = [&delayed, &straight];
-    for (time, clip_swing) in times
-        .into_iter()
-        .zip([ClipSwing::Follows, ClipSwing::Ignores])
-    {
-        for steps in [16, 3] {
+fn a_swing_delays_the_notes_on_every_second_step_of_the_clip() {
+    for (step_length, exact) in [(StepLength::Sixteenth, 72), (StepLength::Eighth, 144)] {
+        for count in [16, 3] {
             let mut stage = Stage::new();
-            let count = StepCount::new(steps).unwrap();
-            let settings = ClipSettings::new(count, StepLength::Sixteenth, clip_swing);
+            let settings = settings(count, step_length);
             stage.edit(Edit::Settings(ClipId::new(track(0), clip(0)), settings));
-            stage.add_notes(0, 0, (0..steps).map(|step| note(step, 240, 40 + step)));
-            let swing = Swing::new(SwingGrid::Sixteenth, 75).unwrap();
-            stage.sequencer.command(Command::Swing(swing));
+            let swing = Swing::new(65).unwrap();
+            let late_notes = (0..count).map(|step| note(step, 80, 40 + step).with_swing(swing));
+            stage.add_notes(0, 0, late_notes);
             stage.play(1);
-            let [played, ..] = stage.blocks(blocks_until(33 * SIXTEENTH));
-            let starts: Vec<u32> = played.notes().iter().map(|(frame, _)| *frame).collect();
-            let expected: Vec<u32> = (0..33).map(|step| frame(time(step))).collect();
-            assert_eq!(starts[..32], expected[..32]);
-            for (end, next) in played.end_frames().iter().zip(&expected[1..]) {
-                assert_eq!(end, next);
-            }
+            let length = u32::from(step_length.pulses());
+            let [played, ..] = stage.blocks(blocks_until(33 * length));
+            let expected: Vec<u32> = (0..33)
+                .map(|step| {
+                    let is_second = step % u32::from(count) % 2 == 1;
+                    frame(step * length + if is_second { exact } else { 0 })
+                })
+                .collect();
+            let starts = played.notes().into_iter().map(|(frame, _)| frame);
+            assert!(starts.take(32).eq(expected[..32].iter().copied()));
         }
     }
 }
 
 #[test]
-fn a_clip_launched_inside_a_swung_pair_starts_with_its_delayed_first_step() {
+fn notes_of_one_step_play_in_the_order_of_their_swing() {
+    let on = |step, number, share| note(step, 60, number).with_swing(Swing::new(share).unwrap());
     let mut stage = Stage::new();
-    stage.add_notes(0, 0, [note(0, 100, 60), note(1, 100, 61)]);
-    let swing = Swing::new(SwingGrid::Sixteenth, 75).unwrap();
-    stage.sequencer.command(Command::Swing(swing));
+    let notes = [on(1, 60, 70), on(1, 62, 50), on(1, 61, 60), on(2, 63, 75)];
+    stage.add_notes(0, 0, notes);
+    stage.play(1);
+    let [played, ..] = stage.blocks(blocks_until(3 * SIXTEENTH));
+    let expected = [(240, 62), (240 + 48, 61), (240 + 96, 60), (480, 63)];
+    assert_eq!(
+        played.notes(),
+        expected.map(|(pulse, number)| (frame(pulse), number))
+    );
+}
+
+#[test]
+fn a_swung_note_ends_where_a_note_with_the_same_swing_starts() {
+    let swing = Swing::new(68).unwrap();
+    for steps in [16, 5] {
+        let mut stage = Stage::new();
+        let settings = settings(steps, StepLength::Sixteenth);
+        stage.edit(Edit::Settings(ClipId::new(track(0), clip(0)), settings));
+        let notes = (0..steps).map(|step| note(step, 240, 40 + step).with_swing(swing));
+        stage.add_notes(0, 0, notes);
+        stage.play(1);
+        let [played, ..] = stage.blocks(blocks_until(33 * SIXTEENTH));
+        let starts: Vec<u32> = played.notes().iter().map(|(frame, _)| *frame).collect();
+        for (end, next) in played.end_frames().iter().zip(&starts[1..]) {
+            assert_eq!(end, next);
+        }
+    }
+}
+
+#[test]
+fn the_swing_and_the_micro_timing_of_a_note_add_up_to_less_than_half_a_step() {
+    let cases = [
+        (60, 64, 48 + 60),
+        (75, 0, 119),
+        (75, 127, 119),
+        (75, -128, 0),
+        (50, 127, 119),
+    ];
+    for (share, timing, expected) in cases {
+        let swung = note(1, 240, 60)
+            .with_swing(Swing::new(share).unwrap())
+            .with_micro_timing(timing);
+        let mut stage = Stage::new();
+        stage.add_notes(0, 0, [swung]);
+        stage.play(1);
+        let [played, ..] = stage.blocks(blocks_until(4 * SIXTEENTH));
+        assert_eq!(
+            played.notes(),
+            [(frame(240 + expected), 60)],
+            "{share} {timing}"
+        );
+        let shift = (i32::from(timing) * 240).div_euclid(256);
+        let end = frame(480_u32.saturating_add_signed(shift));
+        assert_eq!(played.end_frames(), [end], "{share} {timing}");
+    }
+}
+
+#[test]
+fn a_clip_launched_between_two_steps_of_the_song_starts_at_once() {
+    let swing = Swing::new(70).unwrap();
+    let mut stage = Stage::new();
+    let notes = [note(0, 100, 60), note(1, 100, 61)];
+    stage.add_notes(0, 0, notes.map(|note| note.with_swing(swing)));
     let off = Command::Quantization(LaunchQuantization::Off);
     stage.sequencer.command(off);
     stage.sequencer.command(Command::Start);
@@ -432,17 +491,7 @@ fn a_clip_launched_inside_a_swung_pair_starts_with_its_delayed_first_step() {
     assert_ne!(origin, 0);
     stage.launch(0, 0);
     let [played, ..] = stage.blocks(100);
-    let delayed = |pulse: u32| {
-        if pulse < 240 {
-            pulse * 360 / 240
-        } else {
-            360 + (pulse - 240) * 120 / 240
-        }
-    };
-    let expected = [
-        (frame(delayed(origin)), 60),
-        (frame(delayed(origin + 240)), 61),
-    ];
+    let expected = [(frame(origin), 60), (frame(origin + 240 + 96), 61)];
     assert_eq!(played.notes(), expected);
 }
 
@@ -469,7 +518,7 @@ fn steps_of_another_length_go_on_in_their_new_grid() {
 }
 
 #[test]
-fn a_new_step_length_and_swing_repeat_no_step_that_has_played() {
+fn a_new_step_length_repeats_no_step_that_has_played() {
     let mut stage = Stage::new();
     stage.add_notes(0, 0, (0..16).map(|step| note(step, 20, 40 + step)));
     stage.play(1);
@@ -477,28 +526,8 @@ fn a_new_step_length_and_swing_repeat_no_step_that_has_played() {
     assert_eq!(before.numbers(), [40, 41]);
     let id = ClipId::new(track(0), clip(0));
     stage.edit(Edit::Settings(id, settings(16, StepLength::ThirtySecond)));
-    let swing = Swing::new(SwingGrid::Sixteenth, 75).unwrap();
-    stage.sequencer.command(Command::Swing(swing));
     let [after, ..] = stage.blocks(40);
-    assert_eq!(after.notes()[0], (frame(360 + 60), 43));
-}
-
-#[test]
-fn a_new_step_length_before_the_delayed_first_step_keeps_that_step() {
-    let mut stage = Stage::new();
-    stage.add_notes(0, 0, (0..16).map(|step| note(step, 20, 40 + step)));
-    let swing = Swing::new(SwingGrid::Sixteenth, 75).unwrap();
-    stage.sequencer.command(Command::Swing(swing));
-    let off = Command::Quantization(LaunchQuantization::Off);
-    stage.sequencer.command(off);
-    stage.sequencer.command(Command::Start);
-    stage.blocks(20);
-    stage.launch(0, 0);
-    assert_eq!(stage.block()[0].starts, []);
-    let id = ClipId::new(track(0), clip(0));
-    stage.edit(Edit::Settings(id, settings(16, StepLength::ThirtySecond)));
-    let [played, ..] = stage.blocks(100);
-    assert_eq!(played.numbers()[..3], [40, 41, 42]);
+    assert_eq!(after.notes()[0], (frame(360), 43));
 }
 
 #[test]

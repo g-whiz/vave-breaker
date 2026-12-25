@@ -42,7 +42,7 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 
 ## 3. Owner Decisions
 
-The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-18, OD-32, and OD-43, which date from 2026-12-23, and OD-90 to OD-95, which date from 2026-12-24.
+The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-18, OD-32, and OD-43, which date from 2026-12-23, and OD-90 to OD-95 and OD-120 to OD-123, which date from 2026-12-24.
 
 | Decision | Subject | Content |
 | --- | --- | --- |
@@ -117,6 +117,10 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the pres
 | OD-93 | Drum models | The drum kit has separate models for the drums of the Roland TR-808 and TR-909, beside the tone of OD-12 and the noise of OD-63. The owner accepted their sound: "The new 808 and 909s sound very good". The hi-hats and cymbals of the 909 stay recordings, and the LinnDrum is next in priority. The paragraphs after this table quote the owner. |
 | OD-94 | Voices under overload | A direction and not a decision on details: "If we're running into computing power constraints under extreme conditions, rather than ordinary conditions, consider the idea of using a voice stealing scheme where the least recently triggered voice is just cancelled and swapped out for anyone." Section 10.1 of `docs/design/engine.md` proposes the details. |
 | OD-95 | Last voice of a track | Under overload, the last voice that still sounds on a track goes last: "Yes, last on the track." Section 10.1 of `docs/design/engine.md` proposes what this means for chords, held notes, and releases. |
+| OD-120 | Swing | Each note has its own swing, and the project has none: "swing should not be a project wide setting. it should be a per-note setting, or a per-clip setting if that is not feasible". It is feasible (Section 3.2 of `docs/design/sequencer.md`). |
+| OD-121 | Chance of a note that repeats | It decides once for all repeats: "chance should skip the note (and thus the whole roll)". |
+| OD-122 | Level of repeats that fall or rise | Quieter than the 18 dB below the loudest repeat that the owner heard: "not bad. definitely could go a bit quieter". An agent chose 24 dB. |
+| OD-123 | Gap between the repeats of a note | "no gap. gaps either come from an arpegiator's gate param, or from adsr settings" |
 
 The owner was also offered four as the number of connections, inserts, and drum hits, and did not choose it. The 32 connections (OD-43), 3 inserts (OD-6), and 8 configurable hits (OD-12) therefore stay.
 
@@ -305,7 +309,7 @@ The design uses the lower figure of 464 KiB. This split is a proposal for the be
 | Loops of the metal oscillators for both drum kits (Section 4.3.3 of `docs/design/engine.md`) | 8 |
 | Reserve | 24 |
 
-Of the 48 KiB for the open project, 33,900 bytes have a use so far, with 4,156 bytes for the history of the undo (Section 4 of `docs/design/sequencer.md`).
+Of the 48 KiB for the open project, 33,404 bytes have a use so far, with 4,156 bytes for the history of the undo (Section 4 of `docs/design/sequencer.md`).
 
 The main code has a stack of 16 KiB, and the interrupts have one of 4 KiB directly below it. `crates/vave-firmware/stacks.ld` sets both sizes and fails the build if the static data reaches the stacks. The kernels already fill three quarters of a stack of 8 KiB, and rendering on CPU0 (PROP-4) comes on top of the main loop. The interrupts use little, because none of them renders (Section 6.1). `just check-device-stack-depth` reports the use of both stacks (Section 5 of `docs/design/device-toolchain.md`). CPU1 needs a stack of its own, which has to fit into the other 12 KiB of the row.
 

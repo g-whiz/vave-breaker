@@ -7,8 +7,8 @@ use vave_mod::{
 };
 use vave_project::Project;
 use vave_seq::{
-    ClipIndex, ClipSettings, ClipSwing, Edit, Key, LaneSettings, Launch, LaunchQuantization,
-    MELODIC_EFFECTS, Mode, PhantomStep, SceneIndex, StepCount, StepLength, SwingGrid, TrackIndex,
+    ClipIndex, ClipSettings, Edit, Key, LaneSettings, Launch, LaunchQuantization, MELODIC_EFFECTS,
+    Mode, PhantomStep, SceneIndex, StepCount, StepLength, TrackIndex,
 };
 
 use crate::{
@@ -79,7 +79,7 @@ fn modes_and_keys_have_their_codes() {
         *project.settings_mut() = project.settings().with_mode(key, mode);
         let scene = SceneIndex::new(1).unwrap();
         edit(&mut project, Edit::SceneMode(scene, Some((key, mode))));
-        assert_eq!(section(&project, 1)[4..6], [semitones, code]);
+        assert_eq!(section(&project, 1)[2..4], [semitones, code]);
         let scene = [1, 0, 0, 0, 0, semitones + 1, code];
         assert_eq!(section(&project, 4), scene);
     }
@@ -98,16 +98,7 @@ fn quantizations_have_their_codes() {
     for (code, quantization) in (0..).zip(quantizations) {
         let mut project = Project::new();
         *project.settings_mut() = project.settings().with_quantization(quantization);
-        assert_eq!(section(&project, 1)[6], code);
-    }
-}
-
-#[test]
-fn swing_grids_have_their_codes() {
-    for (code, grid) in [(0, SwingGrid::Eighth), (1, SwingGrid::Sixteenth)] {
-        let mut project = Project::new();
-        *project.settings_mut() = project.settings().with_swing(grid, 61).unwrap();
-        assert_eq!(section(&project, 1)[2..4], [code, 61]);
+        assert_eq!(section(&project, 1)[4], code);
     }
 }
 
@@ -133,7 +124,7 @@ fn launches_have_their_codes() {
 }
 
 #[test]
-fn step_lengths_and_the_swing_of_a_clip_have_their_codes() {
+fn step_lengths_have_their_codes() {
     let lengths = [
         StepLength::Quarter,
         StepLength::Eighth,
@@ -144,22 +135,11 @@ fn step_lengths_and_the_swing_of_a_clip_have_their_codes() {
         StepLength::ThirtySecondTriplet,
     ];
     for (code, length) in (0..).zip(lengths) {
-        for (swing_code, swing) in [(0, ClipSwing::Follows), (1, ClipSwing::Ignores)] {
-            let mut project = Project::new();
-            let settings = ClipSettings::new(StepCount::new(9).unwrap(), length, swing);
-            edit(&mut project, Edit::Settings(clip(0, 2), settings));
-            assert_eq!(section(&project, 0x14), [2, 9, code, swing_code, 0, 0]);
-        }
+        let mut project = Project::new();
+        let settings = ClipSettings::new(StepCount::new(9).unwrap(), length);
+        edit(&mut project, Edit::Settings(clip(0, 2), settings));
+        assert_eq!(section(&project, 0x14), [2, 9, code, 0, 0]);
     }
-}
-
-#[test]
-fn a_clip_that_differs_only_in_its_swing_is_stored() {
-    let mut project = Project::new();
-    let new = project.song().clip(clip(0, 0)).settings();
-    let settings = ClipSettings::new(new.steps(), new.step_length(), ClipSwing::Ignores);
-    edit(&mut project, Edit::Settings(clip(0, 0), settings));
-    assert_eq!(section(&project, 0x14), [0, 16, 3, 1, 0, 0]);
 }
 
 #[test]
@@ -230,7 +210,7 @@ fn places_interpolations_and_phantom_steps_have_their_codes() {
                 let settings = LaneSettings::new(parameter, interpolation, phantom);
                 let lane = Edit::Lane(clip(0, 0), LaneIndex::new(6).unwrap(), Some(settings));
                 edit(&mut project, lane);
-                let mut expected = vec![0, 16, 3, 0, 0, 1, 6, place_code, 1, code, phantom_code];
+                let mut expected = vec![0, 16, 3, 0, 1, 6, place_code, 1, code, phantom_code];
                 expected.extend([0; 10]);
                 assert_eq!(section(&project, 0x14), expected);
             }

@@ -2,8 +2,8 @@ use vave_mod::{Access, Curve, LANES, Lane, LaneIndex, Patch};
 
 use crate::{
     BlockTime, ClipId, ClipIndex, ClipStart, ClipView, FineOffset, Frame, Key, LaneSegment,
-    LaneSpan, Launch, LiveNote, Mode, NoteId, NoteStart, SceneIndex, Song, SongTime, Swing,
-    TickIndex, TickTime, TrackIndex,
+    LaneSpan, Launch, LiveNote, Mode, NoteId, NoteStart, SceneIndex, Song, SongTime, TickIndex,
+    TickTime, TrackIndex,
     effects::{Scale, StepEffects},
     output::TrackOutput,
     playing::{Fill, Playing},
@@ -50,12 +50,7 @@ impl Waiting {
     fn playing(self, context: &Context<'_>) -> Option<Playing> {
         let clip = self.clip?;
         let settings = context.clip(clip).settings();
-        Some(Playing::new(
-            clip,
-            self.time,
-            settings,
-            context.shared.swing,
-        ))
+        Some(Playing::new(clip, self.time, settings))
     }
 }
 
@@ -90,7 +85,6 @@ pub(crate) struct Shared<'a> {
     pub(crate) block: BlockTime,
     /// The time of the pulse 0 of the block.
     pub(crate) start: SongTime,
-    pub(crate) swing: Swing,
     pub(crate) mode: (Key, Mode),
     /// The key and the mode that wait for their time.
     pub(crate) waiting_mode: Option<WaitingMode>,
@@ -175,7 +169,7 @@ impl Track {
     /// played lies at `first_pulse`.
     ///
     /// A lane gets a segment for each of its movements. The first tick also sends
-    /// what an edit, a new swing, or a new tempo changes. In a block that starts a
+    /// what an edit or a new tempo changes. In a block that starts a
     /// clip, the lanes of the old one do nothing, unless the engine has lost them.
     /// A lane therefore gets at most two segments in a block.
     pub(crate) fn move_lanes(
@@ -208,7 +202,7 @@ impl Track {
         let is_moved = is_first
             && self.playing.as_mut().is_some_and(|playing| {
                 let clip = context.clip(playing.clip);
-                let is_moved = playing.update(clip.settings(), context.shared.swing, first_pulse);
+                let is_moved = playing.update(clip.settings(), first_pulse);
                 self.reader.update(playing, clip, first_pulse);
                 is_moved
             });
@@ -302,33 +296,18 @@ impl Track {
 
     /// Starts the notes of the clip that are due at a pulse.
     ///
-    /// The last notes of a step and the first ones of the next step can share a
-    /// pulse, because swing moves times closer together. Steps that a change has
-    /// made late play one per pulse.
+    /// All of them belong to one step. Steps that a change has made late play one per
+    /// pulse.
     fn play_notes(
-        &mut self,
-        context: &Context<'_>,
-        clip: ClipId,
-        pulse: Pulse,
-        output: &mut TrackOutput,
-    ) {
-        if !self.reader.is_due(pulse.time) {
-            return;
-        }
-        let is_on_time = self.reader.is_on_time(pulse.time);
-        self.play_step(context, clip, pulse, output);
-        if is_on_time && self.reader.is_on_time(pulse.time) {
-            self.play_step(context, clip, pulse, output);
-        }
-    }
-
-    fn play_step(
         &mut self,
         context: &Context<'_>,
         id: ClipId,
         pulse: Pulse,
         output: &mut TrackOutput,
     ) {
+        if !self.reader.is_due(pulse.time) {
+            return;
+        }
         let clip = context.shared.song.clip(id);
         let launch = self.waiting.map(|launch| launch.time);
         let Some(step) = self.reader.due_step(clip, pulse.time, launch) else {
@@ -457,7 +436,7 @@ impl Track {
 enum Search {
     /// Those whose movement has ended.
     Ended,
-    /// All of them, because an edit or the swing may have changed them.
+    /// All of them, because an edit may have changed them.
     All,
     /// All of them, and the engine needs each one, because it knows none.
     New,

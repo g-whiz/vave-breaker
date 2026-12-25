@@ -2,11 +2,11 @@ use vave_engine::chops::{Chop, Chops};
 use vave_mod::{Curve, Descriptor, ModuleDescriptor, Norm, Patch, PatchChange, PatchError, Place};
 use vave_seq::{
     Changed, Edit, EditError, History, HistoryError, Key, LaunchQuantization, Mode, OTHER_BYTES,
-    Other, Song, Swing, SwingGrid, TRACKS, Tempo, TrackIndex,
+    Other, Song, TRACKS, Tempo, TrackIndex,
 };
 
 use crate::{
-    RangeError, SharedPlace,
+    SharedPlace,
     counts::{NAME_BYTES, SHARED_PARAMETERS, SHARED_PLACES},
 };
 
@@ -105,8 +105,6 @@ impl ProjectName {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     tempo: Tempo,
-    swing_grid: SwingGrid,
-    swing_share: u8,
     key: Key,
     mode: Mode,
     quantization: LaunchQuantization,
@@ -129,8 +127,6 @@ impl Settings {
         };
         Self {
             tempo: TEMPO,
-            swing_grid: SwingGrid::Sixteenth,
-            swing_share: 50,
             key: Key::C,
             mode: Mode::Chromatic,
             quantization: LaunchQuantization::Bar,
@@ -141,23 +137,6 @@ impl Settings {
     #[must_use]
     pub const fn with_tempo(self, tempo: Tempo) -> Self {
         Self { tempo, ..self }
-    }
-
-    /// Sets the swing from its interval and the share of the first interval of a
-    /// pair in percent.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RangeError`] when `share` lies outside 50 to 75.
-    pub const fn with_swing(self, grid: SwingGrid, share: u8) -> Result<Self, RangeError> {
-        if Swing::new(grid, share).is_err() {
-            return Err(RangeError);
-        }
-        Ok(Self {
-            swing_grid: grid,
-            swing_share: share,
-            ..self
-        })
     }
 
     /// Sets the key and the mode.
@@ -179,27 +158,6 @@ impl Settings {
     #[must_use]
     pub const fn tempo(self) -> Tempo {
         self.tempo
-    }
-
-    /// Returns the swing for the sequencer.
-    #[must_use]
-    pub const fn swing(self) -> Swing {
-        match Swing::new(self.swing_grid, self.swing_share) {
-            Ok(swing) => swing,
-            Err(_) => Swing::STRAIGHT,
-        }
-    }
-
-    /// Returns the interval of the swing.
-    #[must_use]
-    pub const fn swing_grid(self) -> SwingGrid {
-        self.swing_grid
-    }
-
-    /// Returns the share of the first interval of a pair, from 50 to 75 percent.
-    #[must_use]
-    pub const fn swing_share(self) -> u8 {
-        self.swing_share
     }
 
     /// Returns the key.

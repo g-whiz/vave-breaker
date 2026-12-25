@@ -3,10 +3,10 @@ use vave_mod::{
     Place, Scope, SlotIndex,
 };
 use vave_seq::{
-    CLIPS, ClipId, ClipSettings, ClipStep, ClipSwing, Command, Condition, Degree, Edit, Key,
-    LaneSettings, Launch, LaunchQuantization, Level, LiveNote, MELODIC_EFFECTS, MidiChannel, Mode,
-    Note, NoteLength, NoteNumber, NoteSource, PhantomStep, Pitch, RepeatLevel, Repeats, SceneIndex,
-    StepCount, StepLength, Swing, SwingGrid, TRACKS, TrackIndex,
+    CLIPS, ClipId, ClipSettings, ClipStep, Command, Condition, Degree, Edit, Key, LaneSettings,
+    Launch, LaunchQuantization, Level, LiveNote, MELODIC_EFFECTS, MidiChannel, Mode, Note,
+    NoteLength, NoteNumber, NoteSource, PhantomStep, Pitch, RepeatLevel, Repeats, SceneIndex,
+    StepCount, StepLength, Swing, TRACKS, TrackIndex,
 };
 
 use crate::{
@@ -70,11 +70,14 @@ fn clip_edit(random: &mut Random) -> Edit {
     let lane = LaneIndex::new(random.byte_below(8)).unwrap();
     match random.below(18) {
         0 => Edit::Clear(id),
-        1 | 2 => {
+        1 => {
+            let swing = Swing::new(50 + random.byte_below(26)).unwrap();
+            Edit::Swing(id, swing)
+        }
+        2 => {
             let steps = StepCount::new(1 + random.byte_below(16)).unwrap();
-            let swing = random.item(&[ClipSwing::Follows, ClipSwing::Ignores]);
             let step_length = random.item(&STEP_LENGTHS);
-            Edit::Settings(id, ClipSettings::new(steps, step_length, swing))
+            Edit::Settings(id, ClipSettings::new(steps, step_length))
         }
         3 => {
             let parameter = u16::from(random.byte_below(PARAMETERS));
@@ -104,7 +107,8 @@ fn clip_edit(random: &mut Random) -> Edit {
             let note = note
                 .with_condition(random.item(&CONDITIONS))
                 .with_micro_timing(random.item(&[0, timing]))
-                .with_repeats(random.item(&[Repeats::ONCE, repeats]));
+                .with_repeats(random.item(&[Repeats::ONCE, repeats]))
+                .with_swing(Swing::new(50 + random.byte_below(26)).unwrap());
             Edit::Note(id, note)
         }
     }
@@ -114,12 +118,7 @@ fn command(random: &mut Random, stage: &Stage) -> Command {
     match random.below(16) {
         0..3 => Command::Start,
         3 => Command::Stop,
-        4 | 5 => Command::Tempo(random.tempo()),
-        6 => {
-            let share = 50 + random.byte_below(26);
-            let grid = random.item(&[SwingGrid::Eighth, SwingGrid::Sixteenth]);
-            Command::Swing(Swing::new(grid, share).unwrap())
-        }
+        4..7 => Command::Tempo(random.tempo()),
         7 => {
             let key = Key::new(random.byte_below(12)).unwrap();
             Command::Mode(key, random.item(Mode::ALL))

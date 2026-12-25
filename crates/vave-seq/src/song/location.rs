@@ -5,8 +5,8 @@ use vave_mod::{LANES, LaneIndex};
 use super::{LaneView, Song, clip_mut, release_page};
 use crate::{
     CLIP_NOTES, CLIPS, ClipId, ClipSettings, ClipStep, Edit, Key, LaneSettings, Launch, Mode,
-    NOTES_PER_CHUNK, Note, PAGES_PER_LANE, Pitch, SceneIndex, TRACKS, TrackIndex, TuningOffset,
-    UserTuningIndex,
+    NOTES_PER_CHUNK, Note, PAGES_PER_LANE, Pitch, SceneIndex, Swing, TRACKS, TrackIndex,
+    TuningOffset, UserTuningIndex,
     clip::{Clip, Lane, PARTS_PER_PAGE, Page, PagePart},
 };
 
@@ -167,11 +167,21 @@ impl Entry {
 pub(crate) enum Touched {
     /// At most two places.
     Few([Option<Location>; 2]),
-    /// The cells of a clip that belong to a lane, or all of them. No limit of the
-    /// song refuses the edit.
-    Cells(ClipId, Option<LaneIndex>),
+    /// Some of the cells of a clip. No limit of the song refuses the edit.
+    Cells(ClipId, Content),
     /// The whole song.
     Everything,
+}
+
+/// The part of a clip that an edit can change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Content {
+    /// All that the clip has.
+    All,
+    /// The notes with another swing than this one.
+    Unlike(Swing),
+    /// A lane with its values.
+    Lane(LaneIndex),
 }
 
 /// Whether an exchange may take a chunk or a page.
@@ -226,8 +236,9 @@ impl Song {
         let one = |place| Touched::Few([place, None]);
         match *edit {
             Edit::Reset => Touched::Everything,
-            Edit::Clear(clip) => Touched::Cells(clip, None),
-            Edit::Lane(clip, lane, None) => Touched::Cells(clip, Some(lane)),
+            Edit::Clear(clip) => Touched::Cells(clip, Content::All),
+            Edit::Lane(clip, lane, None) => Touched::Cells(clip, Content::Lane(lane)),
+            Edit::Swing(clip, swing) => Touched::Cells(clip, Content::Unlike(swing)),
             Edit::Settings(clip, _) => one(cell(clip, Some(Cell::SETTINGS))),
             Edit::Lane(clip, lane, Some(_)) => one(cell(clip, Cell::lane_settings(lane))),
             Edit::Value(clip, lane, step, _) => one(cell(clip, Cell::value(lane, step))),
@@ -297,25 +308,33 @@ impl Song {
     }
 
     /// Calls `visit` with everything in a clip that a cleared one does not have, or
-    /// only with what belongs to a lane.
+    /// only with a part of it.
     pub(crate) fn visit_content(
         &self,
         id: ClipId,
-        lane: Option<LaneIndex>,
+        content: Content,
         mut visit: impl FnMut(Cell, Entry),
     ) {
         let view = self.clip(id);
-        if lane.is_none() {
-            for (place, note) in view.notes().enumerate() {
-                if let Some(cell) = Cell::note(place) {
-                    visit(cell, Entry::Note(id, cell, note));
-                }
-            }
-            if view.settings() != Clip::EMPTY.settings {
-                visit(Cell::SETTINGS, Entry::Settings(id, view.settings()));
+        for (place, note) in view.notes().enumerate() {
+            let is_visited = match content {
+                Content::All => true,
+                Content::Unlike(swing) => note.swing() != swing,
+                Content::Lane(_) => false,
+            };
+            if is_visited && let Some(cell) = Cell::note(place) {
+                visit(cell, Entry::Note(id, cell, note));
             }
         }
-        for index in LaneIndex::all().filter(|index| lane.is_none_or(|lane| lane == *index)) {
+        if content == Content::All && view.settings() != Clip::EMPTY.settings {
+            visit(Cell::SETTINGS, Entry::Settings(id, view.settings()));
+        }
+        let is_visited = |index: &LaneIndex| match content {
+            Content::All => true,
+            Content::Unlike(_) => false,
+            Content::Lane(lane) => lane == *index,
+        };
+        for index in LaneIndex::all().filter(is_visited) {
             let Some(lane) = view.clip.lane(index) else {
                 continue;
             };

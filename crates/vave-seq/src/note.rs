@@ -1,6 +1,6 @@
 use vave_mod::{Amount, Norm};
 
-use crate::{ClipStep, OCTAVE, RangeError};
+use crate::{ClipStep, OCTAVE, RangeError, Swing};
 
 /// The number of semitones in an octave, for signed arithmetic.
 pub(crate) const SEMITONES: i32 = 12;
@@ -247,9 +247,9 @@ impl Condition {
 pub enum RepeatLevel {
     /// Every repeat has the level of the note.
     Stays,
-    /// Each repeat is quieter than the one before.
+    /// Each repeat is quieter than the one before, down to a quarter of the level.
     Falls,
-    /// Each repeat is louder than the one before.
+    /// Each repeat is louder than the one before, from a quarter of the level on.
     Rises,
 }
 
@@ -293,39 +293,66 @@ impl Repeats {
 
     /// Returns the level of the repeat `index`, counted from 0, of a note with the
     /// level `level`.
+    ///
+    /// Only a note without a level has repeats without one.
     pub(crate) fn level_of(self, index: u8, level: Level) -> Level {
-        let count = u16::from(self.count);
-        let share = match self.level {
+        let from_loudest = match self.level {
             RepeatLevel::Stays => return level,
-            RepeatLevel::Falls => self.count.saturating_sub(index),
-            RepeatLevel::Rises => index + 1,
+            RepeatLevel::Falls => index,
+            RepeatLevel::Rises => self.count.saturating_sub(index + 1),
         };
-        let product = u16::from(level.0) * u16::from(share) + count / 2;
-        let quotient = product.checked_div(count).unwrap_or_default();
-        u8::try_from(quotient).map_or(level, |quotient| Level(quotient.min(level.0)))
+        let place = usize::from(from_loudest).checked_sub(1);
+        let share = place.and_then(|place| {
+            let shares = LEVEL_SHARES.get(usize::from(self.count).checked_sub(2)?)?;
+            shares.get(place)
+        });
+        let Some(share) = share else {
+            return level;
+        };
+        let product = (u16::from(level.0) * u16::from(*share) + 128) / 256;
+        let quieter = u8::try_from(product).map_or(level.0, |product| product.max(1));
+        Level(quieter.min(level.0))
+    }
+}
+
+/// The levels of 2 to 8 repeats after the loudest one, in 1/256 of its level.
+///
+/// The last one is always a quarter, and each has the same ratio to the one before it.
+/// The instruments square the level of a note, so the steps are equal in decibels and
+/// end 24 dB below the loudest repeat.
+const LEVEL_SHARES: [[u8; 7]; 7] = [
+    [64, 64, 64, 64, 64, 64, 64],
+    [128, 64, 64, 64, 64, 64, 64],
+    [161, 102, 64, 64, 64, 64, 64],
+    [181, 128, 91, 64, 64, 64, 64],
+    [194, 147, 111, 84, 64, 64, 64],
+    [203, 161, 128, 102, 81, 64, 64],
+    [210, 172, 141, 116, 95, 78, 64],
+];
+
+impl RepeatLevel {
+    const fn to_bits(self) -> u8 {
+        match self {
+            Self::Stays => 0,
+            Self::Falls => 1,
+            Self::Rises => 2,
+        }
     }
 
-    const fn to_byte(self) -> u8 {
-        let level = match self.level {
-            RepeatLevel::Stays => 0,
-            RepeatLevel::Falls => 1,
-            RepeatLevel::Rises => 2,
-        };
-        level << 4 | self.count
-    }
-
-    const fn from_byte(byte: u8) -> Result<Self, RangeError> {
-        let level = match byte >> 4 {
-            0 => RepeatLevel::Stays,
-            1 => RepeatLevel::Falls,
-            2 => RepeatLevel::Rises,
+    const fn from_bits(bits: u8) -> Result<Self, RangeError> {
+        Ok(match bits {
+            0 => Self::Stays,
+            1 => Self::Falls,
+            2 => Self::Rises,
             _ => return Err(RangeError),
-        };
-        Self::new(byte & 0xf, level)
+        })
     }
 }
 
 const _: () = assert!(size_of::<Note>() == Note::BYTES);
+
+/// The bits of a byte of a note that hold one less than the number of its repeats.
+const COUNT_BITS: u8 = 0x07;
 
 /// A note of a clip.
 ///
@@ -346,7 +373,9 @@ const _: () = assert!(size_of::<Note>() == Note::BYTES);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Note {
     length: NoteLength,
-    step: ClipStep,
+    /// The step in the lower 6 bits, and above them how the level of the repeats goes
+    /// on.
+    step: u8,
     pitch: u8,
     fine_offset: FineOffset,
     micro_timing: i8,
@@ -355,6 +384,8 @@ pub struct Note {
     engine_value: Balance,
     chance: Chance,
     condition: u8,
+    /// One less than the number of repeats in the lower 3 bits, and above them the
+    /// swing.
     repeats: u8,
 }
 
@@ -365,13 +396,13 @@ impl Note {
     pub(crate) const UNUSED: Self =
         Self::new(ClipStep::FIRST, NoteLength(1), Pitch::Note(NoteNumber(0)));
 
-    /// Creates a note at full level that always plays, once and exactly on its
-    /// step.
+    /// Creates a note at full level that always plays, once, without swing, and
+    /// exactly on its step.
     #[must_use]
     pub const fn new(step: ClipStep, length: NoteLength, pitch: Pitch) -> Self {
         Self {
             length,
-            step,
+            step: step.number(),
             pitch: pitch.to_byte(),
             fine_offset: FineOffset::ZERO,
             micro_timing: 0,
@@ -380,14 +411,17 @@ impl Note {
             engine_value: Balance::CENTRE,
             chance: Chance::ALWAYS,
             condition: Condition::Always.to_byte(),
-            repeats: Repeats::ONCE.to_byte(),
+            repeats: 0,
         }
     }
 
     /// Moves the note to another step.
     #[must_use]
     pub const fn with_step(self, step: ClipStep) -> Self {
-        Self { step, ..self }
+        Self {
+            step: self.step & !ClipStep::BITS | step.number(),
+            ..self
+        }
     }
 
     /// Sets the length.
@@ -407,6 +441,9 @@ impl Note {
 
     /// Sets the distance from the step, in units of 1/256 of a step. A negative
     /// one makes the note early.
+    ///
+    /// The swing adds to it, and together they move the note by less than half a
+    /// step.
     #[must_use]
     pub const fn with_micro_timing(self, micro_timing: i8) -> Self {
         Self {
@@ -455,7 +492,19 @@ impl Note {
     #[must_use]
     pub const fn with_repeats(self, repeats: Repeats) -> Self {
         Self {
-            repeats: repeats.to_byte(),
+            step: self.step & ClipStep::BITS
+                | repeats.level.to_bits() << ClipStep::BITS.count_ones(),
+            repeats: self.repeats & !COUNT_BITS | (repeats.count - 1),
+            ..self
+        }
+    }
+
+    /// Sets the swing, which also moves the repeats and the end of the note.
+    #[must_use]
+    pub const fn with_swing(self, swing: Swing) -> Self {
+        let bits = (swing.share() - Swing::STRAIGHT.share()) << COUNT_BITS.count_ones();
+        Self {
+            repeats: self.repeats & COUNT_BITS | bits,
             ..self
         }
     }
@@ -463,7 +512,7 @@ impl Note {
     /// Returns the step.
     #[must_use]
     pub const fn step(self) -> ClipStep {
-        self.step
+        ClipStep::from_bits(self.step)
     }
 
     /// Returns the length.
@@ -526,9 +575,22 @@ impl Note {
     /// Returns how often the note plays within its length.
     #[must_use]
     pub const fn repeats(self) -> Repeats {
-        match Repeats::from_byte(self.repeats) {
-            Ok(repeats) => repeats,
-            Err(_) => Repeats::ONCE,
+        Repeats {
+            count: (self.repeats & COUNT_BITS) + 1,
+            level: match RepeatLevel::from_bits(self.step >> ClipStep::BITS.count_ones()) {
+                Ok(level) => level,
+                Err(_) => RepeatLevel::Stays,
+            },
+        }
+    }
+
+    /// Returns the swing.
+    #[must_use]
+    pub const fn swing(self) -> Swing {
+        let bits = self.repeats >> COUNT_BITS.count_ones();
+        match Swing::new(Swing::STRAIGHT.share() + bits) {
+            Ok(swing) => swing,
+            Err(_) => Swing::STRAIGHT,
         }
     }
 
@@ -536,12 +598,14 @@ impl Note {
     ///
     /// The bytes are the step, the length with its low byte first, the pitch, the
     /// fine offset, the micro-timing, the level, the pan, the engine value, the
-    /// chance, the condition, and the repeats.
+    /// chance, the condition, and the number of repeats less 1. The two upper bits of
+    /// the step hold how the level of the repeats goes on, and the five upper bits of
+    /// the repeats the swing less 50.
     #[must_use]
     pub const fn to_bytes(self) -> [u8; Self::BYTES] {
         let [low, high] = self.length.0.to_le_bytes();
         [
-            self.step.number(),
+            self.step,
             low,
             high,
             self.pitch,
@@ -577,7 +641,7 @@ impl Note {
             repeats,
         ] = bytes;
         let length = NoteLength::new(u16::from_le_bytes([low, high]))?;
-        let note = Self::new(ClipStep::new(step)?, length, Pitch::from_byte(pitch))
+        let note = Self::new(ClipStep::from_bits(step), length, Pitch::from_byte(pitch))
             .with_fine_offset(FineOffset::new(fine_offset.cast_signed())?)
             .with_micro_timing(micro_timing.cast_signed())
             .with_level(Level::new(level)?)
@@ -585,7 +649,13 @@ impl Note {
             .with_engine_value(Balance::new(engine_value.cast_signed())?)
             .with_chance(Chance::new(chance)?)
             .with_condition(Condition::from_byte(condition)?)
-            .with_repeats(Repeats::from_byte(repeats)?);
+            .with_repeats(Repeats {
+                count: (repeats & COUNT_BITS) + 1,
+                level: RepeatLevel::from_bits(step >> ClipStep::BITS.count_ones())?,
+            })
+            .with_swing(Swing::new(
+                Swing::STRAIGHT.share() + (repeats >> COUNT_BITS.count_ones()),
+            )?);
         Ok(note)
     }
 }

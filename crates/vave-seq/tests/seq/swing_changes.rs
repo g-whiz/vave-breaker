@@ -1,6 +1,6 @@
 use vave_seq::{
-    CLIP_STEPS, ClipId, ClipSettings, ClipSwing, Command, Edit, LaunchQuantization, StepCount,
-    StepLength, Swing, SwingGrid,
+    CLIP_STEPS, ClipId, ClipSettings, Command, Edit, LaunchQuantization, StepCount, StepLength,
+    Swing,
 };
 
 use crate::{
@@ -10,8 +10,8 @@ use crate::{
 
 const LOWEST: u8 = 30;
 
-fn swing(share: u8) -> Command {
-    Command::Swing(Swing::new(SwingGrid::Sixteenth, share).unwrap())
+fn swing(share: u8) -> Edit {
+    Edit::Swing(ClipId::new(track(0), clip(0)), Swing::new(share).unwrap())
 }
 
 /// Moves the swing by one unit per block from block `at` on, and counts the starts
@@ -19,12 +19,12 @@ fn swing(share: u8) -> Command {
 fn starts_in_sweep(shares: &[u8], at: usize) -> usize {
     let mut stage = Stage::new();
     stage.add_notes(0, 0, [note(1, 60, 60)]);
-    stage.sequencer.command(swing(shares[0]));
+    stage.edit(swing(shares[0]));
     stage.play(1);
     let blocks = (0..200).map(|block: usize| {
         let share = block.checked_sub(at).and_then(|index| shares.get(index));
         if let Some(share) = share {
-            stage.sequencer.command(swing(*share));
+            stage.edit(swing(*share));
         }
         stage.block()[0].starts.len()
     });
@@ -44,7 +44,25 @@ fn a_turned_swing_knob_plays_a_step_once() {
     }
 }
 
-/// Changes the swing often and checks that the notes of all steps, of which each
+#[test]
+fn a_new_swing_reaches_a_note_of_a_step_whose_other_notes_have_it() {
+    let start_of = |is_changed: bool| {
+        let mut stage = Stage::new();
+        let swung = |number| note(1, 60, number).with_swing(Swing::new(75).unwrap());
+        stage.add_notes(0, 0, [note(1, 60, 60), swung(62)]);
+        stage.play(1);
+        stage.block();
+        if is_changed {
+            stage.edit(swing(75));
+        }
+        let [played, ..] = stage.blocks(200);
+        let mut notes = played.notes().into_iter();
+        notes.find(|(_, number)| *number == 60).unwrap().0
+    };
+    assert!(start_of(true) > start_of(false) + 1_000);
+}
+
+/// Changes the swing of the clip often and checks that the notes of all steps, of which each
 /// has a time of its own, play in their order, each once, also after a launch.
 fn run(seed: u32) {
     let mut random = Random::new(seed.wrapping_mul(0x9e37_79b9));
@@ -57,11 +75,7 @@ fn run(seed: u32) {
         StepLength::ThirtySecond,
         StepLength::ThirtySecondTriplet,
     ];
-    let settings = ClipSettings::new(
-        StepCount::new(steps).unwrap(),
-        random.item(&lengths),
-        ClipSwing::Follows,
-    );
+    let settings = ClipSettings::new(StepCount::new(steps).unwrap(), random.item(&lengths));
     stage.edit(Edit::Settings(ClipId::new(track(0), clip(0)), settings));
     let has_timing = random.below(3) > 0;
     let notes = (0..steps).map(|step| {
@@ -80,9 +94,7 @@ fn run(seed: u32) {
     let mut last = 0;
     for _ in 0..2_000 {
         if random.below(interval) == 0 {
-            let grid = random.item(&[SwingGrid::Eighth, SwingGrid::Sixteenth]);
-            let swing = Swing::new(grid, 50 + random.byte_below(26)).unwrap();
-            stage.sequencer.command(Command::Swing(swing));
+            stage.edit(swing(50 + random.byte_below(26)));
         }
         if random.below(300) == 0 {
             stage.launch(0, 0);

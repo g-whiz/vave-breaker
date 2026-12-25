@@ -6,10 +6,10 @@ use vave_mod::{
 };
 use vave_project::{Project, ProjectName, Settings, SharedModule};
 use vave_seq::{
-    Balance, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, ClipSwing, Condition, Degree, Edit,
+    Balance, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, Condition, Degree, Edit,
     FineOffset, Key, LaneSettings, Launch, LaunchQuantization, Level, MELODIC_EFFECTS, Mode, Note,
-    NoteLength, NoteNumber, PassCycle, PhantomStep, Pitch, SceneIndex, StepCount, StepLength,
-    SwingGrid, Tempo, TrackIndex, Tuning, TuningOffset, UserTuningIndex,
+    NoteLength, NoteNumber, PassCycle, PhantomStep, Pitch, RepeatLevel, Repeats, SceneIndex,
+    StepCount, StepLength, Swing, Tempo, TrackIndex, Tuning, TuningOffset, UserTuningIndex,
 };
 
 use crate::{
@@ -212,8 +212,6 @@ pub(crate) fn typical() -> Project {
     project.set_name(ProjectName::new("Harbour").unwrap());
     *project.settings_mut() = Settings::new()
         .with_tempo(Tempo::new(9_050).unwrap())
-        .with_swing(SwingGrid::Eighth, 62)
-        .unwrap()
         .with_mode(Key::new(2).unwrap(), Mode::Bayati)
         .with_quantization(LaunchQuantization::TwoBars);
     project.shared_mut()[0] = SharedModule::new(&MIXER).unwrap();
@@ -263,11 +261,7 @@ pub(crate) fn typical() -> Project {
         );
     }
     add_module(&mut project, 2, Place::NoteEffects, &MELODIC_EFFECTS);
-    let settings = ClipSettings::new(
-        StepCount::new(12).unwrap(),
-        StepLength::EighthTriplet,
-        ClipSwing::Ignores,
-    );
+    let settings = ClipSettings::new(StepCount::new(12).unwrap(), StepLength::EighthTriplet);
     edit(&mut project, Edit::Settings(clip(2, 1), settings));
     for scene in SceneIndex::all() {
         for on in TrackIndex::all() {
@@ -300,8 +294,6 @@ pub(crate) fn varied() -> Project {
     let random = &mut Random::new(5);
     project.set_name(ProjectName::new("~ Varied ! 1").unwrap());
     *project.settings_mut() = Settings::new()
-        .with_swing(SwingGrid::Eighth, 75)
-        .unwrap()
         .with_mode(Key::new(11).unwrap(), Mode::Phrygian)
         .with_quantization(LaunchQuantization::Sixteenth);
     project.shared_mut()[7] = SharedModule::new(&MUTE).unwrap();
@@ -378,7 +370,6 @@ fn vary_clip(project: &mut Project, on: u8, place: u8, random: &mut Random) {
     let settings = ClipSettings::new(
         StepCount::new(4 * on + place + 1).unwrap(),
         STEP_LENGTHS[number % 7],
-        [ClipSwing::Ignores, ClipSwing::Follows][number % 2],
     );
     edit(project, Edit::Settings(id, settings));
     for condition in conditions(PassCycle::new(3, 8).unwrap()) {
@@ -456,11 +447,6 @@ pub(crate) fn random(seed: u32) -> Project {
     project.set_name(ProjectName::new(&name).unwrap());
     *project.settings_mut() = Settings::new()
         .with_tempo(Tempo::new(2_000 + u16::from(random.byte()) * 109).unwrap())
-        .with_swing(
-            random.item(&[SwingGrid::Eighth, SwingGrid::Sixteenth]),
-            50 + random.byte_below(26),
-        )
-        .unwrap()
         .with_mode(random_key(random), random.item(Mode::ALL))
         .with_quantization(random.item(&[
             LaunchQuantization::Off,
@@ -587,7 +573,6 @@ fn random_clip(project: &mut Project, id: ClipId, share: u32, random: &mut Rando
     let settings = ClipSettings::new(
         StepCount::new(1 + random.byte_below(64)).unwrap(),
         random.item(&STEP_LENGTHS),
-        random.item(&[ClipSwing::Follows, ClipSwing::Ignores]),
     );
     edit(project, Edit::Settings(id, settings));
     for _ in 0..random.below(1 + share) {
@@ -647,6 +632,13 @@ fn random_note(random: &mut Random) -> Note {
         .with_engine_value(balance(random))
         .with_chance(Chance::new(1 + random.byte_below(100)).unwrap())
         .with_condition(random.item(&conditions))
+        .with_swing(Swing::new(50 + random.byte_below(26)).unwrap())
+        .with_repeats(random_repeats(random))
+}
+
+fn random_repeats(random: &mut Random) -> Repeats {
+    let levels = [RepeatLevel::Stays, RepeatLevel::Falls, RepeatLevel::Rises];
+    Repeats::new(1 + random.byte_below(8), random.item(&levels)).unwrap()
 }
 
 /// More bytes than any note adds to a body, with the start of its clip.
