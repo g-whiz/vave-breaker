@@ -130,6 +130,7 @@ impl VoiceKind {
     /// | Synthesizers | A quarter of the kernels `synthesizer` and `synthesizer-plain`, with a quarter of what 4 new notes add to the modulation |
     /// | Chops | The kernel `sampler`, whose chops play at the largest speed and start inside a block of the format, and the kernel `sampler-plain` |
     /// | Other hits without a metal model | A quarter of a trial of 4 equal hits, each with 8 settings that move |
+    /// | Snares after their first block | The kernel `hit-snare-moving` with what a snare takes in a kit beside its model |
     /// | Snares and cymbals of a usual patch | The same, less a quarter of what the kernel `kit-plain` takes less than `kit-models` |
     /// | Bass drums | The kernel `hit-kick-moving` with what a snare takes in a kit beside its model |
     /// | Cymbals | The kernel `kit-models`, less [`KIT`] and 3 snares |
@@ -152,7 +153,7 @@ impl VoiceKind {
             Self::LargeRecording => VoiceCost::thousands(36, 36),
             Self::Noise => VoiceCost::thousands(39, 39),
             Self::Kick => VoiceCost::thousands(30, 28),
-            Self::Snare => VoiceCost::thousands(33, 31),
+            Self::Snare => VoiceCost::thousands(33, 32),
             Self::Hat => VoiceCost::thousands(36, 34),
             Self::Cymbal => VoiceCost::thousands(57, 57),
             Self::Cowbell => VoiceCost::thousands(47, 46),
