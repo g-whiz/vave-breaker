@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
 use vave_seq::{
-    CLIP_NOTES, CLIP_STEPS, Changed, ClipId, ClipSettings, ClipStep, Command, Edit, EditError,
-    History, Note, NoteLength, NoteNumber, Other, Pitch, RepeatLevel, Repeats, STEP_NOTES, Song,
-    StepCount, StepLength, Swing, SwingGrid, Tempo,
+    BLOCK_FRAMES, CLIP_NOTES, CLIP_STEPS, Changed, ClipId, ClipSettings, ClipStep, Command, Edit,
+    EditError, History, Note, NoteLength, NoteNumber, Other, Pitch, RepeatLevel, Repeats,
+    STEP_NOTES, Song, StepCount, StepLength, Swing, SwingGrid, Tempo,
 };
 
 use crate::{
@@ -429,6 +429,21 @@ fn the_repeats_of_a_swung_note_have_equal_distances() {
     let starts: Vec<u32> = played.notes().iter().map(|(frame, _)| *frame).collect();
     assert_eq!(starts, expected);
     assert_eq!(played.end_frames().last(), Some(&frame(480)));
+}
+
+#[test]
+fn the_player_moves_a_note_that_it_has_read_also_if_the_last_note_stays() {
+    let mut stage = Stage::new();
+    stage.add_notes(0, 0, [note(1, 10, 61), note(0, 1, 60)]);
+    stage.play(1);
+    let tempo = Tempo::new(12_000).unwrap();
+    let frame = |pulse| u32::try_from(crate::timing::frame(pulse, tempo)).unwrap();
+    let given = frame(150).div_ceil(BLOCK_FRAMES.into());
+    let [before, ..] = stage.blocks(given);
+    assert_eq!(before.numbers(), [60]);
+    stage.edit(swing(SwingGrid::Sixteenth, 60));
+    let [after, ..] = stage.blocks(frame(400).div_ceil(BLOCK_FRAMES.into()) - given);
+    assert_eq!(after.notes(), [(frame(288), 61)]);
 }
 
 #[test]

@@ -4,11 +4,33 @@ use crate::{
     playing::{Playing, Step},
 };
 
-const _: () = assert!(size_of::<Reader>() == 148);
+const _: () = assert!(size_of::<Reader>() == 172);
 
 /// The largest number of pulses by which a note can come before its step, so that no
 /// early note of a new clip has passed whatever length its steps get.
 const EARLIEST: u32 = StepLength::Quarter.pulses() as u32 / 2;
+
+/// Pitches, each by its stored byte.
+///
+/// A step holds few notes at a time, but edits can let any number of pitches play on it
+/// one after the other.
+#[derive(Clone, Copy, Debug)]
+struct Pitches([u32; 8]);
+
+impl Pitches {
+    const NONE: Self = Self([0; 8]);
+
+    fn add(&mut self, pitch: u8) {
+        if let Some(word) = self.0.get_mut(usize::from(pitch >> 5)) {
+            *word |= 1 << (pitch & 31);
+        }
+    }
+
+    fn has(&self, pitch: u8) -> bool {
+        let word = self.0.get(usize::from(pitch >> 5));
+        word.is_some_and(|word| word & 1 << (pitch & 31) != 0)
+    }
+}
 
 /// Reads the notes of a clip that plays, each at its own time.
 ///
@@ -24,7 +46,7 @@ pub(crate) struct Reader {
     /// The number of `notes` that have played.
     played: u8,
     /// The pitches of all notes of the step that have played, also before a change.
-    heard: List<u8, STEP_NOTES>,
+    heard: Pitches,
     /// The time of the next note or else of the next step to read.
     due: SongTime,
     /// The first time that had not passed at the last change.
@@ -40,7 +62,7 @@ impl Reader {
         step: Step::first(SongTime::START),
         notes: List::new(Note::UNUSED),
         played: 0,
-        heard: List::new(0),
+        heard: Pitches::NONE,
         due: SongTime::START,
         first: SongTime::START,
         settings: ClipSettings::DEFAULT,
@@ -53,7 +75,7 @@ impl Reader {
         self.settings = playing.settings;
         self.step = Step::first(playing.origin);
         self.first = playing.origin.minus(EARLIEST);
-        self.heard.clear();
+        self.heard = Pitches::NONE;
         self.read(clip, &List::new(0));
     }
 
@@ -68,14 +90,13 @@ impl Reader {
         if (settings, clip.changes()) == (self.settings, self.changes) {
             return;
         }
-        self.first = self.first.later(now.earlier(self.due));
+        self.first = self.first.later(now);
         let is_new_grid = settings.step_length() != self.settings.step_length();
         self.settings = settings;
         let mut start = self.step.start;
         let mut waiting = List::new(0);
         if is_new_grid {
-            self.heard.clear();
-            self.first = self.first.later(now);
+            self.heard = Pitches::NONE;
             let step_length = settings.step_length().pulses().into();
             let earliest = self.first.minus(self.half_step()).plus(1);
             let earliest = earliest.later(playing.origin);
@@ -107,7 +128,7 @@ impl Reader {
         }
         if self.next().is_none() {
             self.step = self.step.next(self.settings);
-            self.heard.clear();
+            self.heard = Pitches::NONE;
             self.read(clip, &List::new(0));
         }
         let is_replaced = launch.is_some_and(|launch| self.step.start.pulses_since(launch) >= 0);
@@ -118,7 +139,7 @@ impl Reader {
     pub(crate) fn take(&mut self, now: SongTime) -> Option<(Note, u16)> {
         let note = *self.next().filter(|_| self.is_due(now))?;
         self.played += 1;
-        self.heard.push(note.pitch().to_byte());
+        self.heard.add(note.pitch().to_byte());
         self.set_due();
         Some((note, note.length().number().min(self.settings.pulses())))
     }
@@ -163,13 +184,10 @@ impl Reader {
         self.played = 0;
         let earliest = self.first.pulses_since(self.step.start);
         clip.visit_step(self.step.number, |note| {
-            let is_in = |list: &List<u8, STEP_NOTES>| {
-                let pitch = note.pitch().to_byte();
-                list.as_slice().contains(&pitch)
-            };
-            if is_in(waiting) {
+            let pitch = note.pitch().to_byte();
+            if waiting.as_slice().contains(&pitch) {
                 self.insert(note, i32::MIN);
-            } else if !is_in(&self.heard) {
+            } else if !self.heard.has(pitch) {
                 self.insert(note, earliest);
             }
         });

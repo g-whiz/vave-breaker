@@ -399,6 +399,110 @@ fn run(seed: u32) -> bool {
     has_room
 }
 
+/// What becomes of a note on a step of a pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fate {
+    Waits,
+    Passed,
+    Played,
+}
+
+/// Plays a clip whose notes change at random, also while a launch waits that is taken
+/// back, and compares the starts with a model that goes from pulse to pulse.
+fn run_edited(seed: u32) {
+    let mut random = Random::new(seed.wrapping_mul(0x9e37_79b9) ^ 0x5a5a);
+    let tempo = random.tempo();
+    let rhythm = Rhythm::random(&mut random);
+    let id = ClipId::new(track(0), clip(0));
+    let mut stage = Stage::new();
+    stage.edit(Edit::Settings(id, rhythm.settings()));
+    stage.sequencer.command(Command::Tempo(tempo));
+    let quantization = Command::Quantization(LaunchQuantization::Quarter);
+    stage.sequencer.command(quantization);
+    stage.play(1);
+    let step_length = i64::from(rhythm.step_length.pulses());
+    let mut notes: HashMap<(u8, u8), Note> = HashMap::new();
+    let mut fates: HashMap<(i64, u8), Fate> = HashMap::new();
+    let mut launch = None;
+    let mut pulse = 0;
+    let (mut expected, mut heard) = (Vec::new(), Vec::new());
+    let interval = 1 + random.below(20);
+    for block in 0..600 {
+        let before = notes.clone();
+        if random.below(interval) == 0 {
+            for _ in 0..=random.below(3) {
+                let place = (random.byte_below(rhythm.steps.into()), random.byte_below(2));
+                let pitch = Pitch::Note(NoteNumber::new(60 + place.1).unwrap());
+                let timing = random.word().to_le_bytes()[0].cast_signed();
+                if random.below(4) == 0 {
+                    notes.remove(&place);
+                    let step = ClipStep::new(place.0).unwrap();
+                    stage.edit(Edit::RemoveNote(id, step, pitch));
+                } else {
+                    let new = note(place.0, 1, 60 + place.1).with_micro_timing(timing);
+                    notes.insert(place, new);
+                    stage.edit(Edit::Note(id, new));
+                }
+            }
+        }
+        if block > 0 && launch.is_none() && random.below(60) == 0 {
+            stage.launch(0, 1);
+            launch = Some((pulse + 959) / 960 * 960);
+        }
+        let end = next_pulse(block + 1, tempo);
+        if launch.is_some_and(|launch| end > launch || random.below(60) == 0) {
+            stage.sequencer.command(Command::CancelLaunch(track(0)));
+            launch = None;
+        }
+
+        // A note that no block has seen yet plays only if its time has not passed.
+        let time = |step: i64, note: Note| (step * step_length + rhythm.shift(note)).max(0);
+        let near = pulse / step_length - 1..=end / step_length + 1;
+        let near: Vec<i64> = near.filter(|step| *step >= 0).collect();
+        for step in &near {
+            let in_clip = u8::try_from(step % i64::from(rhythm.steps)).unwrap();
+            for pitch in 0..2 {
+                let fate = fates.entry((*step, pitch)).or_insert(Fate::Waits);
+                let new = notes.get(&(in_clip, pitch));
+                let is_known = before.contains_key(&(in_clip, pitch)) && *fate == Fate::Waits;
+                *fate = match (new, *fate) {
+                    (_, Fate::Played) => Fate::Played,
+                    (Some(_), _) if is_known => Fate::Waits,
+                    (Some(note), _) if time(*step, *note) >= pulse => Fate::Waits,
+                    _ => Fate::Passed,
+                };
+            }
+        }
+        for now in pulse..end {
+            for step in &near {
+                let in_clip = u8::try_from(step % i64::from(rhythm.steps)).unwrap();
+                let is_replaced = launch.is_some_and(|launch| step * step_length >= launch);
+                for pitch in 0..2 {
+                    let fate = fates.get_mut(&(*step, pitch)).unwrap();
+                    let new = notes.get(&(in_clip, pitch));
+                    let is_due = new.is_some_and(|note| time(*step, *note) <= now);
+                    if *fate == Fate::Waits && is_due && !is_replaced {
+                        *fate = Fate::Played;
+                        expected.push((frame(now, tempo), i32::from(60 + pitch)));
+                    }
+                }
+            }
+        }
+        pulse = end;
+        let [played, ..] = stage.block();
+        let played = played.notes().into_iter();
+        heard.extend(played.map(|(frame, number)| (i64::from(frame), number)));
+    }
+    expected.sort_unstable();
+    heard.sort_unstable();
+    let last = expected
+        .iter()
+        .zip(&heard)
+        .position(|(one, other)| one != other);
+    assert_eq!(heard.len(), expected.len(), "seed {seed}, {last:?}");
+    assert_eq!(heard, expected, "seed {seed}");
+}
+
 fn run_all(seeds: u32) {
     let compared = std::thread::scope(|scope| {
         let threads: Vec<_> = (0..4)
@@ -425,6 +529,17 @@ fn notes_and_repeats_play_as_in_a_simple_model() {
 #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
 fn many_notes_and_repeats_play_as_in_a_simple_model() {
     run_all(40_000);
+}
+
+#[test]
+fn notes_that_change_during_playback_play_as_in_a_simple_model() {
+    (0..120).for_each(run_edited);
+}
+
+#[test]
+#[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
+fn many_notes_that_change_during_playback_play_as_in_a_simple_model() {
+    (0..20_000).for_each(run_edited);
 }
 
 /// Returns the notes that play from the pulse `from` on and before `until`, each with
@@ -627,6 +742,61 @@ fn a_launch_silences_the_early_notes_of_the_steps_that_it_replaces() {
         played.notes(),
         [(frame_of(720 + 93), 61), (frame_of(960), 70)]
     );
+}
+
+#[test]
+fn a_new_note_whose_time_has_passed_waits_for_the_next_pass() {
+    let late = blocks_until(360);
+    let mut stage = four_steps([note(0, 10, 60), note(3, 10, 61)]);
+    stage.play(1);
+    stage.blocks(late);
+    // Between the second and the third step, only the third one can still play.
+    stage.add_notes(0, 0, [note(1, 10, 62), note(2, 10, 63)]);
+    stage.add_notes(0, 0, [note(0, 10, 64).with_micro_timing(100)]);
+    let [played, ..] = stage.blocks(blocks_until(3 * 240) - 1 - late);
+    assert_eq!(played.numbers(), [63]);
+}
+
+#[test]
+fn a_new_note_that_passes_while_a_launch_waits_does_not_play_late() {
+    let quarters = ClipSettings::new(StepCount::new(8).unwrap(), StepLength::Quarter);
+    let mut stage = Stage::new();
+    stage.edit(Edit::Settings(ClipId::new(track(0), clip(0)), quarters));
+    stage.add_notes(0, 0, [note(4, 10, 60).with_micro_timing(i8::MIN)]);
+    stage.play(1);
+    stage.blocks(500);
+    stage.launch(0, 1);
+    let given = blocks_until(4 * 960 - 200);
+    stage.blocks(given - 500);
+    stage.add_notes(0, 0, [note(4, 10, 61).with_micro_timing(-110)]);
+    stage.sequencer.command(Command::CancelLaunch(track(0)));
+    let [played, ..] = stage.blocks(5);
+    assert_eq!(played.numbers(), [60]);
+}
+
+#[test]
+fn a_moved_note_plays_once_after_any_number_of_pitches_on_its_step() {
+    let mut stage = Stage::new();
+    let quarters = ClipSettings::new(StepCount::new(4).unwrap(), StepLength::Quarter);
+    let id = ClipId::new(track(0), clip(0));
+    stage.edit(Edit::Settings(id, quarters));
+    let early = (0..8).map(|index| note(1, 10, 40 + index).with_micro_timing(-120));
+    stage.add_notes(0, 0, early.clone());
+    stage.play(1);
+    let mut place = blocks_until(960 - 440);
+    stage.blocks(place);
+    for note in early {
+        stage.edit(Edit::RemoveNote(id, note.step(), note.pitch()));
+    }
+    let mut starts = Vec::new();
+    for timing in [-60, 0, 60, 120] {
+        stage.add_notes(0, 0, [note(1, 10, 90).with_micro_timing(timing)]);
+        let next = blocks_until(960 + 4 * i64::from(timing));
+        let [played, ..] = stage.blocks(next - place);
+        starts.extend(played.numbers());
+        place = next;
+    }
+    assert_eq!(starts, [90]);
 }
 
 #[test]
