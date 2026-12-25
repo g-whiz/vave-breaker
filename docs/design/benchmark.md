@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-23 |
+| Date | 2026-12-24 |
 | Applies to | Milestone M4: the first DSP code of `vave-dsp`, the benchmark image, and the decisions that its results settle |
 
 ## Abstract
@@ -159,7 +159,7 @@ The kernel list, statistics, and record format are portable code in `vave-kernel
 
 The caller lends 32 KiB of delay memory from a static, because the main stack is smaller than that and lies above that of the interrupts (Section 7.1 of `docs/design/architecture.md`). The state of the kernel lives only until the caller returns, so on CPU0 the caller does the work of the main loop between slices (Section 4.4). Hardware code goes into `crates/vave-firmware/src/benchmark/`.
 
-The first bootstrap session does not wait for the benchmark. It uses the recovery test build as it is now, because its results on the clock, the watchdog, and the RAM that is kept over a reset shape the benchmark. The benchmark then needs a second session, because it changes files on the dependency list of the recovery core.
+The first bootstrap session did not wait for the benchmark. It used the recovery test build without it, because its results on the clock, the watchdog, and the RAM that is kept over a reset shape the benchmark (Section 4.9 of `docs/research/device-safety.md`). The benchmark needs a new session, because it changes files on the dependency list of the recovery core.
 
 All of the following is merged as one change, so that later kernels need no further session:
 
@@ -599,7 +599,7 @@ The profile of the firmware sets `opt-level = 3` for `vave-dsp`, `vave-mod`, and
 | `vave-firmware`, which holds only the test tone | 18,588 bytes | 18,588 bytes |
 | Program of `docs/design/ram-timing.md` | 274,764 bytes | 307,764 bytes |
 
-- Recovery core: its bytes and the core hash stay the same. The dependency hash changes, because it covers the profile. No bootstrap session has taken place yet, so the change costs no extra session.
+- Recovery core: its bytes and the core hash stay the same. The dependency hash changes, because it covers the profile. The change came before the first bootstrap session, so it cost no extra session.
 - Stack: the largest depths of the release build and the test build stay the same.
 - 64-bit multiplies: at 3, the compiler turns a division by a constant into a multiplication with a result of 64 bits, which can fail on the chip (Section 9 of `docs/research/hardware.md`). `just check-device-dsp` found this in the delay and in the decoders. They now hide the divisor or do without the division, and new code has to do the same. Division by a power of 2 is not affected.
 - Flash: at 3, `vave-dsp-check` exceeds the first limit of the linker script of `fm1`, so it uses the whole application area (Section 5 of `docs/design/device-toolchain.md`). The static memory of its kernels starts empty, because one that held a kernel would take 158 KB more of the flash.
@@ -672,7 +672,7 @@ The rows of `song-busy` take what the hand-made busy load saves against the slow
 - Sends on CPU0 were rejected. With the reverb there in place of one track, `song-breaks` gives sums of 322 and 856, so CPU1 exceeds its limit. The reverb can also start only after all tracks and their sum, and the time from the first track to the last frame is then about 891. A send that plays one block later would avoid the wait and add 2.9 ms to the effect, but not make the sum on CPU1 fit.
 - A division by voices was rejected, because the cores would have to exchange data within each tick (Section 14.1 of `docs/design/engine.md`).
 
-Division A stays, and the first session on the unit measures how much CPU0 has left (Section 4 of `docs/design/roadmap.md`). The 371 are 40% of a block and an assumption. With 44% (408), A leaves 6 on CPU0 for `song-breaks` and 32 for `song-busy` with every parameter moving. The work of the other core takes 18, so CPU0 then fits `song-busy` and not `song-breaks`, which would need a little more than 45%. CPU1 stays over its limit in both. Division B is not planned, because it fits no load that A does not fit.
+Division A stays, and a later session on the unit measures how much CPU0 has left (Section 4 of `docs/design/roadmap.md`). The 371 are 40% of a block and an assumption. With 44% (408), A leaves 6 on CPU0 for `song-breaks` and 32 for `song-busy` with every parameter moving. The work of the other core takes 18, so CPU0 then fits `song-busy` and not `song-breaks`, which would need a little more than 45%. CPU1 stays over its limit in both. Division B is not planned, because it fits no load that A does not fit.
 
 ## 6. What Each Level Shows
 
@@ -692,7 +692,7 @@ Part A is merged first. It fixes the interfaces and gives each kernel its own so
 | B to F | Oscillator and FM pair, filter and EQ, distortion and compressor, delay and reverb, decoder with a test encoder | The three files of Section 3.4 for each kernel |
 | G, H, I | CPU1 worker and mailbox, timing with filler, statistics, and long runs, FFT driver | `cpu1.rs`, `timing.rs`, and `fft.rs` in `benchmark/`, and for H one new module in `vave-kernels` with the statistics and the input signals |
 | J, K | Emulator scenarios, and the command of the host tool, which needs `vave-unit` | One new file in the runner, one in `vave-unit` |
-| L, M | Modulation cases, which need `vave-mod`. Then the full load, which needs all other parts, the runs on the unit after the second bootstrap session, and the results. | One file each in `vave-kernels`, and the research document |
+| L, M | Modulation cases, which need `vave-mod`. Then the full load, which needs all other parts, the runs on the unit after the bootstrap session of the benchmark, and the results. | One file each in `vave-kernels`, and the research document |
 
 ## 8. Open Questions
 

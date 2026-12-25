@@ -145,13 +145,15 @@ pub(super) fn notes_of(memory: usize) -> Vec<(u8, u8)> {
 /// search has none, so the states with and without it behave alike.
 pub(super) fn forget_last_write(store: &mut Store<Current>) {
     use_blank();
-    let save = store.save(slot(0), None, project(Label::New)).unwrap();
+    let mut scratch = Patch::new();
+    let project = project(Label::New);
+    let save = store.save(slot(0), None, project, &CATALOGUE, &mut scratch);
+    let save = save.unwrap();
     let SaveStart::Writing(mut save) = save else {
         panic!("the project has changed");
     };
-    let mut scratch = Patch::new();
     for _ in 0..2 {
-        save.step(&CATALOGUE, &mut scratch).unwrap();
+        save.step().unwrap();
     }
 }
 

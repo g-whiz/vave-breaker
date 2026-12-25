@@ -449,7 +449,9 @@ impl Unit {
         steps: usize,
     ) -> Result<Progress, SaveError> {
         let mut scratch = Patch::new();
-        let save = self.store_mut().save(slot(number), replace, project)?;
+        let save =
+            self.store_mut()
+                .save(slot(number), replace, project, &CATALOGUE, &mut scratch)?;
         let SaveStart::Writing(mut save) = save else {
             return Ok(Progress::Done);
         };
@@ -458,7 +460,7 @@ impl Unit {
             if progress == Progress::Done {
                 break;
             }
-            progress = save.step(&CATALOGUE, &mut scratch)?;
+            progress = save.step()?;
         }
         Ok(progress)
     }

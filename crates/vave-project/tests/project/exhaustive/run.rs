@@ -67,11 +67,13 @@ pub(super) fn run(
                 })
             })
     } else {
-        let save = store.save(target, replace, project(Label::New)).unwrap();
+        let save = store
+            .save(target, replace, project(Label::New), &CATALOGUE, scratch)
+            .unwrap();
         let SaveStart::Writing(mut save) = save else {
             panic!("the project has changed");
         };
-        drive(|| match save.step(&CATALOGUE, scratch) {
+        drive(|| match save.step() {
             Ok(Progress::Working) => None,
             Ok(Progress::Done) => Some(End::Done),
             Err(SaveError::DamagedCopy(copy)) => Some(End::Blocked(copy)),
@@ -89,7 +91,7 @@ pub(super) fn run(
             store.delete(target, replace).is_none()
                 || !after.contents.iter().flatten().any(has_mark)
         } else {
-            let save = store.save(target, replace, project(Label::New));
+            let save = store.save(target, replace, project(Label::New), &CATALOGUE, scratch);
             matches!(save, Ok(SaveStart::AlreadySaved))
         };
         assert!(is_repeated, "a write is repeated");

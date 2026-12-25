@@ -180,5 +180,5 @@ fn quarter_notes_per_frame(events: &BlockOutput) -> Option<f32> {
     let fraction = |tick| events.position(tick).fraction();
     let first = TickIndex::all().next().map(fraction)?;
     let moved = TickIndex::all().last().map(fraction)?.wrapping_sub(first);
-    (moved > 0).then(|| moved as f32 * (1.0 / (WHOLE * FRAMES)))
+    (moved > 0).then_some(moved as f32 * (1.0 / (WHOLE * FRAMES)))
 }

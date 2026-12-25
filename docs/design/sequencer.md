@@ -88,6 +88,7 @@ For each block, CPU0 fills this output for the job of Section 6.1 of `docs/desig
 
 With counts, a flag, and padding, a track takes 68 + 12 + 320 + 128 + 384 + 8 = 920 bytes, and the output of 4 tracks 4 x 920 + 4 + 12 + 32 = 3,728.
 
+- The notes of a step start in the order of their stored pitch byte, so fixed notes come before degrees and lower ones first. The order in which the user added them has no effect. It could otherwise change which voice a note gets and which notes are stolen, also through a save, which sorts the notes (Section 5.4 of `docs/design/project-format.md`). If a chord has more notes than its track has voices, the order also decides which ones are lost. On a synthesizer or sampler track these are the higher notes, because no note takes the voice of one that starts in the same tick, so a track with one voice plays the lowest note. On a drum kit they are the hits with the lower numbers, because a hit may replace one of the same tick. Question 5 in Section 12 asks the owner whether that is right.
 - Ends and starts have separate lists in the order of their frames. CPU1 merges the two lists of a tick by frame, with ends first in the same frame, so a note shorter than a tick starts before it ends.
 - The number of a note start selects the drum hit or the chop of a sampler. The pitch cannot select it, because a fine offset of 100 cents gives hit 5 the pitch of hit 6. Neither the tuning nor the fine offset changes the number.
 - The note count, which `vave-mod` hashes for its random values, is made from the clip, the pass, the step, the pitch, and the repeat number of a sequenced note. Equal clips in two places of a track therefore get different values. Live notes use a counter of their own, so playing along never changes the random values of a clip.
@@ -481,11 +482,12 @@ impl Sequencer {
 
 The stack frame of `status` has 248 bytes. The deepest path of a split takes 690 bytes, and the frame of `next_block` has 816 (read from the code of the same image).
 
-The owner answers the other questions, which concern the undo of Section 6.3. The crate leaves the rules for a gesture and the controls to the interface. If the first undo has to include the knobs of the sound, `record` takes their values, but the code that finds and sends them is still missing:
+The owner answers the other questions. The first three concern the undo of Section 6.3. The crate leaves the rules for a gesture and the controls to the interface. If the first undo has to include the knobs of the sound, `record` takes their values, but the code that finds and sends them is still missing:
 
 2. Is it acceptable that the first undo covers only clips, scenes, tunings, and the seed, or does it have to include the knobs of the sound from the start?
 3. Is one gesture one step, as Section 6.3 describes it, with a pause of 1 s between two turns of the same knob?
 4. Is a redo wanted? It costs no RAM, but it needs a control, as the undo does.
+5. If a chord has more notes than a synthesizer or sampler track has voices, the higher notes are lost, and a track with one voice plays the lowest one (Section 3.5). Is that right, or shall such a track play the highest note, or the one that was added last? The proposal is the highest note, with a setting for it later. The last choice needs the order in which the notes were added, and no project stores it. A drum kit loses the hits with the lower numbers.
 
 ## 13. Security Considerations
 

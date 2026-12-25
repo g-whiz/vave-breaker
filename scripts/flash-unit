@@ -94,6 +94,7 @@ keep_alive_limit=150
 normal_start_limit=3
 # In halves of a second.
 firmware_limit=60
+flasher_limit=30
 timing_limit_s=120
 session_programs=(flash-unit vave-unit ram-reader.bin)
 
@@ -167,7 +168,7 @@ read_expected() {
     while IFS=' ' read -r name _ value; do
         expected[${name}]="${value}"
     done <"${attempt}/expected"
-    for name in commit core_hash dependency_hash product_id package_sha256 written_end mode battery flash_chip m_bootloader_version \
+    for name in commit core_hash dependency_hash features product_id package_sha256 written_end mode battery flash_chip m_bootloader_version \
         backup_1 backup_1_sha256 backup_2 backup_2_sha256 backup_directory \
         m_flasher m_flasher_sha256 uhubctl_location uhubctl_port owner; do
         [[ -n "${expected[${name}]:-}" ]] || refuse "the expected value ${name} is missing"
@@ -301,6 +302,22 @@ flasher_units() {
     { "${m_flasher}" find </dev/null 2>&7 || true; } | grep --count '^/dev/sg' || true
 }
 
+# A unit is on USB 1 s to 2 s before Linux makes the SCSI device through which
+# M-Flasher finds it. Waits for that device and judges nothing.
+await_flasher() {
+    local tries
+    for ((tries = 0; tries < flasher_limit; tries++)); do
+        count_usb_units
+        [[ "${units}" -eq 1 ]] || return 0
+        if [[ "$(flasher_units 7>/dev/null)" -gt 0 ]]; then
+            # M-Flasher lists a new device before udev lets this user open it.
+            [[ "${tries}" -eq 0 ]] || sleep 1
+            return 0
+        fi
+        sleep 0.5
+    done
+}
+
 check_one_unit() {
     count_usb_units
     [[ "${units}" -ne 1 ]] || units="$(flasher_units)"
@@ -379,7 +396,7 @@ enter_download_mode() {
     say "the unit was sent to download mode"
     for ((tries = 0; tries < download_mode_limit; tries++)); do
         count_usb_units
-        [[ "${units}" -eq 0 || "$(flasher_units)" -eq 0 ]] || return 0
+        [[ "${units}" -eq 0 ]] || return 0
         sleep 0.1
     done
 }
@@ -506,6 +523,7 @@ restart_unit() {
                 || grep --quiet ' is still in download mode' "${attempt}/restart.txt"; then
                 fail "${context}the unit did not leave download mode"
             fi
+            await_flasher
             read_records after
             fail "${context}the firmware did not start and the unit is in download mode"
             ;;
@@ -560,7 +578,7 @@ read_session() {
 }
 
 print_build() {
-    grep --extended-regexp '^(commit|core_hash|dependency_hash) = ' "$1"
+    grep --extended-regexp '^(commit|core_hash|dependency_hash|features) = ' "$1"
 }
 
 # Proofs of an earlier build do not count for this one.
@@ -569,7 +587,7 @@ record_bootstrap() {
     rm -f -- "${directory}"/proof-* "${directory}/normal-starts"
     {
         printf '%s = %s\n' commit "${expected[commit]}" core_hash "${expected[core_hash]}" \
-            dependency_hash "${expected[dependency_hash]}" run "${run}"
+            dependency_hash "${expected[dependency_hash]}" features "${expected[features]}" run "${run}"
         for program in "${session_programs[@]}"; do
             sum="$(sha256sum <"${run}/${program}")"
             printf '%s = %s\n' "${program}" "${sum%% *}"
@@ -651,6 +669,7 @@ write() {
         count_usb_units
         before="${units}"
         if [[ "${before}" -gt 0 ]]; then
+            await_flasher
             check_one_unit
             read_records before
         fi
@@ -660,6 +679,7 @@ write() {
     if [[ "${kind}" == write && "${before}" -eq 0 ]]; then
         enter_download_mode
     fi
+    await_flasher
     check_one_unit
     logs=("${attempt}/plan.txt" "${attempt}/plan-errors.txt")
     "${m_flasher}" firmware "${package}" --backup-dir "${expected[backup_directory]}" \
@@ -770,6 +790,7 @@ identity() {
     count_usb_units
     if [[ "${units}" -gt 0 ]]; then
         matches "${m_flasher}" "$1" || refuse "M-Flasher is not the build that the settings name"
+        await_flasher
         check_one_unit
         switch_power off || refuse "the 5 V is still on"
         printf 'flash-unit: %s\n' "${power_message}" >&2
@@ -808,6 +829,7 @@ restart() {
         return
     fi
     keep_power_off
+    await_flasher
     check_one_unit
     read_records before
     restart_unit ""
@@ -820,6 +842,7 @@ start_firmware() {
     local restart="" status tries
     count_usb_units
     if [[ "${units}" -gt 0 ]]; then
+        await_flasher
         "${m_flasher}" restart </dev/null >>"${attempt}/restart.txt" 2>&1 9>&- &
         restart=$!
     fi
@@ -857,6 +880,7 @@ timing() {
     stop_keep_alive
     enter_download_mode
     [[ "${units}" -lt 2 ]] || in_download_mode=yes
+    await_flasher
     check_one_unit
     in_download_mode=""
     say "the timing program runs in the RAM of the unit"
@@ -956,9 +980,13 @@ prove() {
         say "If the unit still does not appear on USB, stop, and do not try anything else."
     fi
     if [[ "${units}" -gt 0 ]]; then
+        await_flasher
         check_one_unit
         read_records after
-        [[ -s "${attempt}/records-after.txt" ]] || read_records after
+        if [[ ! -s "${attempt}/records-after.txt" ]]; then
+            sleep 1
+            read_records after
+        fi
     fi
     [[ "${status}" -eq 0 ]] || end_session "${reason:-the unit did not do what it must do}"
     if [[ "${name}" != watchdog ]]; then

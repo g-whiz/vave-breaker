@@ -54,7 +54,7 @@ fn places(
         .zip(right.chunks(256))
         .map(|(left, right)| {
             let (left, right) = (energy(left), energy(right));
-            (left + right > 1e-6).then(|| (right - left) / (left + right))
+            (left + right > 1e-6).then_some((right - left) / (left + right))
         })
         .collect()
 }

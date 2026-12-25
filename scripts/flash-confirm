@@ -3,11 +3,11 @@ set -euo pipefail
 
 usage() {
     cat <<'EOT'
-usage: flash-confirm write COMMIT KIND RANGE SHA256 [battery REPORT]
+usage: flash-confirm write COMMIT KIND FEATURES RANGE SHA256 [battery REPORT]
        flash-confirm battery REPORT
 
 Asks the owner at the keyboard to approve one flash write. Only the owner
-answers. KIND is test or audible. With the word battery, also shows REPORT, which
+answers. KIND is test or audible, and FEATURES are those of the build. With the word battery, also shows REPORT, which
 says what is known about the battery, and asks whether it is charged.
 Exits 0 only when every answer is right.
 
@@ -22,8 +22,8 @@ case "$#:${1:-}" in
         usage
         exit 0
         ;;
-    2:battery | 5:write) ;;
-    7:write) [[ "$6" == battery ]] || {
+    2:battery | 6:write) ;;
+    8:write) [[ "$7" == battery ]] || {
         usage >&2
         exit 2
     } ;;
@@ -38,7 +38,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/flash-common.bash"
 open_terminal
 
 if [[ "$1" == write ]]; then
-    commit="$2" range="$4" sha256="$5"
+    commit="$2" features="$4" range="$5" sha256="$6"
     case "$3" in
         test) kind="test build with a silent analogue output" ;;
         audible) kind="AUDIBLE BUILD, which plays through the speaker" ;;
@@ -48,14 +48,14 @@ if [[ "$1" == write ]]; then
             ;;
     esac
     printf '\n%s\n' "Flash write to the unit" \
-        "  commit   ${commit}" "  build    ${kind}" "  writes   ${range}" "  SHA-256  ${sha256}" >&3
+        "  commit   ${commit}" "  build    ${kind}" "  features ${features}" "  writes   ${range}" "  SHA-256  ${sha256}" >&3
     ask "Type the first eight digits of the SHA-256:"
     # shellcheck disable=SC2154
     [[ "${answer}" == "${sha256:0:8}" ]] || refuse "the digits are not those of the package"
     ask_yes "I am at the unit and approve this flash write."
     ask_yes "Nothing except the USB cable is connected to the unit."
 fi
-if [[ $# -ne 5 ]]; then
+if [[ $# -ne 6 ]]; then
     printf '\n%s\n' "What is known about the battery: ${!#}." >&3
     ask_yes "I know that the battery of the unit is charged."
 fi

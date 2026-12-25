@@ -1072,8 +1072,8 @@ fn with_one_change(sound: Sound) -> Vec<(&'static str, Sound)> {
     }
 }
 
-#[test]
-fn every_setting_acts_on_a_hit_that_sounds() {
+/// Returns a sound of each model in which every setting can be heard.
+fn sounds_with_every_part() -> [Sound; 4] {
     let half = Amount::new(0.5).unwrap();
     let kick = kick::Settings {
         sweep: Sweep::new(12.0).unwrap(),
@@ -1098,26 +1098,94 @@ fn every_setting_acts_on_a_hit_that_sounds() {
         second: half,
         ..metal_settings(&CYMBAL_808)
     };
-    for sound in [
+    [
         Sound::Kick(kick::Kind::Kick909, kick),
         Sound::Snare(snare::Kind::Snare909, snare),
         Sound::Metal(metal::Kind::Cymbal, metal),
         CLAP_808.sound,
-    ] {
-        let render = |changed| {
-            let mut hit = Hit::new(sound, 1);
-            hit.render(&mut [0.0; 3 * TICK]);
-            hit.set(changed);
-            let mut rest = [0.0; 100 * TICK];
-            hit.render(&mut rest);
-            rest
-        };
-        let plain = render(sound);
+    ]
+}
+
+/// Returns what follows the third tick of a hit that gets `changes` one after the other
+/// there.
+fn after_changes(sound: Sound, changes: &[Sound]) -> [f32; 100 * TICK] {
+    let mut hit = Hit::new(sound, 1);
+    hit.render(&mut [0.0; 3 * TICK]);
+    for changed in changes {
+        hit.set(*changed);
+    }
+    let mut rest = [0.0; 100 * TICK];
+    hit.render(&mut rest);
+    rest
+}
+
+#[test]
+fn every_setting_acts_on_a_hit_that_sounds() {
+    for sound in sounds_with_every_part() {
+        let plain = after_changes(sound, &[sound]);
         for (setting, changed) in with_one_change(sound) {
-            let difference = render(changed).into_iter().zip(plain);
+            let difference = after_changes(sound, &[changed]).into_iter().zip(plain);
             let largest = peak(&difference.map(|(a, b)| a - b).collect::<Vec<_>>());
             assert!(largest > 0.001, "{setting} moves {sound:?} by {largest}");
         }
+    }
+}
+
+#[test]
+fn a_change_ahead_of_a_segment_outlives_the_next_call() {
+    for sound in sounds_with_every_part() {
+        for (setting, changed) in with_one_change(sound) {
+            let once = after_changes(sound, &[changed]);
+            let twice = after_changes(sound, &[changed, changed]);
+            assert!(once.iter().eq(&twice), "{sound:?} forgets {setting}");
+        }
+    }
+}
+
+#[test]
+fn a_new_sweep_time_acts_on_a_bass_drum_that_sounds() {
+    for kind in [kick::Kind::Kick808, kick::Kind::Tom808, kick::Kind::Kick909] {
+        let long = kick::Settings {
+            sweep: Sweep::new(24.0).unwrap(),
+            sweep_time: seconds(1.0),
+            ..steady_kick(100.0)
+        };
+        let short = kick::Settings {
+            sweep_time: FallTime::MIN,
+            ..long
+        };
+        let cycles = |settings| {
+            let rest = after_changes(Sound::Kick(kind, long), &[Sound::Kick(kind, settings)]);
+            let pairs = rest.windows(2);
+            pairs.filter(|pair| pair[0] < 0.0 && pair[1] >= 0.0).count()
+        };
+        let [kept, changed] = [long, short].map(cycles);
+        assert!(kept >= 15, "{kind:?} keeps {kept} cycles");
+        assert!((6..=9).contains(&changed), "{kind:?} has {changed} cycles");
+    }
+}
+
+/// Both parts of the sweep take the new time.
+#[test]
+fn a_sweep_time_from_before_the_first_segment_counts_from_the_start() {
+    for kind in [kick::Kind::Kick808, kick::Kind::Tom808, kick::Kind::Kick909] {
+        let settings = kick::Settings {
+            sweep: Sweep::new(24.0).unwrap(),
+            sweep_time: seconds(0.2),
+            ..steady_kick(100.0)
+        };
+        let mut changed = Kick::new(kind, 1, settings);
+        let settings = kick::Settings {
+            sweep_time: seconds(0.05),
+            ..settings
+        };
+        changed.set(settings);
+        let mut plain = Kick::new(kind, 1, settings);
+        let mut first = [0.0; 100 * TICK];
+        let mut second = first;
+        changed.render(&mut first);
+        plain.render(&mut second);
+        assert!(first.iter().eq(&second), "{kind:?} mixes two times");
     }
 }
 

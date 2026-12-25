@@ -1,6 +1,6 @@
 use core::{error::Error, fmt};
 
-use vave_kernels::{BLOCK_FRAMES, Event, Kernel, Memory, RESULTS_START, load::Stage};
+use vave_kernels::{BLOCK_FRAMES, Event, Kernel, Memory, RESULTS_START, StoreCall, load::Stage};
 
 use crate::{
     RecordError,
@@ -75,6 +75,91 @@ impl BlockCost {
     }
 }
 
+/// What the calls of one function of the project store cost.
+#[derive(Clone, Copy, Debug)]
+pub struct CallCost {
+    kernel: &'static str,
+    function: StoreCall,
+    calls: usize,
+    slowest: Cost,
+    total: Cost,
+    stack: u32,
+}
+
+impl CallCost {
+    /// Returns the name of the kernel that makes the calls.
+    #[must_use]
+    pub const fn kernel(&self) -> &'static str {
+        self.kernel
+    }
+
+    /// Returns the function.
+    #[must_use]
+    pub const fn function(&self) -> StoreCall {
+        self.function
+    }
+
+    /// Returns the number of calls.
+    #[must_use]
+    pub const fn calls(&self) -> usize {
+        self.calls
+    }
+
+    /// Returns the cost of the slowest call by the calibrated estimate, which includes
+    /// writing the word that ends it.
+    #[must_use]
+    pub const fn slowest(&self) -> &Cost {
+        &self.slowest
+    }
+
+    /// Returns the cost of all calls.
+    #[must_use]
+    pub const fn total(&self) -> &Cost {
+        &self.total
+    }
+
+    /// Returns the largest number of bytes of stack below the caller, with the frame of
+    /// the function and of all that it calls.
+    #[must_use]
+    pub const fn stack(&self) -> u32 {
+        self.stack
+    }
+
+    fn add(&mut self, cost: &Cost, stack: u32) {
+        self.calls += 1;
+        self.total.add(cost);
+        self.stack = self.stack.max(stack);
+        if cost.calibrated_cycles() > self.slowest.calibrated_cycles() {
+            self.slowest = *cost;
+        }
+    }
+}
+
+/// The highest and the lowest stack pointer since the last word.
+#[derive(Clone, Copy, Debug)]
+struct StackRange {
+    highest: u32,
+    lowest: u32,
+}
+
+impl StackRange {
+    const START: Self = Self {
+        highest: 0,
+        lowest: u32::MAX,
+    };
+
+    fn add(&mut self, pointer: u32) {
+        self.highest = self.highest.max(pointer);
+        self.lowest = self.lowest.min(pointer);
+    }
+
+    /// Returns the depth, and starts the next range.
+    fn take(&mut self) -> u32 {
+        let Self { highest, lowest } = core::mem::replace(self, Self::START);
+        highest.saturating_sub(lowest)
+    }
+}
+
 /// Returns the most calibrated cycles that each stage takes in any block.
 ///
 /// `blocks` holds the stages of each block. The stages come in the order in which they first
@@ -97,6 +182,7 @@ pub fn largest_stages<'a>(
 /// What the kernels of an image cost.
 #[derive(Clone, Debug, Default)]
 pub struct ImageCost {
+    calls: Vec<CallCost>,
     loads: Vec<(&'static str, Vec<BlockCost>)>,
     kernels: Vec<(&'static str, Vec<Cost>)>,
 }
@@ -117,6 +203,29 @@ impl ImageCost {
     #[must_use]
     pub fn kernels(&self) -> &[(&'static str, Vec<Cost>)] {
         &self.kernels
+    }
+
+    /// Returns the functions of the project store that each kernel calls, in the order of
+    /// their first calls.
+    #[must_use]
+    pub fn calls(&self) -> &[CallCost] {
+        &self.calls
+    }
+
+    fn add_call(&mut self, kernel: &'static str, function: StoreCall, cost: &Cost, stack: u32) {
+        let mut calls = self.calls.iter_mut();
+        if let Some(call) = calls.find(|call| call.kernel == kernel && call.function == function) {
+            call.add(cost, stack);
+        } else {
+            self.calls.push(CallCost {
+                kernel,
+                function,
+                calls: 1,
+                slowest: *cost,
+                total: *cost,
+                stack,
+            });
+        }
     }
 
     fn add_block(&mut self, kernel: &'static str, cost: Cost) {
@@ -149,6 +258,7 @@ pub fn measure_cost(image: &[u8], limit_ms: u64) -> Result<ImageCost, CostError>
     let mut start = None;
     let mut costs = ImageCost::default();
     let mut block = Block::default();
+    let mut stack = StackRange::START;
     loop {
         let fault = |reason, log: &[u8]| {
             CostError::Run(RecordError::Fault {
@@ -158,6 +268,9 @@ pub fn measure_cost(image: &[u8], limit_ms: u64) -> Result<ImageCost, CostError>
         };
         if let Err(reason) = board.step(&mut meter) {
             return Err(fault(reason, &board.soc().console));
+        }
+        if let Some(pointer) = board.main_stack_pointer() {
+            stack.add(pointer);
         }
         let soc = board.soc();
         if soc.periph.ms() >= limit_ms {
@@ -172,6 +285,7 @@ pub fn measure_cost(image: &[u8], limit_ms: u64) -> Result<ImageCost, CostError>
         }
         words_seen = words.len();
         let cost = meter.take();
+        let depth = stack.take();
         let Some(first) = start else {
             if words.ends_with(&RESULTS_START.map(u32::to_le_bytes)) {
                 start = Some(words_seen);
@@ -202,6 +316,7 @@ pub fn measure_cost(image: &[u8], limit_ms: u64) -> Result<ImageCost, CostError>
                     block.code_lines = meter.code_lines();
                 }
             }
+            Event::CallEnd(function) => costs.add_call(kernel, function, &cost, depth),
             Event::Result(_) => {
                 if let Some(cost) = block.add_word(kernel, &cost)
                     && processes_blocks(kernel)

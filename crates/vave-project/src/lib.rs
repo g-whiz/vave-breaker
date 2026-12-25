@@ -4,9 +4,10 @@
 //! A [`Project`] holds the open project: its [`Song`](vave_seq::Song), the
 //! [`Patch`](vave_mod::Patch) and the [`Chops`](vave_engine::chops::Chops) of each track, the [`Settings`] of the sequencer,
 //! and the modules that all tracks share. A [`StoredCopy`] is a project in the
-//! bytes of a flash place. A load finds the modules in the [`Catalogue`] of the
-//! firmware, and refuses a project with any fault as a whole. A [`LoadError`]
-//! says where the fault lies.
+//! bytes of a flash place. A load finds the modules in a [`Catalogue`], and refuses
+//! a project with any fault as a whole. A [`LoadError`] says where the fault lies.
+//! [`CATALOGUE`] holds the modules of the sound engine, so that every program reads
+//! the same projects.
 //!
 //! A [`Store`] keeps 4 projects in 5 flash places, which it reaches through the
 //! trait [`ProjectFlash`]. A [`Save`] or a [`Delete`] writes in small steps, so
@@ -35,6 +36,7 @@ mod error;
 mod flash;
 mod header;
 mod image;
+mod modules;
 mod number;
 mod project;
 mod read;
@@ -52,6 +54,7 @@ pub use error::{DamagedCopy, DeleteError, LoadError, LoadFault, SaveError};
 pub use flash::{FlashError, ProjectFlash};
 pub use header::FORMAT_VERSION;
 pub use image::{StoredCopy, write_copy};
+pub use modules::CATALOGUE;
 pub use number::{FlashPlace, PageIndex, ProjectSlot, RangeError, SectorIndex, SharedPlace};
 pub use project::{NameError, Project, ProjectName, Settings, SharedModule, SharedModuleError};
 pub use store::{SlotContent, SlotState, Store};

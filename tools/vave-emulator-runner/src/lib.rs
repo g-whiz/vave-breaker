@@ -56,7 +56,7 @@ pub use block::{BlockError, check_block};
 pub use cost::{Cost, Meter};
 pub use cost_table::{CostFigure, compare_cost_table};
 pub use emulator_package::emulator_package;
-pub use load::{BlockCost, CostError, ImageCost, largest_stages, measure_cost};
+pub use load::{BlockCost, CallCost, CostError, ImageCost, largest_stages, measure_cost};
 pub use machine::{RecordError, Recording, StopAt, describe_log, holds_log_register, record};
 pub use package::{Package, PackageError};
 pub use prototype::{PrototypeError, check_prototype};

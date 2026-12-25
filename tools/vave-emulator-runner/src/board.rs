@@ -313,6 +313,12 @@ impl Board {
         }
     }
 
+    /// Returns the pointer of the main stack, or `None` during an interrupt, which has a
+    /// stack of its own.
+    pub(crate) fn main_stack_pointer(&self) -> Option<u32> {
+        self.cpu.user.then_some(self.cpu.sp)
+    }
+
     /// Carries out the reset that is due. RAM keeps its contents, and the second
     /// processor is held again.
     pub(crate) fn reset(&mut self) {

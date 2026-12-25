@@ -16,7 +16,9 @@ target/device/IMAGE.bin. The last three are for the emulator only:
   vave-prototype          the interface with simple sounds, without a recovery
                           core
 The recovery core is linked first, and its bytes go into every image of
-vave-firmware.
+vave-firmware. Also writes target/device/IMAGE.record, which says which crates
+and features the image holds and which files bring unsafe code or nightly features
+into it.
 EOF
 }
 
@@ -75,10 +77,24 @@ exec 9>"${output}/lock"
 flock 9
 
 built="${output}/cargo/pi32v2-none/firmware"
+record="${output}/${image}.record.part"
+run_cargo() {
+    "${cargo}" "$1" --locked --message-format=json --manifest-path "${root}/Cargo.toml" "${@:3}" \
+        --profile firmware --target-dir "${output}/$2" --target "${fm1}/targets/pi32v2-none.json" \
+        -Zjson-target-spec -Zbuild-std=core,compiler_builtins -Zbuild-std-features=compiler-builtins-mem |
+        "${scripts}/build-record" "${root}" "${toolchain}" "${record}"
+}
 build() {
-    "${cargo}" build --locked --manifest-path "${root}/Cargo.toml" "$@" \
-        --profile firmware --target-dir "${output}/cargo" --target "${fm1}/targets/pi32v2-none.json" \
-        -Zjson-target-spec -Zbuild-std=core,compiler_builtins -Zbuild-std-features=compiler-builtins-mem
+    run_cargo build cargo "$@"
+}
+# The lint then reports unsafe code even where the source expects it. It would also
+# turn the error for all other unsafe code into a warning, so the build of the image
+# does without it. RUSTC_BOOTSTRAP allows every nightly feature, and some of them write
+# to memory without unsafe code.
+list_unsafe_code() {
+    local -x RUSTC_WORKSPACE_WRAPPER="${scripts}/expand-crate"
+    local CARGO_TARGET_PI32V2_NONE_RUSTFLAGS="${CARGO_TARGET_PI32V2_NONE_RUSTFLAGS} --force-warn=unsafe_code --force-warn=unstable_features"
+    run_cargo check cargo-lint "$@"
 }
 extract() {
     "${PI32V2_BIN}/llvm-objcopy" --output-target=binary "$1" "$2"
@@ -94,9 +110,13 @@ else
     mv -- "${RECOVERY_CORE}.part" "${RECOVERY_CORE}"
 fi
 
+# The core hash covers the recovery core, so the record leaves it out.
+rm -f -- "${record}"
 build --package vave-firmware "${selection[@]}"
+list_unsafe_code --package vave-firmware "${selection[@]}"
 cp -- "${built}/${selection[1]}" "${output}/${image}.elf.part"
 extract "${output}/${image}.elf.part" "${output}/${image}.bin.part"
 # A check that reads an image meanwhile sees the old one or the new one.
+mv -- "${record}" "${output}/${image}.record"
 mv -- "${output}/${image}.elf.part" "${output}/${image}.elf"
 mv -- "${output}/${image}.bin.part" "${output}/${image}.bin"

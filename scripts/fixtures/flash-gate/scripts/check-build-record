@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=scripts/fixtures/flash-gate/fake.bash
+source "${FAKE_LIBRARY}"
+record "check-build-record $(<"$1") $(<"$2")"
+[[ "$(value check-build-record good)" == good ]] || exit 1
+printf '%s: covered\n%s\n' "$2" "$(value features "$([[ "$1 $(<"$2")" == *-test ]] && printf 'features = recovery-test' || printf 'features = none')")"

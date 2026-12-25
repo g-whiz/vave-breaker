@@ -1,17 +1,17 @@
 use vave_engine::chops::Chops;
 use vave_mod::{
-    ConnectionIndex, Curve, Descriptor, LaneIndex, ModulatorKind, ModuleDescriptor, Norm,
+    ConnectionIndex, Curve, Descriptor, LANES, LaneIndex, ModulatorKind, ModuleDescriptor, Norm,
     ParameterIndex, Patch, Place,
 };
 use vave_seq::{
-    CLIP_NOTES, CLIP_STEPS, ClipId, ClipIndex, ClipStep, ClipSwing, ClipView, LaneView, Launch,
-    Note, PhantomStep, SceneIndex, Song, StepLength, TrackIndex, Tuning, UserTuningIndex,
+    CLIP_NOTES, CLIP_STEPS, CLIPS, ClipId, ClipIndex, ClipStep, ClipSwing, ClipView, LaneView,
+    Launch, Note, PhantomStep, SceneIndex, Song, StepLength, TrackIndex, Tuning, UserTuningIndex,
 };
 
 use crate::{
     Project, SharedModule,
     code::{self, Section},
-    crc::Crc,
+    counts::{CLIP_RECORD, LANE_RECORD, SECTION_HEADER, VALUE},
     value::{self, NO_VALUE},
 };
 
@@ -29,20 +29,10 @@ impl Sink for Length {
     }
 }
 
-struct Summary {
-    length: usize,
-    crc: Crc,
-}
-
-impl Sink for Summary {
-    fn put(&mut self, bytes: &[u8]) {
-        self.length += bytes.len();
-        self.crc.add(bytes);
-    }
-}
-
 /// The bytes of a part of the body.
 struct Window<'a> {
+    /// The offset of the next byte in the body.
+    position: usize,
     /// The number of bytes before the part.
     before: usize,
     rest: &'a mut [u8],
@@ -50,8 +40,8 @@ struct Window<'a> {
 
 impl Sink for Window<'_> {
     fn put(&mut self, bytes: &[u8]) {
-        let skipped = self.before.min(bytes.len());
-        self.before -= skipped;
+        let skipped = self.before.saturating_sub(self.position).min(bytes.len());
+        self.position += bytes.len();
         let bytes = bytes.get(skipped..).unwrap_or_default();
         let rest = core::mem::take(&mut self.rest);
         let (part, rest) = rest.split_at_mut(rest.len().min(bytes.len()));
@@ -71,67 +61,218 @@ impl Sink for Comparison<'_> {
     }
 }
 
-/// Returns whether `body` is the body of a project.
-pub(crate) fn is_body(project: &Project, body: &[u8]) -> bool {
-    let mut comparison = Comparison(Some(body));
-    write(project, &mut comparison);
-    comparison.0.is_some_and(<[u8]>::is_empty)
+/// A piece of the body that is always encoded as a whole.
+///
+/// The clips can take most of a body, so each lane is a piece, and so are the notes of
+/// each clip. Any other section is short and is one piece.
+#[derive(Clone, Copy, Debug)]
+struct Piece {
+    section: Section,
+    /// The number of the piece in its section.
+    number: u8,
 }
 
-/// Returns the length and the CRC of the body of a project.
-pub(crate) fn measure(project: &Project) -> (usize, u32) {
-    let mut summary = Summary {
-        length: 0,
-        crc: Crc::START,
+/// The pieces of a clip.
+const CLIP_PIECES: usize = 1 + LANES;
+
+impl Piece {
+    const FIRST: Self = Self {
+        section: Section::Settings,
+        number: 0,
     };
-    write(project, &mut summary);
-    (summary.length, summary.crc.value())
+
+    fn next(self) -> Option<Self> {
+        let number = self.number + 1;
+        let count = match self.section {
+            Section::Clips(_) => 1 + CLIPS * CLIP_PIECES,
+            _ => 1,
+        };
+        if usize::from(number) < count {
+            return Some(Self { number, ..self });
+        }
+        let mut codes = self.section.code() + 1..=u8::MAX;
+        let section = codes.find_map(Section::from_code)?;
+        Some(Self { section, number: 0 })
+    }
+
+    fn write(self, project: &Project, sink: &mut dyn Sink) {
+        let Section::Clips(track) = self.section else {
+            let length = section_length(project, self.section);
+            if length > 0 {
+                put_header(sink, self.section, length);
+                content(sink, project, self.section);
+            }
+            return;
+        };
+        let Some(number) = usize::from(self.number).checked_sub(1) else {
+            let length = section_length(project, self.section);
+            if length > 0 {
+                put_header(sink, self.section, length);
+            }
+            return;
+        };
+        let Some(index) = ClipIndex::all().nth(number / CLIP_PIECES) else {
+            return;
+        };
+        let clip = project.song().clip(ClipId::new(track, index));
+        let Some(lane) = (number % CLIP_PIECES).checked_sub(1) else {
+            clip_and_notes(sink, index, clip);
+            return;
+        };
+        let lane = LaneIndex::all().nth(lane);
+        let lane = lane.and_then(|index| Some((index, clip.lane(index)?)));
+        let patch = project.patches().get(usize::from(track.number()));
+        if let (Some((index, view)), Some(patch)) = (lane, patch) {
+            self::lane(sink, patch, index, view);
+        }
+    }
+}
+
+/// A piece, and the offset in the body at which it starts.
+#[derive(Clone, Copy, Debug)]
+struct Mark {
+    /// `None` after the end of the body.
+    piece: Option<Piece>,
+    start: usize,
+}
+
+/// Finds the pieces of the part that is wanted next without the pieces before them.
+///
+/// It fits only the project with which it was used first, as long as that project does
+/// not change.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Cursor {
+    /// The piece with the first byte of the last part.
+    first: Mark,
+    /// The piece with the byte after the last part.
+    last: Mark,
+}
+
+impl Cursor {
+    pub(crate) const START: Self = Self {
+        first: Mark::START,
+        last: Mark::START,
+    };
+}
+
+impl Mark {
+    const START: Self = Self {
+        piece: Some(Piece::FIRST),
+        start: 0,
+    };
 }
 
 /// Writes the part of the body that starts at `before` to `part`, and nothing
 /// after the end of the body.
-pub(crate) fn write_part(project: &Project, before: usize, part: &mut [u8]) {
-    write(project, &mut Window { before, rest: part });
+pub(crate) fn write_part(project: &Project, cursor: &mut Cursor, before: usize, part: &mut [u8]) {
+    let _encoded = encode_part(project, cursor, before, part);
 }
 
-fn write(project: &Project, sink: &mut dyn Sink) {
-    let song = project.song();
-    section(sink, Section::Settings, &|sink| settings(sink, project));
-    section(sink, Section::Shared, &|sink| {
-        for (place, module) in (0..).zip(project.shared()) {
-            shared_module(sink, place, module);
+/// Does the work of [`write_part`], and returns how many bytes it had to encode for
+/// that.
+fn encode_part(project: &Project, cursor: &mut Cursor, before: usize, part: &mut [u8]) -> usize {
+    let marks = [cursor.last, cursor.first, Mark::START];
+    let mark = marks.into_iter().find(|mark| mark.start <= before);
+    let mut mark = mark.unwrap_or(Mark::START);
+    let end = before + part.len();
+    let first = mark.start;
+    let mut window = Window {
+        position: mark.start,
+        before,
+        rest: part,
+    };
+    cursor.first = mark;
+    while let Some(piece) = mark.piece {
+        piece.write(project, &mut window);
+        if window.position > end {
+            break;
         }
-    });
-    section(sink, Section::Tunings, &|sink| tunings(sink, song));
-    section(sink, Section::Scenes, &|sink| scenes(sink, song));
-    let tracks = project.patches().iter().zip(project.chops());
-    for (track, (patch, chops)) in TrackIndex::all().zip(tracks) {
-        section(sink, Section::Modules(track), &|sink| modules(sink, patch));
-        section(sink, Section::Slots(track), &|sink| slots(sink, patch));
-        section(sink, Section::Connections(track), &|sink| {
-            connections(sink, patch);
-        });
-        section(sink, Section::Clips(track), &|sink| {
-            for index in ClipIndex::all() {
-                clip(sink, patch, index, song.clip(ClipId::new(track, index)));
-            }
-        });
-        section(sink, Section::Chops(track), &|sink| {
-            self::chops(sink, chops);
-        });
+        mark = Mark {
+            piece: piece.next(),
+            start: window.position,
+        };
+        if window.position <= before {
+            cursor.first = mark;
+        }
+        if window.position == end {
+            break;
+        }
     }
+    let encoded = window.position - first;
+    cursor.last = mark;
+    encoded
 }
 
-/// Writes a section, unless it is empty.
-fn section(sink: &mut dyn Sink, section: Section, content: &dyn Fn(&mut dyn Sink)) {
-    let mut length = Length(0);
-    content(&mut length);
-    if length.0 == 0 {
-        return;
+/// Returns whether `body` is the body of a project.
+pub(crate) fn is_body(project: &Project, body: &[u8]) -> bool {
+    let mut comparison = Comparison(Some(body));
+    let mut next = Some(Piece::FIRST);
+    while let (Some(piece), Some(_)) = (next, comparison.0) {
+        piece.write(project, &mut comparison);
+        next = piece.next();
     }
-    let [low, high] = u16::try_from(length.0).unwrap_or(u16::MAX).to_le_bytes();
+    comparison.0.is_some_and(<[u8]>::is_empty)
+}
+
+/// Returns the length of the body of a project.
+pub(crate) fn length(project: &Project) -> usize {
+    let sections = (0..=u8::MAX).filter_map(Section::from_code);
+    let lengths = sections.map(|section| section_length(project, section));
+    let stored = lengths.filter(|length| *length > 0);
+    stored.map(|length| SECTION_HEADER + length).sum()
+}
+
+/// Returns the length of the content of a section.
+fn section_length(project: &Project, section: Section) -> usize {
+    if let Section::Clips(track) = section {
+        let clips = ClipIndex::all().map(|index| project.song().clip(ClipId::new(track, index)));
+        return clips.map(clip_length).sum();
+    }
+    let mut length = Length(0);
+    content(&mut length, project, section);
+    length.0
+}
+
+fn put_header(sink: &mut dyn Sink, section: Section, length: usize) {
+    let [low, high] = u16::try_from(length).unwrap_or(u16::MAX).to_le_bytes();
     sink.put(&[section.code(), 0, low, high]);
-    content(sink);
+}
+
+/// Writes a section other than the clips, without its header.
+fn content(sink: &mut dyn Sink, project: &Project, section: Section) {
+    let song = project.song();
+    let patch = |track: TrackIndex| project.patches().get(usize::from(track.number()));
+    match section {
+        Section::Settings => settings(sink, project),
+        Section::Shared => {
+            for (place, module) in (0..).zip(project.shared()) {
+                shared_module(sink, place, module);
+            }
+        }
+        Section::Tunings => tunings(sink, song),
+        Section::Scenes => scenes(sink, song),
+        Section::Modules(track) => {
+            if let Some(patch) = patch(track) {
+                modules(sink, patch);
+            }
+        }
+        Section::Slots(track) => {
+            if let Some(patch) = patch(track) {
+                slots(sink, patch);
+            }
+        }
+        Section::Connections(track) => {
+            if let Some(patch) = patch(track) {
+                connections(sink, patch);
+            }
+        }
+        Section::Clips(_) => {}
+        Section::Chops(track) => {
+            if let Some(chops) = project.chops().get(usize::from(track.number())) {
+                self::chops(sink, chops);
+            }
+        }
+    }
 }
 
 fn settings(sink: &mut dyn Sink, project: &Project) {
@@ -274,15 +415,32 @@ fn chops(sink: &mut dyn Sink, chops: &Chops) {
     }
 }
 
-fn clip(sink: &mut dyn Sink, patch: &Patch, index: ClipIndex, clip: ClipView<'_>) {
+/// Returns whether a clip differs from a new one, so that it needs a record.
+fn is_stored(clip: ClipView<'_>) -> bool {
     let settings = clip.settings();
-    let (count, lanes) = (clip.notes().count(), lanes(clip).count());
-    let is_new = settings.steps().number() == code::NEW_CLIP_STEPS
-        && settings.step_length() == StepLength::Sixteenth
-        && settings.swing() == ClipSwing::Follows;
-    if is_new && count == 0 && lanes == 0 {
+    settings.steps().number() != code::NEW_CLIP_STEPS
+        || settings.step_length() != StepLength::Sixteenth
+        || settings.swing() != ClipSwing::Follows
+        || clip.notes().next().is_some()
+        || lanes(clip).next().is_some()
+}
+
+/// Returns the length of a record of a clip, without encoding it.
+fn clip_length(clip: ClipView<'_>) -> usize {
+    if !is_stored(clip) {
+        return 0;
+    }
+    let lanes = lanes(clip).map(|lane| LANE_RECORD + VALUE * lane_values(lane).count());
+    CLIP_RECORD + Note::BYTES * clip.notes().count() + lanes.sum::<usize>()
+}
+
+/// Writes the record of a clip up to its last note.
+fn clip_and_notes(sink: &mut dyn Sink, index: ClipIndex, clip: ClipView<'_>) {
+    if !is_stored(clip) {
         return;
     }
+    let settings = clip.settings();
+    let (count, lanes) = (clip.notes().count(), lanes(clip).count());
     sink.put(&[
         index.number(),
         settings.steps().number(),
@@ -299,10 +457,6 @@ fn clip(sink: &mut dyn Sink, patch: &Patch, index: ClipIndex, clip: ClipView<'_>
     let notes = notes.get_mut(..count).unwrap_or_default();
     sort_notes(notes);
     sink.put(notes.as_flattened());
-
-    for (index, view) in self::lanes(clip) {
-        lane(sink, patch, index, view);
-    }
 }
 
 /// Sorts notes with a heap. The sort of `core` calls itself, so its need for stack
@@ -335,8 +489,12 @@ fn sift_down(notes: &mut [[u8; Note::BYTES]], mut root: usize) {
     }
 }
 
-fn lanes(clip: ClipView<'_>) -> impl Iterator<Item = (LaneIndex, LaneView<'_>)> {
-    LaneIndex::all().filter_map(move |index| Some((index, clip.lane(index)?)))
+fn lanes(clip: ClipView<'_>) -> impl Iterator<Item = LaneView<'_>> {
+    LaneIndex::all().filter_map(move |index| clip.lane(index))
+}
+
+fn lane_values(lane: LaneView<'_>) -> impl Iterator<Item = (ClipStep, Norm)> {
+    ClipStep::all().filter_map(move |step| Some((step, lane.value(step)?)))
 }
 
 fn lane(sink: &mut dyn Sink, patch: &Patch, index: LaneIndex, lane: LaneView<'_>) {
@@ -356,14 +514,79 @@ fn lane(sink: &mut dyn Sink, patch: &Patch, index: LaneIndex, lane: LaneView<'_>
     sink.put(&own_value.to_le_bytes());
 
     let mut steps = [0; CLIP_STEPS / 8];
-    let values = || ClipStep::all().filter_map(|step| Some((step, lane.value(step)?)));
-    for (step, _) in values() {
+    for (step, _) in lane_values(lane) {
         if let Some(bits) = steps.get_mut(usize::from(step.number() / 8)) {
             *bits |= 1 << (step.number() % 8);
         }
     }
     sink.put(&steps);
-    for (_, value) in values() {
+    for (_, value) in lane_values(lane) {
         sink.put(&stored(value).to_le_bytes());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use vave_seq::{
+        ClipId, ClipIndex, ClipStep, Edit, Note, NoteLength, NoteNumber, Pitch, TRACKS, TrackIndex,
+    };
+
+    use super::{CLIP_NOTES, CLIPS, Cursor, Length, Piece, encode_part, length};
+    use crate::{Project, counts::PAGE_BYTES};
+
+    /// A project with a number of notes in each of its first clips.
+    fn with_notes(clips: usize, notes: usize) -> Project {
+        let mut project = Project::new();
+        let places = TrackIndex::all()
+            .flat_map(|track| ClipIndex::all().map(move |index| ClipId::new(track, index)));
+        for clip in places.step_by(CLIPS * TRACKS / clips) {
+            for number in (0..).take(notes) {
+                let step = ClipStep::new(number / 8).unwrap();
+                let length = NoteLength::new(240).unwrap();
+                let pitch = Pitch::Note(NoteNumber::new(number % 8).unwrap());
+                let edit = Edit::Note(clip, Note::new(step, length, pitch));
+                project.edit_song(&edit).unwrap();
+            }
+        }
+        project
+    }
+
+    /// Returns the offsets at which the piece with the byte at `offset` starts and ends.
+    fn piece_at(project: &Project, offset: usize) -> (usize, usize) {
+        let mut end = Length(0);
+        let mut next = Some(Piece::FIRST);
+        while let Some(piece) = next {
+            let start = end.0;
+            piece.write(project, &mut end);
+            if end.0 > offset {
+                return (start, end.0);
+            }
+            next = piece.next();
+        }
+        (end.0, end.0)
+    }
+
+    /// Encodes parts of `size` bytes, each `distance` after the last one.
+    fn check_parts(project: &Project, size: usize, distance: usize) {
+        let mut cursor = Cursor::START;
+        let mut part = [0; 512];
+        let part = part.get_mut(..size).unwrap();
+        for start in (0..length(project)).step_by(distance) {
+            let encoded = encode_part(project, &mut cursor, start, part);
+            let overlap = if distance < size { distance } else { 0 };
+            let (first, _) = piece_at(project, start.saturating_sub(overlap));
+            let (_, last) = piece_at(project, start + size - 1);
+            assert!(encoded <= last - first, "{size} from {start}: {encoded}");
+        }
+    }
+
+    #[test]
+    fn a_part_takes_no_piece_before_the_last_part() {
+        for (clips, notes) in [(4, CLIP_NOTES), (16, 8)] {
+            let project = with_notes(clips, notes);
+            for (size, distance) in [(PAGE_BYTES, PAGE_BYTES), (512, 256), (512, 47)] {
+                check_parts(&project, size, distance);
+            }
+        }
     }
 }

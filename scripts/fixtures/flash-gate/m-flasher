@@ -11,6 +11,17 @@ if [[ "$1" == find && "$(value sg-driver good)" != good ]]; then
     printf "a unit is in download mode, but Linux's SCSI generic driver is not loaded: run \`sudo modprobe sg\`\\n" >&2
     exit 0
 fi
+# The number of searches that do not find the unit yet, although lsusb shows it.
+late=0
+[[ "${unit}" != download ]] || late="$(value sg-late 0)"
+if [[ "${late}" -gt 0 ]]; then
+    [[ "$1" == find ]] || {
+        printf 'Refused: no unit in download mode\n' >&2
+        exit 1
+    }
+    printf '%s\n' "$((late - 1))" >"${FAKE}/set/sg-late"
+    exit 0
+fi
 phase=plan
 [[ "$*" != *--yes* ]] || phase="write"
 if [[ "$1" == firmware && "$(value undervoltage never)" == "${phase}" ]]; then
@@ -39,6 +50,10 @@ case "$1" in
             exit
         fi
         [[ "$(value run-ram good)" == good ]] || exit 1
+        if [[ "$(value sg-access good)" != good ]] && ! grep --quiet --line-regexp 'sleep 1' "${FAKE}/commands"; then
+            printf 'Refused: cannot open /dev/sg0\n' >&2
+            exit 1
+        fi
         [[ "$3 $4 $5 $6 $7" == "--addr 0x01C30000 --read 0x01C7F000:268 -o" ]]
         head -c 268 /dev/zero >"$8"
         ;;
@@ -62,6 +77,7 @@ case "$1" in
         if [[ "$(value restart-effect some)" == none ]]; then
             printf 'The unit is still in download mode\n'
         else
+            value sg-late-after-restart 0 >"${FAKE}/set/sg-late"
             value after-restart running >"${FAKE}/unit"
         fi
         touch "${FAKE}/restarted"
@@ -97,6 +113,7 @@ Installs ${product} (0x04000-0x0FFFF)."
                 cancel) : >"${2%/*}/write/cancelled" ;;
                 lsusb) printf 'broken\n' >"${FAKE}/set/lsusb" ;;
                 unit) printf 'gone\n' >"${FAKE}/unit" ;;
+                device) printf '3\n' >"${FAKE}/set/sg-late" ;;
             esac
             read -r answer || answer=""
             printf 'Type "yes" to write: '

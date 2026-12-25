@@ -1,0 +1,74 @@
+#!/usr/bin/env -S python3 -I
+import re
+import struct
+import sys
+from pathlib import Path
+
+USAGE = """usage: flash-constants DISASSEMBLY SECTIONS IMAGE.bin
+
+Looks in the output of llvm-objdump for direct constants that reach the flash:
+an address of a register of SPI0 or of the flash controller in an instruction or
+in an aligned word of the image, and a call or a jump to an address outside the
+sections, such as a function of the ROM. DISASSEMBLY is the output with -d,
+SECTIONS that with -h. Prints each one and exits 1 when there is one.
+
+Finds nothing that code computes, not even a register from a base and an offset,
+and no address of the ROM in a register, because no source gives these addresses."""
+
+# The start and the end of each range, and what messages call it.
+REGISTERS = ((0x11C00, 0x11D00, "SPI0"), (0x40200, 0x40400, "the flash controller"))
+FUNCTION = re.compile(r"[0-9a-f]+ <(.*)>:")
+NUMBER = re.compile(r"(?<![\w<+-])(0x[0-9A-Fa-f]+|\d+)\b")
+JUMP = re.compile(r"\b(call|goto) (-?\d+) <")
+# A section without a type, such as .comment, is not in the image.
+SECTION = re.compile(r"\s*\d+ .*\s([0-9a-f]{8}) ([0-9a-f]{8}) [0-9a-f]{8} \S")
+
+
+def register(value):
+    """The name of the range, if value is the address of a register, which has 32 bits."""
+    return next((name for start, end, name in REGISTERS if start <= value < end and value % 4 == 0), None)
+
+
+def findings(disassembly, sections, image):
+    function = "no function"
+    instructions = 0
+    for line in disassembly:
+        if found := FUNCTION.match(line):
+            function = found[1]
+            continue
+        address, _, rest = line.partition(":")
+        code, _, text = rest.partition("\t")
+        try:
+            place = int(address, 16)
+            end = place + len(bytes.fromhex(code))
+        except ValueError:
+            continue
+        instructions += 1
+        jumps = [int(offset) for _, offset in JUMP.findall(text)]
+        for offset in jumps:
+            if not any(start <= end + offset < start + size for start, size in sections):
+                yield f"{function} at {place:#x} jumps to {end + offset:#x}, which is outside the image"
+        for number in NUMBER.findall(JUMP.sub("", text)):
+            if name := register(int(number, 0)):
+                yield f"{function} at {place:#x} holds {int(number, 0):#x}, a register of {name}"
+    if instructions == 0:
+        yield "it holds no instruction"
+    for (word,) in struct.iter_unpack("<I", image[: len(image) & ~3]):
+        if name := register(word):
+            yield f"a word of the image holds {word:#x}, a register of {name}"
+
+
+def main(argv):
+    if len(argv) != 3 or argv[0] in ("-h", "--help"):
+        print(USAGE)
+        return 0 if argv and argv[0] in ("-h", "--help") else 2
+    disassembly, headers, image = (Path(argument) for argument in argv)
+    rows = filter(None, map(SECTION.match, headers.read_text(encoding="utf-8").splitlines()))
+    sections = [(int(row[2], 16), int(row[1], 16)) for row in rows]
+    found = list(findings(disassembly.read_text(encoding="utf-8").splitlines(), sections, image.read_bytes()))
+    print("\n".join(found))
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

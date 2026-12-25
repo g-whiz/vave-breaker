@@ -107,6 +107,32 @@ pub enum Event {
     BlockStart,
     /// A stage of a block has ended.
     StageEnd(Stage),
+    /// A function of the project store has returned, which was called right after the
+    /// last word.
+    CallEnd(StoreCall),
+}
+
+/// A function of `vave-project` whose cost and stack a runner measures.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a report has to name every function"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoreCall {
+    /// `Store::scan`, which reads all flash places.
+    Scan,
+    /// `Store::save`, which compares the project with the flash.
+    Save,
+    /// `Save::step`, once for each step.
+    Step,
+    /// `Store::check`, which changes no project.
+    Check,
+    /// `Store::load`, which includes the check.
+    Load,
+    /// `Store::delete`.
+    Delete,
+    /// `Delete::step`, once for each step.
+    DeleteStep,
 }
 
 impl Event {
@@ -117,6 +143,7 @@ impl Event {
             Self::Result(word) => word,
             Self::BlockStart => u32::MAX,
             Self::StageEnd(stage) => stage as u32,
+            Self::CallEnd(call) => call as u32,
         }
     }
 }
@@ -131,7 +158,22 @@ const GENERAL: &[Kernel] = &[
     Kernel::new("log2", filters::log2_sweep, (1005, 0x838c_3938_1dfa_9786)),
     Kernel::from_state("modulation", modulation::run, (435, 0x540c_5222_d844_f3c6)),
     Kernel::from_state("sequencer", sequencer::run, (1279, 0xae18_ec96_311b_3193)),
-    Kernel::from_state("project", project::run, (107, 0x241d_6c2f_885b_2067)),
+    Kernel::from_state("project", project::run, (107, 0x582e_775a_a6e3_d0eb)),
+    Kernel::from_state(
+        "store-usual",
+        project::run_usual,
+        (56, 0xbd32_6b25_b27f_a6bf),
+    ),
+    Kernel::from_state(
+        "store-largest",
+        project::run_largest,
+        (122, 0xe02c_7485_e281_cf69),
+    ),
+    Kernel::from_state(
+        "store-faults",
+        project::run_faults,
+        (774, 0x1adc_e53b_ae32_ae67),
+    ),
     Kernel::new(
         "saturating",
         integers::saturating,
@@ -203,6 +245,11 @@ impl Kernel {
     ///   full, and two whose lanes change in each block.
     /// - `project`: A project of `vave-project` that is saved, loaded, and saved
     ///   again, and copies of it with a wrong byte.
+    /// - `store-usual`, `store-largest`: A project that a `Store` saves to a flash in
+    ///   RAM whose other places are full, checks, and loads. Each call of the store is
+    ///   an event.
+    /// - `store-faults`: Saves, deletions, checks, and loads with a flash that fails,
+    ///   with damaged copies, and with a flash that changes during a load.
     /// - `saturating`: Saturating, wrapping, and checked integer arithmetic.
     /// - `wide`: 64-bit products, quotients, and shifts among 16-bit and 32-bit
     ///   loads.
@@ -297,7 +344,8 @@ impl Kernel {
     /// Runs the kernel like [`run`](Self::run) and says what each word means.
     ///
     /// Only the kernels of `vave-engine` and of [`load`] report blocks and stages,
-    /// followed by one result for each block. A count of the instructions between two words then
+    /// followed by one result for each block, and only those of the project store
+    /// report calls. A count of the instructions between two words then
     /// gives the cost of a stage.
     pub fn trace(self, memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
         match self.computation {

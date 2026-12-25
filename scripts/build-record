@@ -1,0 +1,94 @@
+#!/usr/bin/env -S python3 -I
+import json
+import os
+import sys
+from pathlib import Path
+
+USAGE = """usage: build-record ROOT TOOLCHAIN RECORD < MESSAGES
+
+Reads the JSON messages of a Cargo build and appends to RECORD, one JSON object
+in each line, what check-build-record needs to know about the build:
+
+  crate     a crate that Cargo compiled, with its version, the kind of its source
+            (workspace, outside, or toolchain), its kinds of target, the file that
+            it starts with, and its features
+  unsafe    the files that one use of unsafe code involves, which are the file that
+            holds it and each one that a macro brought it to
+  nightly   the same for one nightly feature that a crate turns on
+  expanded  the files that hold unsafe code when every macro of a crate of the
+            workspace is expanded, from expand-crate
+
+Files below ROOT are relative to it. Uses inside the standard library, which
+comes from TOOLCHAIN, are left out. Prints every other message of the compiler to
+standard error."""
+
+# What an entry is called for each code of the compiler that device-build asks for.
+CODES = {"unsafe_code": "unsafe", "unstable_features": "nightly", "expanded_crate": "expanded"}
+
+
+def main(argv):
+    if len(argv) != 3 or argv[0] in ("-h", "--help"):
+        print(USAGE)
+        return 0 if argv and argv[0] in ("-h", "--help") else 2
+    root, toolchain = (Path(argument).resolve() for argument in argv[:2])
+
+    def relative(name):
+        path = Path(os.path.normpath(root / name)).resolve()
+        return str(path.relative_to(root)) if path.is_relative_to(root) else str(path)
+
+    def source(package):
+        if not package.startswith("path+file://"):
+            return "outside"
+        path = Path(package.removeprefix("path+file://").partition("#")[0]).resolve()
+        if path.is_relative_to(toolchain):
+            return "toolchain"
+        return "workspace" if path.is_relative_to(root) else "outside"
+
+    def identity(package):
+        name, _, version = package.rpartition("#")[2].rpartition("@")
+        return name or Path(package.partition("#")[0]).name, version
+
+    def involved(span):
+        files = set()
+        while span:
+            files.add(relative(span["file_name"]))
+            span = (span.get("expansion") or {}).get("span")
+        return files
+
+    entries = []
+    for line in sys.stdin:
+        if not line.startswith("{"):
+            print(line, end="", file=sys.stderr)
+            continue
+        message = json.loads(line)
+        if message["reason"] == "compiler-artifact":
+            name, version = identity(message["package_id"])
+            entries.append(
+                {
+                    "crate": name,
+                    "version": version,
+                    "source": source(message["package_id"]),
+                    "kinds": sorted(message["target"]["kind"]),
+                    "file": relative(message["target"]["src_path"]),
+                    "features": sorted(message["features"]),
+                }
+            )
+        elif message["reason"] == "compiler-message":
+            diagnostic = message["message"]
+            code = CODES.get((diagnostic["code"] or {}).get("code"))
+            if not code or diagnostic["level"] != "warning":
+                print(diagnostic["rendered"], end="", file=sys.stderr)
+            elif source(message["package_id"]) == "workspace":
+                if code == "expanded":
+                    files = set(map(relative, json.loads(diagnostic["message"])))
+                else:
+                    files = set().union(*(involved(span) for span in diagnostic["spans"]))
+                entries.append({code: sorted(files), "crate": identity(message["package_id"])[0]})
+    with open(argv[2], "a", encoding="utf-8") as record:
+        for entry in entries:
+            print(json.dumps(entry, sort_keys=True), file=record)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

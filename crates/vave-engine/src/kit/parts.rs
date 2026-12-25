@@ -42,8 +42,9 @@ pub(super) struct Parts {
 enum Sample {
     Nothing,
     Noise(Noise),
-    ThreeBit(three_bit::Decoder),
-    FourBit(decoder::Decoder),
+    /// A decoder, and the sample rate of its recording from which its speed comes.
+    ThreeBit(three_bit::Decoder, f32),
+    FourBit(decoder::Decoder, f32),
 }
 
 /// Finds the recording of an entry of `Sample`.
@@ -51,9 +52,26 @@ fn recording<'a>(recordings: &'a [Recording<'a>], entry: u8) -> Option<&'a Recor
     recordings.get(usize::from(entry.checked_sub(1)?))
 }
 
-fn speed(recording: &Recording<'_>, semitones: f32) -> Speed {
+fn speed(sample_rate: f32, semitones: f32) -> Speed {
     let factor = exp2(semitones * (1.0 / 12.0));
-    Speed::limited(recording.sample_rate() / SAMPLE_RATE * factor)
+    Speed::limited(sample_rate / SAMPLE_RATE * factor)
+}
+
+/// Returns the speed for `recording` if the interval or the sample rate has changed, and
+/// stores the new rate.
+#[expect(
+    clippy::float_cmp,
+    reason = "a value that differs at all needs a conversion"
+)]
+fn new_speed(
+    sample_rate: &mut f32,
+    recording: Option<&Recording<'_>>,
+    semitones: f32,
+    has_moved: bool,
+) -> Option<Speed> {
+    let new_rate = recording?.sample_rate();
+    let old_rate = mem::replace(sample_rate, new_rate);
+    (has_moved || new_rate != old_rate).then(|| speed(new_rate, semitones))
 }
 
 fn brightness(semitones: f32) -> Brightness {
@@ -88,10 +106,15 @@ impl Parts {
         let sample = if entry == NOISE {
             Sample::Noise(Noise::new(seed, brightness(values.sample_pitch)))
         } else if let Some(recording) = recording(recordings, entry) {
-            let start_speed = speed(recording, values.sample_pitch);
+            let sample_rate = recording.sample_rate();
+            let start_speed = speed(sample_rate, values.sample_pitch);
             match recording.format() {
-                SampleFormat::ThreeBit => Sample::ThreeBit(three_bit::Decoder::new(start_speed)),
-                SampleFormat::FourBit => Sample::FourBit(decoder::Decoder::new(start_speed)),
+                SampleFormat::ThreeBit => {
+                    Sample::ThreeBit(three_bit::Decoder::new(start_speed), sample_rate)
+                }
+                SampleFormat::FourBit => {
+                    Sample::FourBit(decoder::Decoder::new(start_speed), sample_rate)
+                }
             }
         } else {
             Sample::Nothing
@@ -129,20 +152,25 @@ impl Parts {
         }
         let [tone_level, sample_level] = values.levels;
         self.gains.set(tone_level, sample_level);
-        if values.sample_pitch == old.sample_pitch {
-            return;
-        }
+        let semitones = values.sample_pitch;
+        let has_moved = semitones != old.sample_pitch;
         match &mut self.sample {
             Sample::Nothing => {}
-            Sample::Noise(noise) => noise.set(brightness(values.sample_pitch)),
-            Sample::ThreeBit(decoder) => {
-                if let Some(recording) = recording(recordings, entry) {
-                    decoder.set(speed(recording, values.sample_pitch));
+            Sample::Noise(noise) => {
+                if has_moved {
+                    noise.set(brightness(semitones));
                 }
             }
-            Sample::FourBit(decoder) => {
-                if let Some(recording) = recording(recordings, entry) {
-                    decoder.set(speed(recording, values.sample_pitch));
+            Sample::ThreeBit(decoder, sample_rate) => {
+                let recording = recording(recordings, entry);
+                if let Some(speed) = new_speed(sample_rate, recording, semitones, has_moved) {
+                    decoder.set(speed);
+                }
+            }
+            Sample::FourBit(decoder, sample_rate) => {
+                let recording = recording(recordings, entry);
+                if let Some(speed) = new_speed(sample_rate, recording, semitones, has_moved) {
+                    decoder.set(speed);
                 }
             }
         }
@@ -215,12 +243,12 @@ impl Parts {
                 noise.render(output);
                 false
             }
-            Sample::ThreeBit(decoder) => {
+            Sample::ThreeBit(decoder, _) => {
                 let recording = recording?;
                 recording.render_three_bit(decoder, output)?;
                 recording.has_played(decoder)
             }
-            Sample::FourBit(decoder) => {
+            Sample::FourBit(decoder, _) => {
                 let recording = recording?;
                 recording.render_four_bit(decoder, output)?;
                 recording.has_played_four_bit(decoder)
@@ -246,8 +274,8 @@ impl Parts {
         match self.sample {
             Sample::Nothing => VoiceKind::Tone,
             Sample::Noise(_) => VoiceKind::Noise,
-            Sample::ThreeBit(_) => VoiceKind::Recording,
-            Sample::FourBit(_) => VoiceKind::LargeRecording,
+            Sample::ThreeBit(_, _) => VoiceKind::Recording,
+            Sample::FourBit(_, _) => VoiceKind::LargeRecording,
         }
     }
 
