@@ -217,6 +217,35 @@ fn a_jump_of_the_gain_sets_in_without_a_click() {
     assert!(clicks < -33.0, "the clicks have {clicks} dB");
 }
 
+/// Sends one impulse after silence, at each frame of the first group after a change of the
+/// gain. The states are at rest, so what the band adds shows its share in that frame.
+#[test]
+fn a_gain_moves_in_equal_steps_that_reach_the_end_of_each_group() {
+    const GROUP: u8 = 16;
+    for place in 0..4 {
+        let mut bands = [FLAT; 4];
+        bands[place][1] = 12.0;
+        let added = |frame: u8| {
+            let mut kernel = eq([FLAT; 4]);
+            set(&mut kernel, bands);
+            let mut output = [0.0; TICK];
+            output[usize::from(frame)] = 1.0;
+            kernel.process(&mut output, &mut [0.0; TICK]);
+            output[usize::from(frame)] - 1.0
+        };
+        let end = added(GROUP - 1);
+        assert!(end.abs() > 0.001, "band {place} adds {end}");
+        for frame in 0..GROUP {
+            let expected = end * f32::from(frame + 1) / f32::from(GROUP);
+            let added = added(frame);
+            assert!(
+                (added - expected).abs() < 0.01 * end.abs(),
+                "band {place}, frame {frame}: {added} and not {expected}"
+            );
+        }
+    }
+}
+
 /// Moves one band back and forth by 1/128 of its range, 32 times in 0.4 s, while a loud
 /// tone of 40 Hz plays. The limit is that of an insert whose knob turns by one step.
 ///
