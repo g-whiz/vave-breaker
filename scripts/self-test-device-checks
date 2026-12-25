@@ -306,6 +306,27 @@ assemble_engine "${work}/unknown-frame.elf" <<'EOF'
     sp = r4
     rts
 EOF
+# Its frame has exactly the largest size, on one of two paths that both take from the
+# stack. The bytes of the table of jumps look like a push of 13 registers.
+assemble_engine "${work}/largest-frame.elf" <<'EOF'
+    [--sp] = {rets, r15-r4}
+    if (r0 == 0) goto 1f
+    sp += -1996
+    sp += 1996
+    {pc, r15-r4} = [sp++]
+1:
+    sp += -1000
+    tbh [r1]
+2:
+    .short (3f - 2b) / 2
+    .rept 1150
+    nop
+    .endr
+3:
+    sp += 1000
+    {pc, r15-r4} = [sp++]
+EOF
+"${root}/scripts/check-frame-sizes" "${work}/largest-frame.elf" >/dev/null
 
 # Gives an image other sizes of its stacks.
 resize_stacks() {
@@ -409,7 +430,7 @@ expect_depth_failure "it does not hold vave_exception_entry" no-exception.elf
 
 expect_failure "the frame of vave_engine::other has 2052 bytes, above 2048" \
     "${root}/scripts/check-frame-sizes" "${work}/large-frame.elf"
-expect_failure "it moves the stack in" "${root}/scripts/check-frame-sizes" "${work}/unknown-frame.elf"
+expect_failure "vave_engine::other holds the instruction 'sp = r4'" "${root}/scripts/check-frame-sizes" "${work}/unknown-frame.elf"
 expect_failure "it holds no function of the engine" "${root}/scripts/check-frame-sizes" "${work}/none.elf"
 
 expect_failure "holds the clock switch 0 times" "${root}/scripts/check-clock-code" "${work}/none.elf"

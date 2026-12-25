@@ -6,15 +6,21 @@ import struct
 import subprocess
 import sys
 
-USAGE = """usage: stack-depth-code LLVM_BIN FILE.elf
+USAGE = """usage: stack-depth-code [--frames] LLVM_BIN FILE.elf
 
 Follows every path through a firmware image and adds up the frames of the functions
 that can be active at the same time. Prints the largest sum for the main stack and
 for the stack of the interrupts, or the first broken rule, and then exits 1.
-check-stack-depth describes the rules."""
+check-stack-depth describes the rules.
+
+With --frames, prints the largest frame of a function of the sound engine, or the first
+broken rule, and then exits 1. check-frame-sizes describes the rules."""
 
 # The part of each stack that must stay unused.
 RESERVE = 1024
+# The largest frame of a function of the sound engine, and the names of these functions.
+FRAME_LIMIT = 2048
+ENGINE = re.compile(r"<*vave_(dsp|mod|seq|engine)::")
 CORE = ".recovery_core"
 # The places of the functions in the table at the start of the recovery core.
 CORE_FUNCTIONS = {12: "start", 16: "progress", 20: "receive", 24: "tick", 28: "answer", 32: "answer_sent"}
@@ -330,6 +336,45 @@ class Walk:
         paths.extend((start, depth) for start in (parts[0], parts[1] if place != parts[1] else end))
 
 
+class Frames(Walk):
+    """Follows each function without the frames of those that it calls."""
+
+    # What stands for a call that this walk cannot or need not follow.
+    RETURNS = Depth(0, [], True, False)
+
+    def __init__(self, image):
+        super().__init__(image)
+        self.frames = {}
+
+    def core_call(self, address, register):
+        return None
+
+    def from_start(self, start):
+        if start is None:
+            return self.RETURNS
+        if start not in self.known:
+            self.known[start] = self.RETURNS
+            depth = self.follow(start, self.image.function(start)[0])
+            self.frames[start] = depth.bytes
+            self.known[start] = depth._replace(bytes=0)
+        return self.known[start]
+
+
+def check_frames(directory, elf):
+    image = Image(directory, elf)
+    walk = Frames(image)
+    starts = [start for start in image.starts if ENGINE.match(image.names[start])]
+    if not starts:
+        raise Rejection("it holds no function of the engine")
+    for start in starts:
+        walk.from_start(start)
+    largest = max(starts, key=walk.frames.get)
+    name, size = image.names[largest], walk.frames[largest]
+    if size > FRAME_LIMIT:
+        raise Rejection(f"the frame of {name} has {size} bytes, above {FRAME_LIMIT}")
+    return f"the largest frame of the engine has {size} bytes, in {name}"
+
+
 def check(directory, elf):
     image = Image(directory, elf)
     walk = Walk(image)
@@ -368,11 +413,14 @@ def main(arguments):
     if arguments in (["-h"], ["--help"]):
         print(USAGE)
         return 0
+    run = check
+    if arguments[:1] == ["--frames"]:
+        run, arguments = check_frames, arguments[1:]
     if len(arguments) != 2:
         print(USAGE, file=sys.stderr)
         return 2
     try:
-        print(check(*arguments))
+        print(run(*arguments))
     except Rejection as rejection:
         print(rejection)
         return 1
