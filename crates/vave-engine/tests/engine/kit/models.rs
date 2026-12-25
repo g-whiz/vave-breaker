@@ -397,7 +397,8 @@ fn metal_is_silent_without_the_loops() {
         stage.play(&[hit(0, 0)]);
         stage.run(640);
         assert!(stage.kit.sounding_hits()[0].is_some(), "{entry} is over");
-        assert_eq!(largest(&stage.audio[0]), 0.0, "{entry}");
+        let is_silent = stage.audio.iter().flatten().all(|sample| *sample == 0.0);
+        assert!(is_silent, "{entry}");
     }
 }
 
@@ -419,9 +420,10 @@ fn a_lane_can_give_each_note_another_model() {
     assert_eq!(second, &alone[1280..]);
 }
 
-/// Selects a cymbal whose main band is silent and whose second one swells in from nothing.
-fn select_swelling_cymbal(stage: &mut Stage<'_>, swell_time: Norm) {
-    stage.select(0, CYMBAL);
+/// Selects a cymbal or a cowbell whose main band is silent and whose second one swells in
+/// from nothing.
+fn select_swelling(stage: &mut Stage<'_>, entry: u8, swell_time: Norm) {
+    stage.select(0, entry);
     for (number, value) in [
         (number::TONE_LEVEL, Norm::ZERO),
         (number::SWELL, Norm::ONE),
@@ -431,26 +433,27 @@ fn select_swelling_cymbal(stage: &mut Stage<'_>, swell_time: Norm) {
     }
 }
 
-/// The rim shot is the quietest hit, but it is still louder than what the cymbal has swelled
-/// to by then.
+/// The rim shot is the quietest hit, but it is still louder than what the first hit has
+/// swelled to by then.
 #[test]
-fn a_cymbal_that_swells_in_does_not_give_way_to_a_quieter_hit() {
-    let default = model_descriptor(CYMBAL, number::SWELL_TIME).unwrap();
-    let mut memory = memory();
-    let mut stage = Stage::new(&mut memory);
-    select_swelling_cymbal(&mut stage, default.default_value());
-    for (number, entry) in [(1, KICK_808), (2, SNARE_808), (3, RIM_808), (4, CLOSED_HAT)] {
-        stage.select(number, entry);
+fn a_hit_that_swells_in_does_not_give_way_to_a_quieter_one() {
+    for swelling in [CYMBAL, COWBELL] {
+        let mut memory = memory();
+        let mut stage = Stage::new(&mut memory);
+        select_swelling(&mut stage, swelling, Norm::ONE);
+        for (number, entry) in [(1, KICK_808), (2, SNARE_808), (3, RIM_808), (4, CLOSED_HAT)] {
+            stage.select(number, entry);
+        }
+        stage.play(&[0, 1, 2, 3].map(|number| hit(0, number)));
+        stage.play(&[hit(448, 4)]);
+        stage.run(480);
+        let hits = stage.kit.sounding_hits().map(Option::unwrap);
+        assert_eq!(
+            hits.map(|hit| hit.number().number()),
+            [0, 1, 2, 4],
+            "the numbers of the hits on the four voices beside {swelling}"
+        );
     }
-    stage.play(&[0, 1, 2, 3].map(|number| hit(0, number)));
-    stage.play(&[hit(448, 4)]);
-    stage.run(480);
-    let hits = stage.kit.sounding_hits().map(Option::unwrap);
-    assert_eq!(
-        hits.map(|hit| hit.number().number()),
-        [0, 1, 2, 4],
-        "the numbers of the hits on the four voices"
-    );
 }
 
 /// At the start, nothing of these hits can be heard.
@@ -459,7 +462,7 @@ fn a_soft_cymbal_waits_for_the_band_that_swells_in() {
     for level in [10, 20] {
         let mut memory = memory();
         let mut stage = Stage::new(&mut memory);
-        select_swelling_cymbal(&mut stage, Norm::ONE);
+        select_swelling(&mut stage, CYMBAL, Norm::ONE);
         stage.play(&[super::stage::Hit { level, ..hit(0, 0) }]);
         stage.run(44_128);
         assert!(stage.kit.sounding_hits()[0].is_some(), "level {level}");

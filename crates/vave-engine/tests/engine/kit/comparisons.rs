@@ -4,7 +4,9 @@ use vave_mod::{Norm, PatchChange};
 
 use super::{
     reference::{Norms, ReferenceKit},
-    stage::{Hit, NOISE, PITCH, Stage, choke, hit, largest, memory, number, sound},
+    stage::{
+        COWBELL, CYMBAL, Hit, NOISE, PITCH, Stage, choke, hit, largest, memory, number, sound,
+    },
 };
 use crate::random::Random;
 
@@ -125,10 +127,27 @@ fn a_hit_follows_settings_that_change_in_each_tick() {
 /// The kit gives the same sound as the plain rules, whatever comes.
 #[test]
 fn random_notes_sound_as_the_plain_rules_say() {
-    let mut random = Random::new(5);
+    compare_random_notes(5, 40, shake);
+}
+
+/// The hits that start at a level of 0 decide here which one gives way.
+#[test]
+fn random_hits_that_swell_in_give_way_as_the_plain_rules_say() {
+    compare_random_notes(6, 10, |pair, random, own| {
+        shake(pair, random, own);
+        let entry = [CYMBAL, COWBELL][random.below(2) as usize];
+        pair.set(16 * own, sound(entry));
+        pair.set(16 * own + number::TONE_LEVEL, Norm::ZERO);
+        pair.set(16 * own + number::SWELL, Norm::ONE);
+    });
+}
+
+/// Plays random notes in rounds in which `change` gives each hit another sound.
+fn compare_random_notes(seed: u32, rounds: u8, change: impl Fn(&mut Pair<'_>, &mut Random, u8)) {
+    let mut random = Random::new(seed);
     let data = data(&mut random);
     let recordings = recordings(&data);
-    for round in 0..40_u8 {
+    for round in 0..rounds {
         let (mut memory, mut second) = (memory(), memory());
         let mut pair = Pair::new(&mut memory, Loops::new(&mut second), &recordings);
         pair.stage.apply(PatchChange::Seed {
@@ -137,7 +156,7 @@ fn random_notes_sound_as_the_plain_rules_say() {
         });
         pair.reference.seed = pair.stage.modulation.patch().seed();
         for own in 0..8 {
-            shake(&mut pair, &mut random, own);
+            change(&mut pair, &mut random, own);
         }
         let mut count = 0;
         let rate = 4 + random.below(60);
@@ -157,7 +176,7 @@ fn random_notes_sound_as_the_plain_rules_say() {
             notes.sort_by_key(|note| note.frame);
             if random.below(200) == 0 {
                 let own = random.byte_below(8);
-                shake(&mut pair, &mut random, own);
+                change(&mut pair, &mut random, own);
             }
             pair.tick(&notes);
         }

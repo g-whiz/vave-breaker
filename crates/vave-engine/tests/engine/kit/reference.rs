@@ -344,11 +344,14 @@ impl Kernel {
         }
     }
 
+    /// Returns the level that counts when a hit has to give way, in which a band that swells
+    /// in is there at once.
     fn level(&self) -> f32 {
         match self {
             Self::Hybrid(hybrid) => hybrid.level(),
             Self::Kick(kick) => kick.level(),
             Self::Snare(snare) => snare.level(),
+            Self::Metal(Kind::Cymbal | Kind::Cowbell, metal) => metal.level_after_swell(),
             Self::Metal(_, metal) => metal.level(),
             Self::Clap(clap) => clap.level(),
         }
@@ -357,7 +360,6 @@ impl Kernel {
     fn level_within_reach(&self) -> f32 {
         match self {
             Self::Snare(snare) => snare.level_at_any_balance(),
-            Self::Metal(Kind::Cymbal | Kind::Cowbell, metal) => metal.level_after_swell(),
             _ => self.level(),
         }
     }
