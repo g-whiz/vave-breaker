@@ -1,8 +1,9 @@
 //! The hi-hats, the cymbal, and the cowbell of the TR-808: square waves through filters.
 //!
 //! In the machine, six oscillators run all the time and feed every one of these sounds.
-//! [`Loops`] holds their sum in advance, [`Oscillators`] plays it once for a whole kit,
-//! and each [`Metal`] is one hit that shapes it.
+//! [`Loops`] holds their sum in advance, for squares of two widths. [`Oscillators`] plays it
+//! once for all hits of a kit that need the same width, and each [`Metal`] is one hit that
+//! shapes it.
 
 use core::{f32::consts::FRAC_2_PI, mem, ops::Range};
 

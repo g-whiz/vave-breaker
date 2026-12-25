@@ -617,6 +617,120 @@ fn a_cymbal_that_starts_silent_counts_the_band_that_swells_in() {
     assert!((hit.level_after_swell() - full).abs() < 0.000_1);
 }
 
+/// Returns a cymbal of even level that plays only one of its bands.
+fn one_band(band: usize) -> metal::Settings {
+    let levels = [[Amount::MAX, Amount::MIN], [Amount::MIN, Amount::MAX]][band];
+    metal::Settings {
+        level: levels[0],
+        second: levels[1],
+        second_decay: FallTime::MAX,
+        ..plain_hat()
+    }
+}
+
+/// Returns a hit that has `settings` from the start, and one that gets them in place of
+/// `first` before its first segment.
+fn both_ways(first: metal::Settings, settings: metal::Settings) -> [Metal; 2] {
+    let new = Metal::new(metal::Kind::Cymbal, 1, settings);
+    let mut moved = Metal::new(metal::Kind::Cymbal, 1, first);
+    moved.set(settings);
+    [new, moved]
+}
+
+/// Renders a cymbal from the oscillators of one seed.
+fn cymbal_samples(mut hit: Metal, count: usize) -> Vec<f32> {
+    let (mut wide, mut output) = (vec![0.0; count], vec![0.0; count]);
+    Oscillators::new(1).render_wide(loops(), &mut wide);
+    hit.render(&wide, &mut output);
+    output
+}
+
+/// Each band of a cymbal has a high-pass of its own, and `Low cut` moves both. The gain at
+/// the centre of a band has to change as that of a filter of the second order.
+#[test]
+fn a_moved_low_cut_moves_the_high_pass_of_each_band() {
+    let gain = |hertz: f64, cut: f64| {
+        let tan = |hertz: f64| (TAU / 2.0 * hertz / SAMPLE_RATE).tan();
+        let place = tan(hertz) / tan(cut);
+        place.powi(2) / (1.0 + place.powi(4)).sqrt()
+    };
+    for (band, centre, cut, semitones) in [(0, 6711.8, 16_056.0, -12.0), (1, 3214.7, 1582.7, 12.0)]
+    {
+        let plain = one_band(band);
+        let moved = metal::Settings {
+            low_cut: Shift::new(semitones).unwrap(),
+            ..plain
+        };
+        let power = |hit| {
+            let samples = cymbal_samples(hit, 32_768);
+            Spectrum::new(&samples).power(0.97 * centre..1.03 * centre, &[])
+        };
+        let before = power(Metal::new(metal::Kind::Cymbal, 1, plain));
+        let new_cut = cut * (f64::from(semitones) / 12.0).exp2();
+        let expected = decibels(gain(centre, new_cut) / gain(centre, cut));
+        for hit in both_ways(plain, moved) {
+            let change = decibels((power(hit) / before).sqrt());
+            assert!(
+                (change - expected).abs() < 0.3,
+                "band {band}: {change} dB, not {expected}"
+            );
+        }
+    }
+}
+
+/// The main band of a cymbal falls in two parts. Between two decays, only their levels
+/// differ.
+#[test]
+fn a_part_of_the_main_band_of_a_cymbal_falls_faster() {
+    let settings = |decay| metal::Settings {
+        decay: seconds(decay),
+        ..one_band(0)
+    };
+    let level = |time: f64, decay: f64| {
+        let fallen = |decay: f64| 10_f64.powf(-3.0 * time / decay);
+        let slow = (fallen(decay) - 0.063_85) / (1.0 - 0.063_85);
+        (1.0 - 0.831_6) * slow.max(0.0) + 0.831_6 * fallen(0.211_5 * decay)
+    };
+    let long = cymbal_samples(both_ways(plain_hat(), settings(4.0))[0].clone(), 32_768);
+    for hit in both_ways(settings(4.0), settings(0.5)) {
+        let short = cymbal_samples(hit, 32_768);
+        for time in [0.03_f32, 0.08, 0.15] {
+            let change = level_at(&short, time) - level_at(&long, time);
+            let time = f64::from(time);
+            let expected = decibels(level(time, 0.5) / level(time, 4.0));
+            assert!(
+                (change - expected).abs() < 0.3,
+                "{change} dB after {time} s, not {expected}"
+            );
+        }
+    }
+}
+
+/// A full bite adds up to 3 times the wave to a band, and less to the main one of a cymbal.
+#[test]
+fn the_level_of_a_metal_hit_counts_the_bite_of_each_band() {
+    for (kind, band, strength) in [
+        (metal::Kind::ClosedHat, 0, 1.0),
+        (metal::Kind::Cymbal, 0, 0.096_6),
+        (metal::Kind::Cymbal, 1, 1.0),
+    ] {
+        let level = |bite| {
+            let settings = metal::Settings {
+                bite,
+                ..one_band(band)
+            };
+            let hit = Metal::new(kind, 1, settings);
+            assert_eq!(hit.level().to_bits(), hit.level_after_swell().to_bits());
+            hit.level()
+        };
+        let ratio = level(Amount::MAX) / level(Amount::MIN);
+        assert!(
+            (ratio - (1.0 + 3.0 * strength)).abs() < 0.001,
+            "band {band} of {kind:?}: {ratio}"
+        );
+    }
+}
+
 /// Returns the frequency that the loops keep for one of `fundamentals`.
 fn exact(hertz: f64) -> f64 {
     let loops: [(f64, [f64; 2]); 3] = [

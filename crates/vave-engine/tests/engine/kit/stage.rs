@@ -27,12 +27,17 @@ pub(super) mod number {
     pub(in super::super) const LEVEL: u8 = 10;
     pub(in super::super) const PAN: u8 = 11;
     pub(in super::super) const SAMPLE_DECAY: u8 = 12;
+    /// The numbers of a cymbal that mean something else for the other sounds.
+    pub(in super::super) const SWELL: u8 = 5;
+    pub(in super::super) const SWELL_TIME: u8 = 13;
     pub(in super::super) const CHOKE: u8 = 14;
 }
 
 pub(super) const PITCH: u8 = 15;
 pub(super) const NOISE: u8 = 65;
 pub(super) const KICK_808: u8 = 66;
+pub(super) const SNARE_808: u8 = 70;
+pub(super) const RIM_808: u8 = 72;
 pub(super) const CLAVES: u8 = 74;
 pub(super) const CLOSED_HAT: u8 = 75;
 pub(super) const OPEN_HAT: u8 = 76;
@@ -93,7 +98,7 @@ pub(super) struct Stage<'a> {
     pub(super) placements: Vec<Placement>,
     pub(super) audio: [Vec<f32>; 2],
     recordings: Vec<Recording<'a>>,
-    loops: Loops<'a>,
+    loops: Option<Loops<'a>>,
     hits: Vec<Hit>,
     ticks: usize,
 }
@@ -112,7 +117,7 @@ impl<'a> Stage<'a> {
             placements: Vec::new(),
             audio: [Vec::new(), Vec::new()],
             recordings: Vec::new(),
-            loops: Loops::new(memory),
+            loops: Some(Loops::new(memory)),
             hits: Vec::new(),
             ticks: 0,
         };
@@ -122,6 +127,11 @@ impl<'a> Stage<'a> {
 
     pub(super) fn with_recordings(mut self, recordings: &[Recording<'a>]) -> Self {
         self.replace_recordings(recordings);
+        self
+    }
+
+    pub(super) fn without_loops(mut self) -> Self {
+        self.loops = None;
         self
     }
 
@@ -200,8 +210,10 @@ impl<'a> Stage<'a> {
             self.placements.push(placement);
         }
         self.modulation.tick(SongPosition::START);
-        let context =
-            TickContext::new(&self.modulation, &self.recordings, 0.0).with_loops(self.loops);
+        let mut context = TickContext::new(&self.modulation, &self.recordings, 0.0);
+        if let Some(loops) = self.loops {
+            context = context.with_loops(loops);
+        }
         let (mut left, mut right) = ([f32::NAN; TICK], [f32::NAN; TICK]);
         self.kit
             .render(&context, &mut self.report, &mut left, &mut right);

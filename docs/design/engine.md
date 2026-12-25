@@ -410,7 +410,7 @@ Six kernels `Oscillator` would take about 30 thousand cycles per block (estimate
   - With 46% for all, the second harmonic of the cowbell falls by 14 dB against the fundamental.
   - With 46% for the cymbal and the hi-hats, only the pair of the cowbell would need narrow squares, which would save 4,072 bytes. The open hi-hat would change by up to 1.0 dB in the bands with most of its energy, and by 1.4 to 1.7 dB between 3 and 5.5 kHz, 16 dB below them. This is at the limit of what can be heard, and the owner has accepted the hi-hats as they are.
 - The firmware lends the memory, as for the lines of the delay and the reverb, and the engine passes the loops to each kit. They come from the reserve of Section 7.1 of `docs/design/architecture.md`.
-- Flash would save the RAM without a change of the sound, but a block reads 768 bytes of the loops, and the 12 to 15 cache lines would cost 6 to 11 thousand cycles if none is cached (calculated from Section 5.5 of `docs/design/benchmark.md`).
+- Flash would save the RAM without a change of the sound, but a block reads 768 bytes of the loops for one width, and the 12 to 15 cache lines would cost 6 to 11 thousand cycles if none is cached (calculated from Section 5.5 of `docs/design/benchmark.md`). A cymbal beside a hi-hat or a cowbell needs both widths, so a block then reads 1,536 bytes and the cost doubles.
 - Metal hits that overlap share one place in the waves, as in the machine. When a hit starts while no other metal hit sounds, the kit creates `Oscillators` anew from the seed that noise would get (Section 4.3), so repeated hits differ and a clip still sounds the same after each start of playback. The exception is a cymbal that still rings when playback starts: the oscillators go on, and the first metal hits of the clip differ from those of the last start.
 - The rate of the loops is the full 44.1 kHz. At half the rate, the hi-hats and the cymbal would lose what lies above 11 kHz, which holds between a tenth and a half of the energy of the originals (measured by this project on recordings).
 
@@ -418,8 +418,8 @@ With the shared loops, a hit that starts at 3 costs 6 thousand cycles per block 
 
 #### 4.3.4. Models and the Voice Rules
 
-- Loudness for the choice of a voice (Section 5.1): `level` of the model times the gains of the hit. A clap counts at the level of a burst until its last burst has started, so that a soft gap between two bursts does not make it the quietest hit.
-- End of a hit: a hit with a model ends when `is_finished` is true, or below -80 dBFS as any other hit (Section 4.3). For this rule, the second band of a cymbal or a cowbell counts as if it had swelled in, because it can start at 0.
+- Loudness for the choice of a voice (Section 5.1): `level` of the model times the gains of the hit. A clap counts at the level of a burst until its last burst has started, so that a soft gap between two bursts does not make it the quietest hit. The second band of a cymbal or a cowbell counts as if it had swelled in, because it can start at 0.
+- End of a hit: a hit with a model ends when `is_finished` is true, or below -80 dBFS as any other hit (Section 4.3). The second band counts as if it had swelled in here too.
 - Choke: `Choke` acts as for any other hit. The closed and the open hi-hat of the 808 choke each other when both are in one group.
 - Replaced hits: a model renders the ticks into the same two buffers, before the gain, so the ring-down needs nothing new. Section 5.6 gives its measurements.
 

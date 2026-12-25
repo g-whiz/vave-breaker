@@ -99,13 +99,15 @@ enum Sound {
 }
 
 impl Sound {
-    /// Returns the present level ahead of all gains of the hit.
+    /// Returns the present level ahead of all gains of the hit. The second band of a cymbal
+    /// or a cowbell counts as if it had swelled in, because it can start at 0.
     fn level(&self) -> f32 {
         match self {
             Self::Parts(parts) => parts.level(),
             Self::Kick(kick) => kick.level(),
             Self::Snare(snare) => snare.level(),
-            Self::Metal(metal) | Self::Cymbal(metal) | Self::Cowbell(metal) => metal.level(),
+            Self::Metal(metal) => metal.level(),
+            Self::Cymbal(metal) | Self::Cowbell(metal) => metal.level_after_swell(),
             Self::Clap(clap) => clap.level(),
         }
     }
@@ -299,21 +301,17 @@ impl Hit {
         matches!(self.sound, Sound::Cymbal(_))
     }
 
-    /// Returns the present level with all gains but that of the pan.
+    /// Returns the [level](Sound::level) with all gains but that of the pan.
     pub(super) fn loudness(&self) -> f32 {
         self.sound.level() * self.level
     }
 
     /// Returns the level that the hit can reach again when a hand or a modulator moves
-    /// `Level`, or the `Balance` of a [`Snare`], or when the second band of a [`Metal`]
-    /// swells in.
+    /// `Level` or the `Balance` of a [`Snare`].
     fn level_within_reach(&self) -> f32 {
         let level = match &self.sound {
             Sound::Snare(snare) => snare.level_at_any_balance(),
-            Sound::Cymbal(metal) | Sound::Cowbell(metal) => metal.level_after_swell(),
-            Sound::Parts(_) | Sound::Kick(_) | Sound::Metal(_) | Sound::Clap(_) => {
-                self.sound.level()
-            }
+            sound => sound.level(),
         };
         level * self.note.gain
     }
