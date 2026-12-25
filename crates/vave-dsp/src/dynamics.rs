@@ -32,6 +32,11 @@ impl Follower {
         }
     }
 
+    /// Moves the gain to `gain` at once.
+    pub(crate) const fn restart(&mut self, gain: f32) {
+        *self = Self::new(gain);
+    }
+
     /// Multiplies one slice of each channel by the gain, in place. Both have the same
     /// length.
     ///
@@ -82,6 +87,13 @@ impl Follower {
     }
 }
 
+/// Returns the highest peak of both channels.
+pub(crate) fn peak_of(left: &[f32], right: &[f32]) -> f32 {
+    left.iter()
+        .chain(right)
+        .fold(0.0, |peak, sample| louder(sample.abs(), peak))
+}
+
 /// Returns the level of a frame.
 #[inline]
 fn key(left: f32, right: f32) -> f32 {
@@ -102,7 +114,7 @@ fn amplify(gain: &mut Ramp, left: &mut f32, right: &mut f32) {
 }
 
 /// The number of groups in a millisecond.
-pub(crate) const GROUPS_PER_MILLISECOND: f32 = SAMPLE_RATE / 8000.0;
+pub(crate) const GROUPS_PER_MILLISECOND: f32 = SAMPLE_RATE / (1000.0 * GROUP_FRAMES as f32);
 
 /// Returns the share of the remaining way that a value moves in one group, for a time
 /// constant in milliseconds.

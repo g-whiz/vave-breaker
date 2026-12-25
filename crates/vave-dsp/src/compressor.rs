@@ -4,7 +4,7 @@ use crate::{
     Ramp,
     decibels::gain_to_decibels,
     decibels_to_gain,
-    dynamics::{Follower, TICK_GROUPS, rate},
+    dynamics::{Follower, TICK_GROUPS, peak_of, rate},
     parameter::parameter,
 };
 
@@ -54,6 +54,11 @@ parameter! {
 /// peak since the last time, computes the gain from it, and moves there in a
 /// straight line over the next 8 frames. A peak therefore acts up to 7 frames
 /// late, which adds up to 0.16 ms to the attack.
+///
+/// A low tone gets less reduction than a constant sound of the same peak, because the gain
+/// recovers between its peaks. With a ratio of 4, an attack of 10 ms, and a release of
+/// 100 ms, a sine of 41 Hz whose peaks lie 20 dB or more above the threshold gets 1.2 dB
+/// less, and its new overtones have -39 dB relative to it.
 ///
 /// # Examples
 ///
@@ -127,6 +132,40 @@ impl Compressor {
     ) {
         self.settings = Settings::new(threshold, ratio, knee, attack, release);
         self.makeup.set_target(makeup.decibels(), TICK_GROUPS);
+    }
+
+    /// Starts anew with the reduction that a constant sound with the highest peak of these
+    /// samples would have in the end.
+    ///
+    /// A compressor that is switched on during a sound calls this with the first samples,
+    /// because it would otherwise raise them by the makeup gain without a reduction. The
+    /// function changes no sample and is safe to call in the audio path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_dsp::compressor::{Attack, Compressor, Knee, Makeup, Ratio, Release, Threshold};
+    ///
+    /// let mut compressor = Compressor::new(
+    ///     Threshold::new(-40.0)?,
+    ///     Ratio::new(4.0)?,
+    ///     Knee::new(0.0)?,
+    ///     Attack::new(200.0)?,
+    ///     Release::new(100.0)?,
+    ///     Makeup::new(24.0)?,
+    /// );
+    /// let (mut left, mut right) = ([1.0; 32], [1.0; 32]);
+    /// compressor.start_from(&left, &right);
+    /// compressor.process(&mut left, &mut right);
+    /// assert!((left[0] - 0.501).abs() < 0.001, "30 dB less and 24 dB more");
+    /// # Ok::<(), vave_dsp::RangeError>(())
+    /// ```
+    pub fn start_from(&mut self, left: &[f32], right: &[f32]) {
+        self.reduction = self
+            .settings
+            .reduction(gain_to_decibels(peak_of(left, right)));
+        self.follower
+            .restart(decibels_to_gain(self.makeup.value() - self.reduction));
     }
 
     /// Compresses one slice of each channel in place. Both have the same length.

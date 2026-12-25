@@ -2,7 +2,7 @@
 
 use crate::{
     decibels_to_gain,
-    dynamics::{Follower, GROUPS_PER_MILLISECOND, rate},
+    dynamics::{Follower, GROUPS_PER_MILLISECOND, peak_of, rate},
     parameter::parameter,
 };
 
@@ -46,7 +46,8 @@ parameter! {
 const CLOSING: f32 = 0.5;
 
 /// The distance from its goal at which the gain takes the last step, 100 dB below full
-/// scale.
+/// scale. With slow times, a gain near 1 takes it earlier, about 70 dB below full scale at
+/// most, because its steps become smaller than its last digit.
 const LAST_STEP: f32 = 0.000_01;
 
 /// A stereo gate.
@@ -135,10 +136,48 @@ impl Gate {
         self.settings = Settings::new(threshold, floor, attack, hold, release);
     }
 
+    /// Starts anew, and open if the highest peak of these samples reaches the threshold.
+    ///
+    /// A gate that is switched on during a sound calls this with the first samples, because
+    /// it would otherwise start closed and open with its attack. The function changes no
+    /// sample and is safe to call in the audio path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_dsp::gate::{Attack, Floor, Gate, Hold, Release, Threshold};
+    ///
+    /// let mut gate = Gate::new(
+    ///     Threshold::new(-20.0)?,
+    ///     Floor::new(0.0)?,
+    ///     Attack::new(200.0)?,
+    ///     Hold::new(0.0)?,
+    ///     Release::new(10.0)?,
+    /// );
+    /// let (mut left, mut right) = ([0.5; 32], [0.5; 32]);
+    /// gate.start_from(&left, &right);
+    /// gate.process(&mut left, &mut right);
+    /// assert_eq!((left, right), ([0.5; 32], [0.5; 32]));
+    /// # Ok::<(), vave_dsp::RangeError>(())
+    /// ```
+    pub fn start_from(&mut self, left: &[f32], right: &[f32]) {
+        self.is_open = peak_of(left, right) >= self.settings.threshold;
+        (self.gain, self.held) = if self.is_open {
+            (1.0, self.settings.hold)
+        } else {
+            (self.settings.floor, 0.0)
+        };
+        self.follower.restart(self.gain);
+    }
+
     /// Sends one slice of each channel through the gate in place. Both have the same
     /// length.
     ///
     /// The function is safe to call in the audio path.
+    #[expect(
+        clippy::float_cmp,
+        reason = "a step that is smaller than the last digit leaves every bit of the gain"
+    )]
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         let Self {
             settings,
@@ -162,10 +201,11 @@ impl Gate {
                 (settings.floor, settings.release)
             };
             let way = goal - *gain;
-            *gain = if way.abs() < LAST_STEP {
+            let next = *gain + rate * way;
+            *gain = if way.abs() < LAST_STEP || next == *gain {
                 goal
             } else {
-                *gain + rate * way
+                next
             };
             *gain
         });

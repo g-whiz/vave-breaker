@@ -240,6 +240,47 @@ fn an_attack_a_hold_and_a_release_take_their_times() {
     }
 }
 
+/// The steps of a slow gain near 1 are smaller than the last digit of the gain.
+#[test]
+fn a_gate_with_slow_times_reaches_its_goals() {
+    let mut kernel = gate([-20.0, 0.5, 200.0, 0.0, 2_000.0]);
+    for (level, goal, seconds) in [(0.25, 1.0_f32, 3), (0.03125, 0.5, 26)] {
+        let gain = *gains(&mut kernel, level, seconds * 44_118).last().unwrap();
+        assert_eq!(gain.to_bits(), goal.to_bits(), "{gain} and not {goal}");
+    }
+}
+
+/// An exponential curve needs 11.5 time constants for 100 dB and never reaches 0.
+#[test]
+fn a_gate_is_silent_after_12_time_constants() {
+    let mut kernel = gate([-20.0, 0.0, 1.0, 0.0, 10.0]);
+    gains(&mut kernel, 0.5, 4096);
+    let closing = gains(&mut kernel, 0.01, 12 * 441 + 32);
+    assert!(closing[10 * 441] > 0.0);
+    assert_eq!(closing.last().unwrap().to_bits(), 0);
+}
+
+#[test]
+fn a_gate_starts_open_if_the_first_samples_reach_the_threshold() {
+    for (loud, level) in [(0.11, 1.0_f32), (0.09, 0.25)] {
+        for is_left in [false, true] {
+            let mut kernel = gate([-20.0, 0.25, 200.0, 1.0, 10.0]);
+            let (mut hit, other) = ([0.0; TICK], [0.0; TICK]);
+            hit[TICK - 1] = -loud;
+            if is_left {
+                kernel.start_from(&hit, &other);
+            } else {
+                kernel.start_from(&other, &hit);
+            }
+            let gains = gains(&mut kernel, 0.01, 40);
+            assert!(
+                gains.iter().all(|gain| gain.to_bits() == level.to_bits()),
+                "{gains:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_hold_of_half_a_period_keeps_the_gate_open_for_a_low_tone() {
     let tone = |frame: usize| {

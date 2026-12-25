@@ -308,6 +308,26 @@ fn a_compressor_follows_its_model_while_its_parameters_move() {
 }
 
 #[test]
+fn a_compressor_starts_with_the_reduction_of_the_first_samples() {
+    let values = [-40.0, 4.0, 0.0, 200.0, 2000.0, 24.0];
+    for (level, expected) in [(0.0, -6.0), (-20.0, 9.0), (-50.0, 24.0)] {
+        for is_left in [false, true] {
+            let mut kernel = compressor(values);
+            let (mut hit, other) = ([0.0; 32], [0.0; 32]);
+            hit[31] = -amplitude(level);
+            if is_left {
+                kernel.start_from(&hit, &other);
+            } else {
+                kernel.start_from(&other, &hit);
+            }
+            for gain in gains(&mut kernel, amplitude(level), 1000) {
+                assert!((gain - expected).abs() < 0.01, "{gain} and not {expected}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_compressor_gives_the_same_result_for_any_split() {
     assert_splits_change_nothing(|| {
         let mut kernel = compressor([-40.0, 4.0, 6.0, 1.0, 10.0, 0.0]);
