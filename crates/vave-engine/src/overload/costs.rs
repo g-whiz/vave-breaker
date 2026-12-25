@@ -154,7 +154,7 @@ impl VoiceKind {
             Self::Kick => VoiceCost::thousands(29, 28),
             Self::Snare => VoiceCost::thousands(33, 31),
             Self::Hat => VoiceCost::thousands(36, 34),
-            Self::Cymbal => VoiceCost::thousands(56, 57),
+            Self::Cymbal => VoiceCost::thousands(57, 57),
             Self::Cowbell => VoiceCost::thousands(47, 46),
             Self::Clap => VoiceCost::thousands(26, 25),
             Self::PlainSnare => VoiceCost::thousands(31, 29),

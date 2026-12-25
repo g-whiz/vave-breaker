@@ -257,10 +257,10 @@ fn a_line_shows_the_range_that_the_estimate_allows() {
         [
             "hit-kick-moving",
             &table,
-            "9500",
-            "9310",
+            "10000",
+            "9800",
             "to",
-            "10450",
+            "11000",
             "too",
             "high"
         ]
