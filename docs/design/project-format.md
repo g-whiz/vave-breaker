@@ -808,24 +808,24 @@ Saving and loading run on the main stack, which Section 7.1 of `docs/design/arch
 
 The check before a save runs the encoder inside the decoder, so both of their buffers are on the stack at once, 2,048 bytes. In step 4, the decoder reads from flash and needs only its own. The encoder sorts the notes with a heap. The sort of `core` calls itself, so its need for stack would depend on the notes.
 
-The kernels `store-usual` and `store-largest` save, check, and load a project of `CATALOGUE` with a `Store` whose flash is in RAM. `just device-cost` ran them in the emulator on 2026-12-24, with the firmware profile. It gave these figures, of which the cycles are the calibrated estimate (Section 5.5 of `docs/design/benchmark.md`):
+The kernels `store-usual` and `store-largest` save, check, and load a project of `CATALOGUE` with a `Store` whose flash is in RAM. `just device-cost` ran them in the emulator on 2026-12-25, with the firmware profile. It gave these figures, of which the cycles are the calibrated estimate (Section 5.5 of `docs/design/benchmark.md`):
 
 | Function | Stack in bytes | Usual project, in cycles | Largest project, in cycles |
 | --- | --- | --- | --- |
-| `Store::scan` | 856 | 339,039 | 1,208,030 |
-| `Store::save`, before a write | 2,504 | 543,002 | 1,920,086 |
-| `Store::save`, which returns `AlreadySaved` | 2,504 | 1,759,377 | 6,992,457 |
-| `Save::step`, the longest call | 3,808 | 433,196 | 1,472,861 |
-| `Save::step`, all calls | 3,808 | 7,099,933 | 29,099,038 |
-| `Store::check` | 1,484 | 657,287 | 2,283,783 |
-| `Store::load`, with its check | 1,720 | 1,554,794 | 5,954,081 |
+| `Store::scan` | 856 | 338,906 | 1,223,619 |
+| `Store::save`, before a write | 2,504 | 543,002 | 1,963,182 |
+| `Store::save`, which returns `AlreadySaved` | 2,504 | 1,759,514 | 7,102,150 |
+| `Save::step`, the longest call | 3,808 | 433,196 | 1,492,314 |
+| `Save::step`, all calls | 3,808 | 7,099,933 | 29,365,109 |
+| `Store::check` | 1,484 | 657,287 | 2,339,726 |
+| `Store::load`, with its check | 1,720 | 1,554,794 | 6,067,808 |
 | `Store::delete` | 2,000 | | |
 | `Delete::step` | 2,380 | | |
 
 - The largest project has the 12,823 bytes that `Catalogue::new` calculates. The usual one is the typical project of Section 4 with a synthesizer in place of the drum kit, and its body takes 3,208 bytes. With the kit, one record grows by 206 bytes. The other 4 places hold copies of the same size, so every reading of the states takes as long as it can.
-- At 320 MHz, a load takes 4.9 ms for the usual project and 18.6 ms for the largest one (calculated). A whole save takes 24 and 97 ms, and its longest step 1.4 and 4.6 ms, without the time of the flash.
-- After a write that failed, a step reads the states of all places twice. With the usual project, the longest such step of a save takes 2.0 ms, and that of a deletion 2.4 ms (estimated from `store-faults`). When each place holds the largest project, two readings take about 7.5 ms (calculated), which is then the longest step.
-- The longest call for the largest project is the `Store::save` that returns `AlreadySaved`, with 21.9 ms. It writes nothing and compares the whole project with flash.
+- At 320 MHz, a load takes 4.9 ms for the usual project and 19.0 ms for the largest one (calculated). A whole save takes 24 and 98 ms, and its longest step 1.4 and 4.7 ms, without the time of the flash.
+- After a write that failed, a step reads the states of all places twice. With the usual project, the longest such step of a save takes 2.0 ms, and that of a deletion 2.4 ms (estimated from `store-faults`). When each place holds the largest project, two readings take about 7.6 ms (calculated), which is then the longest step.
+- The longest call for the largest project is the `Store::save` that returns `AlreadySaved`, with 22.2 ms. It writes nothing and compares the whole project with flash.
 - The cycles leave out the misses of the caches, for code and for the bytes in flash, so the unit is slower.
 - The stack counts from the caller down, with everything that the function calls, and is the largest value of three kernels. The third one, `store-faults`, runs saves, deletions, checks, and loads while erases or programs fail, a page gets a wrong bit, copies are damaged, or the flash changes during a load. None of these paths goes deeper than the others, except that a failed deletion needs the 2,380 bytes of the table.
 - The stack stays within the 6,308 bytes that Section 11.1 of `docs/design/engine.md` leaves for the screen, the controls, and saving. No function of this crate has a frame above 2 KiB. The largest ones are the encoder with 1,652 bytes and the decoder with 864 (measured in the linked image).
