@@ -101,11 +101,12 @@ pub(super) fn run_single(memory: &mut Memory, single: &Single, emit: &mut dyn Fn
         for index in ConnectionIndex::all() {
             change(&mut state.modulation, &PatchChange::Connection(index, None));
         }
-        let places = InsertIndex::all().map(Place::Insert).take(1);
-        for (place, number) in places.flat_map(|place| (1..=10).map(move |number| (place, number)))
-        {
-            if let Some(target) = state.modulation.patch().parameter(place, number) {
-                change(&mut state.modulation, &PatchChange::Base(target, AT_REST));
+        let place = InsertIndex::all().map(Place::Insert).next();
+        if let Some((place, module)) = place.zip(single.module) {
+            for number in numbers(module) {
+                if let Some(target) = state.modulation.patch().parameter(place, number) {
+                    change(&mut state.modulation, &PatchChange::Base(target, AT_REST));
+                }
             }
         }
     }
@@ -145,6 +146,7 @@ pub(super) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
         for (start, modules) in &CHANGES {
             if *start == block {
                 load(&mut state.modulation, *modules);
+                state.slots.iter_mut().flatten().for_each(InsertSlot::renew);
             }
         }
         for (left, right) in state.left.iter_mut().zip(&mut state.right) {
@@ -159,6 +161,14 @@ fn change(modulation: &mut TrackModulation, change: &PatchChange) {
     debug_assert!(result.is_ok(), "{change:?} gave {result:?}");
 }
 
+/// Returns the numbers of all parameters of an insert, except its switch.
+fn numbers(module: &ModuleDescriptor) -> impl Iterator<Item = u8> {
+    let parameters = module.parameters().iter();
+    parameters
+        .map(Descriptor::number)
+        .filter(|number| *number != 0)
+}
+
 /// Gives the slots their modules and moves every parameter that a modulator can move.
 #[inline(never)]
 fn load(modulation: &mut TrackModulation, modules: [Option<&'static ModuleDescriptor>; INSERTS]) {
@@ -170,7 +180,7 @@ fn load(modulation: &mut TrackModulation, modules: [Option<&'static ModuleDescri
         let place = Place::Insert(index);
         change(modulation, &PatchChange::Module(place, module));
         let slots = iter::repeat_with(SlotIndex::all).flatten();
-        for (number, slot) in (1..=10).zip(slots) {
+        for (number, slot) in module.into_iter().flat_map(numbers).zip(slots) {
             let Some(target) = modulation.patch().parameter(place, number) else {
                 continue;
             };

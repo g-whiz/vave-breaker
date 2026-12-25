@@ -30,6 +30,10 @@ impl GateInsert {
         }
     }
 
+    pub(super) fn start_from(&mut self, left: &TickBuffer, right: &TickBuffer) {
+        self.gate.start_from(left, right);
+    }
+
     pub(super) fn set(&mut self, context: &TickContext<'_>) {
         let (threshold, floor, attack, hold, release) = read(&self.table, context);
         self.gate.set(threshold, floor, attack, hold, release);

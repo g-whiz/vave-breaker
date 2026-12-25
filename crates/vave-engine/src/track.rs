@@ -281,8 +281,16 @@ impl Chain {
     fn change_patch(&mut self, change: &PatchChange, report: &mut TrackReport) {
         if self.modulation.apply(change).is_err() {
             report.record(Fault::RefusedChange);
-        } else if let PatchChange::Module(Place::Channel, _) = change {
-            self.channel.follow(self.modulation.patch());
+            return;
+        }
+        match change {
+            PatchChange::Module(Place::Channel, _) => self.channel.follow(self.modulation.patch()),
+            PatchChange::Module(Place::Insert(index), _) => {
+                if let Some(slot) = self.slots.get_mut(usize::from(index.number())) {
+                    slot.renew();
+                }
+            }
+            _ => {}
         }
     }
 

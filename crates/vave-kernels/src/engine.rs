@@ -49,7 +49,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
         sampler::run_plain,
         (80, 0x6812_d742_7e21_c93e),
     ),
-    Kernel::from_state("inserts", inserts::run, (240, 0x3426_f1da_7d93_65a5)),
+    Kernel::from_state("inserts", inserts::run, (240, 0x8947_1262_ca1a_cfd6)),
     Kernel::from_state(
         "insert-none",
         |memory, emit| inserts::run_single(memory, &inserts::NONE, emit),
@@ -78,12 +78,12 @@ pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_state(
         "insert-compressor",
         |memory, emit| inserts::run_single(memory, &inserts::ONE_COMPRESSOR, emit),
-        (20, 0x5684_b923_5b67_e8a3),
+        (20, 0xbcc6_6c0b_48d9_1964),
     ),
     Kernel::from_state(
         "insert-gate",
         |memory, emit| inserts::run_single(memory, &inserts::ONE_GATE, emit),
-        (20, 0xdaaa_bda8_e86b_8df9),
+        (20, 0xdb0d_8096_967d_55e2),
     ),
     Kernel::from_state(
         "insert-ring-modulator",

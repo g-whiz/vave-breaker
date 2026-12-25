@@ -72,6 +72,7 @@ impl Rack {
     fn load(&mut self, module: Option<&'static ModuleDescriptor>) {
         let change = PatchChange::Module(Place::Insert(self.index), module);
         self.modulation.apply(&change).unwrap();
+        self.slot.renew();
     }
 
     fn set(&mut self, number: u8, value: Norm) {
@@ -215,6 +216,129 @@ fn a_fade_gives_the_bits_of_its_kernels_in_each_slot() {
     }
 }
 
+/// A low shelf of 200 Hz with 12 dB.
+fn low_boost(rack: &mut Rack) {
+    rack.set(1, Norm::saturating(8802));
+    rack.set(2, Norm::saturating(27_307));
+}
+
+#[test]
+fn an_equalizer_hears_the_signal_for_one_fade_before_it_is_heard() {
+    const START: usize = 10;
+    for is_same_kind in [false, true] {
+        let mut old = Rack::new(Some(if is_same_kind { &EQ } else { &DISTORTION }));
+        old.set(1, Norm::HALF);
+        old.set(2, Norm::saturating(30_000));
+        let mut rack = Rack::new(old.modulation.patch().module(Place::Insert(old.index)));
+        rack.set(1, Norm::HALF);
+        rack.set(2, Norm::saturating(30_000));
+        let mut new = Rack::new(Some(&EQ));
+        low_boost(&mut new);
+        let mut fade = Crossfade::new();
+        for tick in 0..START + 2 * FADE_TICKS + 10 {
+            if tick == START {
+                rack.load(Some(&EQ));
+                low_boost(&mut rack);
+            }
+            let input = tone(110.0, 0.1, tick);
+            let mut expected = old.process(input);
+            if tick >= START {
+                let [mut left, mut right] = new.process(input);
+                if tick >= START + FADE_TICKS {
+                    fade.process(&expected, &mut left, &mut right);
+                    expected = [left, right];
+                }
+            }
+            assert_eq!(bits(rack.process(input)), bits(expected), "tick {tick}");
+        }
+    }
+}
+
+#[test]
+fn a_change_while_an_equalizer_waits_follows_after_its_fade() {
+    let mut rack = Rack::new(None);
+    let mut filter = Rack::new(Some(&FILTER));
+    strong_filter(&mut filter, 2);
+    rack.process(tone(110.0, 0.0, 0));
+    rack.load(Some(&EQ));
+    low_boost(&mut rack);
+    for tick in 1..60 {
+        if tick == 4 {
+            rack.load(Some(&FILTER));
+            strong_filter(&mut rack, 2);
+        }
+        let input = tone(110.0, 0.0, tick);
+        let output = bits(rack.process(input));
+        let is_plain = tick <= FADE_TICKS;
+        assert_eq!(output == bits(input), is_plain, "tick {tick}");
+        if tick > 2 * FADE_TICKS {
+            let is_over = tick > 3 * FADE_TICKS;
+            let filtered = bits(filter.process(input));
+            assert!(!is_over || output == filtered, "tick {tick}");
+        }
+    }
+}
+
+#[test]
+fn a_new_effect_of_the_same_kind_follows_when_a_fade_has_ended() {
+    let mut rack = Rack::new(None);
+    let mut last = Rack::new(Some(&FILTER));
+    strong_filter(&mut last, 2);
+    rack.process(tone(110.0, 0.0, 0));
+    for tick in 1..40 {
+        if [1, 3, 5].contains(&tick) {
+            rack.load(Some(&FILTER));
+            strong_filter(&mut rack, if tick == 5 { 2 } else { 0 });
+        }
+        let input = tone(110.0, 0.0, tick);
+        let output = bits(rack.process(input));
+        if tick > FADE_TICKS {
+            let expected = bits(last.process(input));
+            assert_eq!(output == expected, tick > 2 * FADE_TICKS, "tick {tick}");
+        }
+    }
+}
+
+/// The threshold is -40 dBFS, the ratio 4, and the makeup gain 24 dB. A constant peak of
+/// 0.9 then comes out at -6.7 dBFS.
+#[test]
+fn a_compressor_that_is_switched_on_does_not_raise_a_loud_tone_first() {
+    let mut rack = Rack::new(Some(&COMPRESSOR));
+    rack.set(1, Norm::saturating(10_923));
+    rack.set(6, Norm::ONE);
+    rack.switch(false);
+    let mut loudest = 0.0_f32;
+    for tick in 0..600 {
+        if tick == 100 {
+            rack.switch(true);
+        }
+        let output = rack.process(tone(110.0, 0.25, tick));
+        if tick >= 100 + FADE_TICKS {
+            loudest = output[0]
+                .iter()
+                .fold(loudest, |loudest, sample| loudest.max(sample.abs()));
+        }
+    }
+    println!("the loudest sample is {loudest}");
+    assert!(loudest < 0.6, "{loudest}");
+}
+
+/// The attack takes 200 ms.
+#[test]
+fn a_gate_that_is_switched_on_during_a_loud_tone_leaves_no_hole() {
+    let mut rack = Rack::new(Some(&GATE));
+    rack.set(1, Norm::saturating(24_576));
+    rack.set(3, Norm::ONE);
+    rack.switch(false);
+    for tick in 0..600 {
+        if tick == 100 {
+            rack.switch(true);
+        }
+        let input = tone(110.0, 0.0, tick);
+        assert_eq!(bits(rack.process(input)), bits(input), "tick {tick}");
+    }
+}
+
 #[test]
 fn a_slot_without_an_effect_leaves_the_signal_as_it_is() {
     let mut empty = Rack::new(None);
@@ -354,10 +478,11 @@ fn a_change_of_the_module_does_not_click() {
     }
 }
 
-/// Each setting holds the parameters of a band. The peaks have a Q of 1.
+/// Each setting holds the parameters of a band. The peaks have a Q of 1. The last one clicks
+/// at -39.5 dB if the equalizer hears the signal for only half a fade before its change.
 #[test]
 fn a_change_into_an_equalizer_with_usual_boosts_does_not_click() {
-    let settings: [(&str, &[(u8, u16)]); 6] = [
+    let settings: [(&str, &[(u8, u16)]); 7] = [
         ("low shelf, 200 Hz, 6 dB", &[(1, 8802), (2, 21_845)]),
         ("low shelf, 200 Hz, 12 dB", &[(1, 8802), (2, 27_307)]),
         ("peak, 100 Hz, 6 dB", &[(3, 5011), (4, 21_845), (5, 16_384)]),
@@ -369,6 +494,10 @@ fn a_change_into_an_equalizer_with_usual_boosts_does_not_click() {
         (
             "peak, 400 Hz, 12 dB",
             &[(3, 12_593), (4, 27_307), (5, 16_384)],
+        ),
+        (
+            "peak, 550 Hz, 18 dB",
+            &[(3, 14_336), (4, 32_768), (5, 16_384)],
         ),
     ];
     for (name, values) in settings {
@@ -543,13 +672,17 @@ fn an_unknown_module_has_no_effect_and_counts_once_for_each_visit() {
     assert_eq!(rack.report.count(Fault::UnknownModule), 3);
 }
 
+/// Every sample of the input is 4 or -4.
 #[test]
-fn random_changes_at_extreme_settings_stay_finite() {
+fn random_changes_at_extreme_settings_stay_in_bounds() {
+    const ALL_FADES: usize = 5 * FADE_TICKS;
+    let mut quiet_ticks = 0;
     for seed in 1..80 {
         let mut random = Random::new(seed);
         let mut module = Some(ALL[0]);
         let mut rack = Rack::new(module);
-        for _ in 0..600 {
+        let mut limits = Vec::new();
+        for tick in 0..600_usize {
             if random.below(12) == 0 {
                 module = ALL.get(usize::from(random.byte_below(7))).copied();
                 rack.load(module);
@@ -562,11 +695,23 @@ fn random_changes_at_extreme_settings_stay_finite() {
                     ends[usize::from(random.byte_below(3))],
                 );
             }
+            limits.push(match module.map(ModuleDescriptor::kind) {
+                Some(kind) if kind == EQ.kind() => 100_000.0,
+                Some(kind) if [FILTER.kind(), COMPRESSOR.kind()].contains(&kind) => 1000.0,
+                _ => 4.001,
+            });
+            let sounding = &limits[tick.saturating_sub(ALL_FADES)..];
+            let limit = sounding.iter().copied().fold(0.0, f32::max);
+            quiet_ticks += u32::from(limit < 5.0);
             let input = [[0; TICK]; 2]
                 .map(|channel| channel.map(|_| if random.below(2) == 0 { 4.0 } else { -4.0 }));
             let output = rack.process(input);
-            let is_fine = |sample: &f32| sample.is_finite() && sample.abs() < 100_000.0;
-            assert!(output.iter().flatten().all(is_fine), "seed {seed}");
+            let is_fine = |sample: &f32| sample.is_finite() && sample.abs() < limit;
+            assert!(
+                output.iter().flatten().all(is_fine),
+                "seed {seed}, tick {tick}, limit {limit}"
+            );
         }
     }
+    assert!(quiet_ticks > 500, "{quiet_ticks}");
 }

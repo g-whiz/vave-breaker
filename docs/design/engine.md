@@ -985,8 +985,8 @@ Synthesizer:
 | 15 | `Retrigger` | `On`, `Off` | `On` | Choice |
 | 16 | `Glide time` | `Square`, 0 to 5 s | 0 s | Track |
 | 17 | `Glide curve` | `Even`, `Settling` | `Even` | Choice |
-| 18 | `Glide when` | `Always`, `Connected` | `Always` | Choice |
 | 19 | `Level` | `Decibels`, -60 to 0 dB | -12 dB | Voice |
+| 18 | `Glide when` | `Always`, `Connected` | `Always` | Choice |
 | 20 | `Pan` | `Linear`, -1 to 1 | 0 | Voice |
 | 21 | `Unison` | `Off`, `On` | `Off` | Choice |
 | 22 | `Detune` | `Square`, 0 to 1 semitone | 0.16 semitones | Track |
@@ -1060,48 +1060,59 @@ Every insert is a type with the same three functions, and nothing outside the mo
 | `set(context)` | Moves the kernels to the values of the present tick |
 | `process(left, right)` | Changes one tick of both channels in place |
 
+The compressor and the gate also have `start_from(left, right)`, which the slot calls with the first tick before it processes it:
+
+- The compressor starts with the reduction for the highest peak of this tick. Without it, a loud sound would get the whole makeup gain before the attack turns it down.
+- The gate starts open if this peak reaches the threshold. Without it, a sound above the threshold would get a hole as long as the attack.
+- A tick lasts 0.7 ms, so a low tone can enter near its zero crossing. The compressor then starts with less reduction, and the gate starts closed.
+
 A new insert needs its table, its type, and a variant with its arms in `Insert`. Number 0 of each table is `On`, which only the slot reads. A slot that is off counts as one without an insert, so these rules cover both a switch and a change of the module:
 
 - `On` set to `Off` crossfades to the unchanged signal. After the fade, the slot runs no kernel. Set to `On` again, the kernels start at rest.
 - A new slot takes the insert of the patch in its first tick without a crossfade, so the first note of a project already has its effect (proposal).
-- A module of the same kind moves to its new values over a tick. The `Type` of the filter is the exception, because the kernel fades from one output to the other over 256 frames. A crossfade of the slot for `Type` was rejected. With the filter of the click test, it clicks 0 to 4 dB less, but it needs a second filter, and it adds 18,000 cycles in place of 10,400 for the length of the fade. Other filters turn this around: of 792 cases at a high resonance, 12 miss the limit of -48.5 dB with the fade in the kernel, and 159 with the crossfade of the slot (measured in a review).
+- `PatchChange::Module` crossfades also to a module of the same kind. The slot cannot see this in the patch, so the track calls `InsertSlot::renew`.
+- A `load` crossfades only the slots whose kind changes. In the others, the new values of the whole patch move over one tick, which can click (question 19 in Section 16).
+- A new value of a parameter moves over a tick and starts no crossfade, whether a knob, a lane, or a modulator causes it. The `Type` of the filter is the exception, because the kernel fades from one output to the other over 256 frames. A crossfade of the slot for `Type` was rejected. With the filter of the click test, it clicks 0 to 4 dB less, but it needs a second filter, and it adds 18,000 cycles in place of 10,400 for the length of the fade. Other filters turn this around: of 792 cases at a high resonance, 12 miss the limit of -48.5 dB with the fade in the kernel, and 159 with the crossfade of the slot (measured in a review).
 - A module of an unknown kind acts as none and counts one `UnknownModule` when it enters the slot.
 
 A slot takes 504 bytes with both states and the crossfade (measured on the host), of the 512 that Section 11 allows. The EQ is the largest insert.
 
-`just device-cost` estimates these costs of the slots in one block, by the calibrated value at `opt-level = 3`. One slot holds the insert, and the other two are empty. The input is noise. "Still" means that no parameter moves, and "moving" that every parameter that a modulator can move changes in each tick:
+`just device-cost` estimates these costs of the slots in one block, by the calibrated value at `opt-level = 3`. One slot holds the insert, and the other two are empty. The input is noise, and for the distortion quiet noise, which costs it the most. "Still" means that no parameter moves, and "moving" that every parameter that a modulator can move changes in each tick:
 
 | Insert | Slots, still | Slots, moving | Slots and modulation, still | Slots and modulation, moving |
 | --- | --- | --- | --- | --- |
-| None | 2,498 | - | 12,594 | - |
-| Filter | 10,872 | 13,156 | 20,968 | 24,454 |
-| Distortion | 16,577 | 17,643 | 26,673 | 28,821 |
-| EQ | 30,704 | 43,812 | 40,800 | 58,454 |
-| Compressor | 11,370 | 11,370 | 21,466 | 24,168 |
-| Gate | 8,316 | 8,316 | 18,412 | 20,834 |
-| Ring modulator | 9,252 | 11,126 | 19,348 | 22,252 |
+| None | 2,510 | - | 12,606 | - |
+| Filter | 11,986 | 13,258 | 22,082 | 24,556 |
+| Distortion | 18,238 | 21,222 | 28,334 | 32,400 |
+| EQ | 31,116 | 44,224 | 41,212 | 58,866 |
+| Compressor | 11,444 | 11,442 | 21,540 | 24,240 |
+| Gate | 8,452 | 8,452 | 18,548 | 20,970 |
+| Ring modulator | 9,936 | 11,234 | 20,032 | 22,360 |
 
-The figures come from a build with trial kernels for all these cases. The kernels `insert-*` of the image cover the moving cases and an EQ at rest, and the code around them shifts the figures by a few hundred cycles. The costs add up: distortion, compressor, and EQ need 53,785 still and 67,913 moving, and three EQs 87,116 and 126,440. Section 5.6 of `docs/design/benchmark.md` says which mixes fit into a song.
+The figures come from a build with trial kernels for all these cases. The kernels `insert-*` of the image cover the moving cases and an EQ at rest, and the code around them shifts the figures by a few hundred cycles. The costs add up: distortion, compressor, and EQ need 55,778 still and 71,868 moving, and three EQs 88,328 and 127,652 (calculated). Section 5.6 of `docs/design/benchmark.md` says which mixes fit into a song.
 
 - EQ: a moving parameter of any band makes the kernel compute all four bands again, twice in each tick, and once more at its start. A filter that follows an envelope is therefore cheaper as a `Filter` than as a band of the EQ.
 - Compressor and gate: a moving parameter costs nothing in the kernel, because both compute their settings in each tick in any case.
-- Quiet input: a distortion takes 3,200 more, because it uses another path when the driven input changes by less than 0.01 from one frame to the next. A gate takes 180 more, and the others the same.
+- Quiet input: a distortion takes 3,200 more than with loud noise, because it uses another path when the driven input changes by less than 0.01 from one frame to the next. A gate takes 180 more, and the others the same (both estimated in an earlier build).
 
 A change of the insert runs the old and the new one for 256 frames, and a change to the EQ for 512. The new EQ hears the input for the first 256 of them without being heard, because it starts at rest and rings at the frequencies that it raises. This makes the change longer and no block dearer. These figures are for the block in which the change begins, with the creation of the new kernel:
 
 | Change | Slots | Slots and modulation |
 | --- | --- | --- |
-| One slot, from none to the filter | 23,860 | 42,594 |
-| One slot, from the filter to the distortion | 36,299 | 55,042 |
-| One slot, from the distortion to the EQ, the dearest of one slot | 64,964 | 90,946 |
-| One slot, from the EQ to the compressor | 49,542 | 72,207 |
-| One slot, from the compressor to the gate | 27,774 | 49,306 |
-| One slot, from the gate to the ring modulator | 26,826 | 45,749 |
-| Three slots at once, from three EQs to EQ, filter, and compressor | 138,905 | 173,803 |
-| Three slots at once, from three EQs to three distortions | 160,851 | 186,035 |
-| Three slots at once, from three distortions to three EQs, the dearest | 190,880 | 235,355 |
+| One slot, from none to the filter | 24,160 | 42,894 |
+| One slot, from the filter to the distortion | 36,828 | 55,570 |
+| One slot, from the distortion to the EQ | 65,325 | 91,307 |
+| One slot, from the EQ to the compressor | 51,000 | 73,665 |
+| One slot, from the compressor to the gate | 28,851 | 50,383 |
+| One slot, from the gate to the ring modulator | 27,335 | 46,258 |
+| One slot, from a distortion to a new one | 42,505 | 61,123 |
+| One slot, from an EQ to a new one, the dearest of one slot | 78,943 | 104,925 |
+| Three slots at once, from three EQs to a new EQ, a filter, and a compressor | 176,084 | 210,982 |
+| Three slots at once, from three EQs to three distortions | 163,214 | 188,398 |
+| Three slots at once, from three distortions to three EQs | 192,706 | 237,181 |
+| Three slots at once, from three EQs to three new ones, the dearest | 231,809 | 276,284 |
 
-The modulation is dearer in such a block, because the patch changes too. The other figures leave out this block. The kernel `inserts` changes three slots at once and takes 166,523 with the modulation in its slowest block. The other cases come from trials with other modules in it. A change of a filter's `Type` takes 10,400 more for the length of its fade (measured in an earlier build).
+The modulation is dearer in such a block, because the patch changes too. The other figures leave out this block. The kernel `inserts` changes three slots at once and takes 169,201 with the modulation in its slowest block. The other cases come from trials with other modules in it. A change of a filter's `Type` takes 10,400 more for the length of its fade (measured in an earlier build).
 
 Section 5.5 of `docs/design/benchmark.md` lists the quiet passage as a trial beside the load, and an estimate of the worst case has to add it. The kernel `inserts` needs 1,432 bytes of stack, by the frames of its functions in the linked image. The deepest path goes through a moving EQ, which takes 648 bytes below the function of the slot, and the slot itself 596.
 
@@ -1111,20 +1122,25 @@ The tests turn each knob by one step of 1/128 under a sine of 55 Hz, and change 
 | --- | --- |
 | Step of the EQ | -51.1 dB, for `Mid 1 gain` |
 | Step of the compressor | -59.4 dB, for `Makeup` |
-| Step of the gate, without an opening | -73.3 dB, for `Hold` |
+| Step of the gate, without an opening | -78.0 dB, for `Hold` |
 | Step of `Mix` of the ring modulator | -65.3 dB |
 | Step of the filter | -68.3 dB, for `Cutoff` |
 | Step of the distortion | -49.6 dB, for `Drive`, whose new overtones count too |
-| Change of the insert | -49.9 dB, from the ring modulator to the compressor |
+| Change of the insert | -48.9 dB, from the closed gate to the EQ |
+
+A new insert of the same kind is tested with single parameters that lie far from the old ones. The loudest click is -49.7 dB, for an EQ whose `Low gain` goes from 0 to 18 dB. A compressor with a threshold of -40 dBFS and a makeup gain of 24 dB that enters an empty slot gives -63.5 dB (both measured in simulation).
+
+The EQ needs the whole 256 frames before its change. With 128, a peak of 550 Hz with 18 dB and a Q of 1 clicks at -39.5 dB, and with 256 at -56.3 dB (measured in simulation).
 
 Some cases stay outside these tests:
 
+- A change to an EQ with a narrow boost clicks, because the boost still rings after 256 frames. Of 360 settings of one band, 8 miss the limit under 40 and 55 Hz. All are peaks from 378 to 800 Hz with 13 or 18 dB and a Q of 2 or 4. The loudest gives -30.6 dB, at 550 Hz with 18 dB and a Q of 4 (measured in simulation).
 - The gate opens as fast as its attack asks for, and a fast attack clicks on a low tone: -30.0 dB at 1 ms, -43.6 dB at 10 ms, and -46.2 dB at 27 ms. The shortest release gives -57.9 dB. The default of 1 ms lets the start of a drum hit through.
 - An EQ that raises the treble of a sound also raises the click of a change to it. With a high shelf of 7 dB from 100 Hz and a ring modulator that turns the sound upside down before the change, the click reaches -45.7 dB.
 - A step of a level out of silence, to -60 dB, has no sound to compare it with.
 - A step of the ring modulator's frequency keeps the phase of the sine, so the sound has no jump.
 
-A gain of the EQ that jumps by 36 dB within one tick clicks at -34.0 dB in the kernel, by the energy above 5 kHz beside a sine of 1 kHz. Coefficients for groups of 8 frames in place of 16 give -37.0 dB, but this raised the cost of the four EQs of the full load from 168,424 to 184,008 cycles in a trial (both measured on the host and in the emulator). Only a square that a modulator sends over the whole range of the gain makes such a jump. The value is therefore no limit for ordinary use, and a step of a knob has the limit of the table above.
+A gain of the EQ that jumps by 36 dB within one tick clicks at -34.0 dB in the kernel, by the energy above 5 kHz beside a sine of 1 kHz. Coefficients for groups of 8 frames in place of 16 give -37.0 dB, but this raised the cost of the four EQs of the full load from 168,424 to 184,008 cycles in a trial (both measured on the host and in the emulator). A modulator, a lane, a single new value, and a `load` with an EQ in the same slot can make such a jump, and a new EQ through `PatchChange::Module` cannot. A step of a knob has the limit of the table above.
 
 An effect with a delay line, such as a comb filter, gets a fixed buffer per slot (Section 6.3 of `docs/design/architecture.md`). Section 11 reserves its memory. The first version has no such buffer. Two inserts with a line cannot crossfade in one slot, because the slot has one line. The first such effect decides whether the old one then fades to the unchanged signal first.
 
@@ -1268,7 +1284,7 @@ The ceiling limits the level of the signal and not the loudness of the speaker o
 This section describes the goal. Step 15 of Section 15 brings the parts of it that are missing. Until then, these rules hold:
 
 - A change of the instrument to another kind, and each `load`, start the new instrument at once, without a fade. The old sound stops within a tick, which can click.
-- After a `load`, the insert slots crossfade as they do after a single change, and the gains of the channel ramp from where they were.
+- After a `load`, the insert slots whose kind changes crossfade as they do after a single change, and the gains of the channel ramp from where they were.
 - A new instrument plays the notes that start in the same block.
 - A single change that sets the same kind of instrument again keeps the voices.
 
@@ -1278,9 +1294,9 @@ The firmware owns the `Patch` of each track and passes the changes of a block in
 | --- | --- |
 | Base value, connection, modulator | The value ramps over one tick |
 | Choice, such as a filter type | The kernel fades or spreads the step itself |
-| Insert | Old and new insert process the same signal, and the output crossfades over one fade length. A crossfade to an EQ begins one fade length later (Section 8.1). |
+| Insert, also a new one of the same kind | Old and new insert process the same signal, and the output crossfades over one fade length. A crossfade to an EQ begins one fade length later (Section 8.1). |
 | Instrument | The old instrument fades out, and then the new one starts |
-| Whole patch | All sounding voices end. The rest is as above for each module of another kind, in one block. |
+| Whole patch | All sounding voices end. The rest is as above for each module of another kind, in one block. An insert of the same kind takes its new values over one tick. |
 
 A slot for a module holds two states: the present module and the one that leaves. The one that leaves is frozen, because its parameters are no longer in the patch.
 
@@ -1322,7 +1338,7 @@ The table is in `overload::costs`, with the origin of each figure, and nowhere e
 - the end of a bass drum, whose ring-down costs more than that of the hits in the kernels
 - the level, the pan, and the settings of a single hit, for which it adds a constant
 
-The fixed cost of a track is the sum of `CHANNEL` and one `InsertKind::cost` for each slot. The channel includes three empty slots. An EQ has two kinds, `EqAtRest` and `Eq`, because one whose bands move takes 42 and one at rest 29. The caller of the plan has to say which one it is.
+The fixed cost of a track is the sum of `CHANNEL` and one `InsertKind::cost` for each slot. The channel includes three empty slots. An EQ has two kinds, `EqAtRest` and `Eq`, because one whose bands move costs more than one at rest. The caller of the plan has to say which one it is.
 
 The function `plan` relies on no value. The table rounds to thousands. The examples below use the nearest figures of the synthesizer, which are 32 for a new voice and 27 for each later block if every parameter moves, and 28 and 23 with a usual patch.
 
@@ -2054,6 +2070,7 @@ Questions for a measurement or a later design:
 | 7 | How do recordings get onto the unit (question 5 in Section 10 of `docs/design/architecture.md`)? | The tests make their own recordings |
 | 9 | Does the analogue output of the unit block a constant offset? No source of this project says so. | Nothing relies on it |
 | 10 | Does the master need a filter that removes an offset ahead of the limiter? The answer to question 9 decides. | No filter |
+| 19 | Do inserts of the same kind crossfade at a `load`? Without this, an EQ that gets 18 dB at the low shelf in one tick clicks at -22.6 dB under a tone that goes on (measured in simulation). With it, the block of the load takes 71 thousand cycles more in a trial with a distortion, a filter, and a distortion, and CPU0 has 24 left for this in `song-load` (Section 5.6 of `docs/design/benchmark.md`). At present, the voices of the track stop in the same tick, so no tone goes on. The question matters once step 15 of Section 15 lets them fade out. | No crossfade |
 | 18 | How far does the time of a block on the unit lie above its plan, with cache misses and flash reads? Above 9%, the pressure can stay too high (Section 10.1). | The costs of the table, and the pressure as it is |
 
 ## 17. Security Considerations

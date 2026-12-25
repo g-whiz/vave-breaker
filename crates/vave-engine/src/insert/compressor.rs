@@ -31,6 +31,10 @@ impl CompressorInsert {
         }
     }
 
+    pub(super) fn start_from(&mut self, left: &TickBuffer, right: &TickBuffer) {
+        self.compressor.start_from(left, right);
+    }
+
     pub(super) fn set(&mut self, context: &TickContext<'_>) {
         let (threshold, ratio, knee, attack, release, makeup) = read(&self.table, context);
         self.compressor

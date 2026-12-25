@@ -279,3 +279,35 @@ fn the_sound_goes_through_every_insert_in_the_order_of_the_slots() {
     assert_eq!(play([None, filter, None]), sounds[1]);
     assert_eq!(play([None, None, filter]), sounds[1]);
 }
+
+/// The first distortion is silent and the second one is not.
+#[test]
+fn a_new_insert_of_the_same_kind_fades_in_and_a_new_level_does_not() {
+    let mut material = Material::new();
+    let material = material.lend();
+    let place = Place::Insert(InsertIndex::all().next().unwrap());
+    let module = PatchChange::Module(place, Some(&DISTORTION));
+    let play = |level_before: Norm, is_new: bool| {
+        let mut stage = Stage::new(&material);
+        stage.equip(0, &SYNTHESIZER);
+        stage.change(0, module);
+        stage.set(0, place, 2, level_before);
+        stage.press(0, 0, 0, (80, 128));
+        let mut track = Track::new();
+        render(&mut stage, &mut track, 20);
+        if is_new {
+            stage.change(0, module);
+        }
+        stage.set(0, place, 2, Norm::ONE);
+        render(&mut stage, &mut track, 3)[0].clone()
+    };
+    let energy = |sound: &[f32]| sound.iter().map(|sample| sample * sample).sum::<f32>();
+    for is_new in [true, false] {
+        let (changed, steady) = (play(Norm::ZERO, is_new), play(Norm::ONE, is_new));
+        let [early, late] = [32..64, 2 * BLOCK..3 * BLOCK]
+            .map(|frames| energy(&changed[frames.clone()]) / energy(&steady[frames]));
+        println!("new {is_new}: {early} and {late}");
+        assert_eq!(early < 0.1, is_new, "{early}");
+        assert!((late - 1.0).abs() < 1e-3, "{late}");
+    }
+}

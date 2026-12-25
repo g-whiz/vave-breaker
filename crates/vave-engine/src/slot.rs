@@ -13,12 +13,13 @@ use crate::{
 
 /// One of the places of a track for an insert effect.
 ///
-/// The slot follows the patch of the track. When the patch gets another kind of effect, or
-/// `On` changes, the old and the new effect process the same signal, and the output moves
-/// from one to the other over [`Crossfade::FRAMES`] frames. A new equalizer first processes
-/// the signal for as many frames without being heard. The old effect keeps the parameters
-/// that it had. A change during this time waits until it is over, and then only the newest
-/// one counts. An effect that is off costs nothing.
+/// The slot follows the patch of the track. When the patch gets another kind of effect, when
+/// [`renew`](Self::renew) announces a new one of the same kind, or when `On` changes, the old
+/// and the new effect process the same signal, and the output moves from one to the other
+/// over [`Crossfade::FRAMES`] frames. A new equalizer first processes the signal for as many
+/// frames without being heard. The old effect keeps the parameters that it had. A change
+/// during this time waits until it is over, and then only the newest one counts. An effect
+/// that is off costs nothing.
 ///
 /// # Examples
 ///
@@ -48,14 +49,25 @@ pub struct InsertSlot {
     leaving: Option<Leaving>,
     /// The kind of the module in the patch, if the engine does not know it.
     unknown: Option<ModuleKind>,
-    is_started: bool,
+    module: Module,
+}
+
+/// What the slot knows about the module in the patch, beside its kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Module {
+    /// The slot has processed nothing yet.
+    First,
+    /// The present effect belongs to this module, if both have the same kind.
+    Known,
+    /// The module entered the patch after the present effect began.
+    New,
 }
 
 #[derive(Clone, Debug)]
 struct Leaving {
     insert: Insert,
     /// The ticks until the fade begins.
-    waiting: u8,
+    waiting: usize,
     fade: Crossfade,
 }
 
@@ -74,7 +86,46 @@ impl InsertSlot {
             present: Insert::Empty,
             leaving: None,
             unknown: None,
-            is_started: false,
+            module: Module::First,
+        }
+    }
+
+    /// Makes the slot change to a new effect in the next tick, even if it has the same kind.
+    ///
+    /// A caller uses this when a module enters the patch, which the slot cannot tell from new
+    /// values of the module that was there. The new values can lie far from the old ones, and
+    /// moving there within a tick would click. A slot that has processed nothing yet still
+    /// takes its first effect at once. The function is safe to call in the audio path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_engine::{DISTORTION, TrackReport, context::TickContext, slot::InsertSlot};
+    /// use vave_mod::{InsertIndex, Norm, PatchChange, Place, SongPosition, TrackModulation};
+    ///
+    /// let index = InsertIndex::new(0)?;
+    /// let place = Place::Insert(index);
+    /// let mut modulation = TrackModulation::new();
+    /// let mut slot = InsertSlot::new(index);
+    /// let mut last = [0.0; 2];
+    /// for (output, drive) in last.iter_mut().zip([Norm::ZERO, Norm::ONE]) {
+    ///     modulation.apply(&PatchChange::Module(place, Some(&DISTORTION)))?;
+    ///     slot.renew();
+    ///     let drive_place = modulation.patch().parameter(place, 1).ok_or("no drive")?;
+    ///     modulation.apply(&PatchChange::Base(drive_place, drive))?;
+    ///     modulation.tick(SongPosition::START);
+    ///
+    ///     let context = TickContext::new(&modulation, &[], 0.0);
+    ///     let (mut left, mut right) = ([0.1; 32], [0.1; 32]);
+    ///     slot.process(&context, &mut TrackReport::new(), &mut left, &mut right);
+    ///     *output = left[31];
+    /// }
+    /// assert!(last[1] < 0.2, "the first tick of the change is almost the old sound");
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    pub fn renew(&mut self) {
+        if self.module != Module::First {
+            self.module = Module::New;
         }
     }
 
@@ -101,18 +152,23 @@ impl InsertSlot {
         right: &mut TickBuffer,
     ) {
         let wanted = self.wanted(context, report);
-        if !self.is_started {
-            self.is_started = true;
-            self.present = Insert::new(wanted, context, Place::Insert(self.index));
-        } else if self.present.is(wanted) {
+        let is_same = self.present.is(wanted) && (wanted.is_none() || self.module == Module::Known);
+        if is_same {
+            self.module = Module::Known;
             self.present.set(context);
         } else if self.leaving.is_none() {
-            let next = Insert::new(wanted, context, Place::Insert(self.index));
-            self.leaving = Some(Leaving {
-                waiting: next.warm_up_ticks(),
-                insert: mem::replace(&mut self.present, next),
-                fade: Crossfade::new(),
-            });
+            let mut next = Insert::new(wanted, context, Place::Insert(self.index));
+            next.start_from(left, right);
+            let warm_up = next.warm_up_ticks();
+            let last = mem::replace(&mut self.present, next);
+            if self.module != Module::First {
+                self.leaving = Some(Leaving {
+                    insert: last,
+                    waiting: warm_up,
+                    fade: Crossfade::new(),
+                });
+            }
+            self.module = Module::Known;
         }
         let Some(Leaving {
             insert,

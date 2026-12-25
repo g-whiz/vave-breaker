@@ -2,8 +2,9 @@
 //!
 //! Each effect is a type with the functions `new`, which reads its parameters and starts at
 //! rest, `set`, which moves to the parameters of the present tick, and `process`, which
-//! changes both channels in place. A [`TickContext`] gives an effect all that it reads
-//! besides the signal.
+//! changes both channels in place. An effect whose gain follows the signal also has
+//! `start_from`, which starts it from the level of a tick. A [`TickContext`] gives an effect
+//! all that it reads besides the signal.
 
 mod compressor;
 mod distortion;
@@ -12,7 +13,8 @@ mod filter;
 mod gate;
 mod ring_modulator;
 
-use vave_mod::{ModuleDescriptor, ModuleKind, Place};
+use vave_dsp::Crossfade;
+use vave_mod::{ModuleDescriptor, ModuleKind, Place, TICK_FRAMES};
 
 use crate::{
     COMPRESSOR, DISTORTION, EQ, FILTER, GATE, RING_MODULATOR, TickBuffer, context::TickContext,
@@ -90,12 +92,25 @@ impl Insert {
 
     /// Returns for how many ticks a new effect hears the signal before it is heard itself.
     ///
-    /// An equalizer that starts at rest rings at the frequencies that it raises, and this
-    /// has died away when the change begins.
-    pub(crate) const fn warm_up_ticks(&self) -> u8 {
+    /// An equalizer that starts at rest rings at the frequencies that it raises. After the
+    /// length of one fade, this has died away enough for the change.
+    pub(crate) const fn warm_up_ticks(&self) -> usize {
         match self {
-            Self::Eq(_) => 8,
+            Self::Eq(_) => Crossfade::FRAMES / TICK_FRAMES as usize,
             _ => 0,
+        }
+    }
+
+    /// Prepares a new effect for a signal that already sounds, which begins with this tick.
+    pub(crate) fn start_from(&mut self, left: &TickBuffer, right: &TickBuffer) {
+        match self {
+            Self::Compressor(compressor) => compressor.start_from(left, right),
+            Self::Gate(gate) => gate.start_from(left, right),
+            Self::Empty
+            | Self::Filter(_)
+            | Self::Distortion(_)
+            | Self::Eq(_)
+            | Self::RingModulator(_) => {}
         }
     }
 

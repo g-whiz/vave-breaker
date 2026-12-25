@@ -70,7 +70,9 @@ fn the_compressor_gives_the_bits_of_its_kernel() {
         let release = Release::new(1000.0 * rack.value(5)).unwrap();
         let makeup = Makeup::new(rack.value(6)).unwrap();
         let compressor = compressor.get_or_insert_with(|| {
-            Compressor::new(threshold, ratio, knee, attack, release, makeup)
+            let mut new = Compressor::new(threshold, ratio, knee, attack, release, makeup);
+            new.start_from(left, right);
+            new
         });
         compressor.set(threshold, ratio, knee, attack, release, makeup);
         compressor.process(left, right);
@@ -87,7 +89,11 @@ fn the_gate_gives_the_bits_of_its_kernel() {
         let attack = Attack::new(1000.0 * rack.value(3)).unwrap();
         let hold = Hold::new(1000.0 * rack.value(4)).unwrap();
         let release = Release::new(1000.0 * rack.value(5)).unwrap();
-        let gate = gate.get_or_insert_with(|| Gate::new(threshold, floor, attack, hold, release));
+        let gate = gate.get_or_insert_with(|| {
+            let mut new = Gate::new(threshold, floor, attack, hold, release);
+            new.start_from(left, right);
+            new
+        });
         gate.set(threshold, floor, attack, hold, release);
         gate.process(left, right);
     });

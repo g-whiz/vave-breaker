@@ -1,7 +1,7 @@
-use vave_engine::EQ;
+use vave_engine::{COMPRESSOR, EQ, FILTER};
 use vave_mod::{
-    Access, Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange,
-    Place, Scope, SlotIndex, Source,
+    Access, Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, ModuleDescriptor, Norm,
+    PatchChange, Place, Scope, SlotIndex, Source,
 };
 
 use super::{ALL, Rack, TICK, tone};
@@ -88,7 +88,22 @@ fn a_square_on_the_frequency_of_any_band_keeps_the_equalizer_in_bounds() {
     }
 }
 
-/// Four bands of 18 dB at one frequency would give 63 times the input.
+/// Returns the largest sample that a module may give for a tone with a peak of 0.9. Only an
+/// equalizer raises a sound without a limit of its own: four bands of 18 dB at one frequency
+/// give 3,981 times the input. The makeup gain of a compressor reaches 24 dB.
+fn limit_of(module: &ModuleDescriptor) -> f32 {
+    let kind = module.kind();
+    if kind == EQ.kind() {
+        3600.0
+    } else if kind == COMPRESSOR.kind() {
+        14.4
+    } else if kind == FILTER.kind() {
+        20.0
+    } else {
+        1.0001
+    }
+}
+
 #[test]
 fn an_lfo_on_any_parameter_keeps_each_effect_in_bounds() {
     let mut random = Random::new(77);
@@ -106,7 +121,12 @@ fn an_lfo_on_any_parameter_keeps_each_effect_in_bounds() {
                 let lfo = [value(), value(), value()];
                 sweep(&mut rack, parameter.number(), Amount::ONE, lfo);
                 let loudest = loudest(&mut rack);
-                assert!(loudest < 4000.0, "{loudest} for {}", parameter.name());
+                println!("{:?}, {}: {loudest}", module.kind(), parameter.name());
+                assert!(
+                    loudest <= limit_of(module),
+                    "{loudest} for {}",
+                    parameter.name()
+                );
             }
         }
     }
