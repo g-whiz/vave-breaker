@@ -1,4 +1,7 @@
-use core::fmt::{self, Display};
+use core::{
+    error::Error,
+    fmt::{self, Display},
+};
 
 use vave_engine::overload::{
     Cycles,
@@ -6,7 +9,7 @@ use vave_engine::overload::{
 };
 use vave_kernels::load::Stage;
 
-use crate::{BlockCost, ImageCost, largest_stages};
+use crate::ImageCost;
 
 /// The blocks from one chord or chop to the next in the kernels of the instruments.
 const BLOCKS_PER_NOTE: usize = 4;
@@ -17,99 +20,227 @@ const NOTES: [u32; 4] = [0, 1, 4, 16];
 /// The new notes in these blocks belong to drum kits.
 const KIT_BLOCKS: core::ops::Range<usize> = 4..8;
 
+/// What the level, the pan, and the settings of a hit take beside its model: a quarter of the
+/// difference between the hits of the kernel `kit-models` and the kernels of their models.
+const HIT_WITHOUT_MODEL: u64 = 9500;
+
+/// How far the table may lie above an estimate, in percent.
+const MARGIN: u64 = 10;
+
+/// The same for what is much smaller than a voice. These figures cover the dearest case, and
+/// the kernels do not play it.
+const SMALL_MARGIN: u64 = 80;
+
+/// How far the table may lie below an estimate, in percent.
+const SHORTFALL: u64 = 2;
+
+/// What the stages of each block of a kernel take, in calibrated cycles.
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "a test makes up the costs of a kernel"
+)]
+#[derive(Clone, Debug)]
+pub struct KernelCycles {
+    /// The name of the kernel.
+    pub name: &'static str,
+    /// The stages of each block. A kernel without stages has one, [`Stage::Drums`].
+    pub blocks: Vec<Vec<(Stage, u64)>>,
+}
+
+impl ImageCost {
+    /// Returns the calibrated cycles of every kernel.
+    #[must_use]
+    pub fn cycles(&self) -> Vec<KernelCycles> {
+        let loads = self.loads().iter().map(|(name, blocks)| {
+            let stages = blocks.iter().map(|block| {
+                let stages = block.stages().iter();
+                stages
+                    .map(|(stage, cost)| (*stage, cost.calibrated_cycles()))
+                    .collect()
+            });
+            KernelCycles {
+                name,
+                blocks: stages.collect(),
+            }
+        });
+        let kernels = self.kernels().iter().map(|(name, blocks)| {
+            let blocks = blocks.iter();
+            KernelCycles {
+                name,
+                blocks: blocks
+                    .map(|cost| vec![(Stage::Drums, cost.calibrated_cycles())])
+                    .collect(),
+            }
+        });
+        loads.chain(kernels).collect()
+    }
+}
+
+/// The reason why the table of costs cannot be compared.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CostTableError {
+    /// The image does not hold this kernel.
+    Kernel(&'static str),
+    /// The kernel has no such block, or this stage is missing in it.
+    Stage(&'static str, Stage),
+}
+
+impl Display for CostTableError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Kernel(name) => write!(formatter, "the image has no kernel {name}"),
+            Self::Stage(name, stage) => {
+                write!(formatter, "a block of {name} lacks the stage {stage:?}")
+            }
+        }
+    }
+}
+
+impl Error for CostTableError {}
+
 /// A figure of the table beside the estimate for the same part of a block.
 #[derive(Clone, Debug)]
 pub struct CostFigure {
     name: String,
-    table: Cycles,
+    table: u64,
     estimate: u64,
-    /// How far the table may lie above the estimate, in percent.
     margin: u64,
 }
 
 impl CostFigure {
-    /// Returns whether the table is at most 2% lower than the estimate, and higher by no
-    /// more than its margin.
+    /// Returns the name of the part.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Returns whether the table lies within the range that the estimate allows.
     #[must_use]
     pub const fn is_right(&self) -> bool {
-        let table = self.table.number() as u64 * 100;
-        table >= self.estimate * 98 && table <= self.estimate * (100 + self.margin)
+        self.lowest() <= self.table && self.table <= self.highest()
+    }
+
+    const fn lowest(&self) -> u64 {
+        (self.estimate * (100 - SHORTFALL)).div_ceil(100)
+    }
+
+    const fn highest(&self) -> u64 {
+        self.estimate * (100 + self.margin) / 100
     }
 }
 
 impl Display for CostFigure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mark = if self.is_right() { "" } else { "  wrong" };
+        let (lowest, highest) = (self.lowest(), self.highest());
+        let mark = if self.table < lowest {
+            "  too low"
+        } else if self.table > highest {
+            "  too high"
+        } else {
+            ""
+        };
         write!(
             formatter,
-            "{:<34} {:>9} {:>9}{mark}",
-            self.name,
-            self.table.number(),
-            self.estimate
+            "{:<36} {:>7} {:>8}  {lowest:>7} to {highest:>7}{mark}",
+            self.name, self.table, self.estimate
         )
     }
 }
 
-/// Compares the costs with which the engine plans a block with the estimates of an image,
-/// all by the calibrated value.
+/// Compares the costs with which the engine plans a block with those that kernels take.
 ///
-/// The result is empty if a kernel or a stage is missing. The hits are compared as four that
-/// sound together, for the kinds that a kernel plays.
-#[must_use]
-pub fn compare_cost_table(costs: &ImageCost) -> Vec<CostFigure> {
-    figures(costs).unwrap_or_default()
-}
-
-fn figures(costs: &ImageCost) -> Option<Vec<CostFigure>> {
-    let mut figures = instruments(costs)?;
-    figures.extend(hits(costs)?);
-    figures.extend(effects(costs)?);
-    figures.extend(plans(costs)?);
-    Some(figures)
+/// The figures for a drum hit with a tone alone or with noise, and for the ring-down of a
+/// synthesizer or a sampler, have no kernel, so nothing compares them.
+///
+/// # Errors
+///
+/// Returns a [`CostTableError`] if a kernel or a stage is missing.
+pub fn compare_cost_table(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> {
+    let mut figures = instruments(kernels)?;
+    figures.extend(kits(kernels)?);
+    figures.extend(single_hits(kernels)?);
+    figures.extend(effects(kernels)?);
+    figures.extend(plans(kernels)?);
+    Ok(figures)
 }
 
 fn figure(name: impl Into<String>, table: Cycles, estimate: u64) -> CostFigure {
     CostFigure {
         name: name.into(),
-        table,
+        table: table.number().into(),
         estimate,
-        margin: 10,
+        margin: MARGIN,
     }
 }
 
-fn blocks<'a>(costs: &'a ImageCost, kernel: &str) -> Option<&'a [BlockCost]> {
-    let mut loads = costs.loads().iter();
-    let (_, blocks) = loads.find(|(name, _)| *name == kernel)?;
-    Some(blocks)
+fn small_figure(name: impl Into<String>, table: Cycles, estimate: u64) -> CostFigure {
+    CostFigure {
+        margin: SMALL_MARGIN,
+        ..figure(name, table, estimate)
+    }
 }
 
-/// Returns the largest cost of a stage in some blocks.
-fn largest<'a>(blocks: impl IntoIterator<Item = &'a BlockCost>, stage: Stage) -> Option<u64> {
-    let stages = largest_stages(blocks.into_iter().map(BlockCost::stages));
-    let (_, cycles) = stages.into_iter().find(|(known, _)| *known == stage)?;
-    Some(cycles)
+fn find<'a>(
+    kernels: &'a [KernelCycles],
+    name: &'static str,
+) -> Result<&'a KernelCycles, CostTableError> {
+    let mut kernels = kernels.iter();
+    kernels
+        .find(|kernel| kernel.name == name)
+        .ok_or(CostTableError::Kernel(name))
 }
 
-/// Returns the blocks in which no note starts.
-fn running(blocks: &[BlockCost]) -> impl Iterator<Item = &BlockCost> {
-    let blocks = blocks.iter().enumerate();
-    blocks
-        .filter(|(place, _)| place % BLOCKS_PER_NOTE != 0)
-        .map(|(_, block)| block)
+impl KernelCycles {
+    /// Returns the largest cost of a stage in the blocks whose places `is_chosen` names.
+    fn largest(
+        &self,
+        stage: Stage,
+        is_chosen: impl Fn(usize) -> bool,
+    ) -> Result<u64, CostTableError> {
+        let blocks = self.blocks.iter().enumerate();
+        let blocks = blocks.filter(|(place, _)| is_chosen(*place));
+        let stages = blocks.flat_map(|(_, stages)| stages);
+        stages
+            .filter(|(known, _)| *known == stage)
+            .map(|(_, cycles)| *cycles)
+            .max()
+            .ok_or(CostTableError::Stage(self.name, stage))
+    }
+
+    fn total(&self, place: usize) -> u64 {
+        let stages = self.blocks.get(place).into_iter().flatten();
+        stages.map(|(_, cycles)| cycles).sum()
+    }
 }
 
-/// Returns the blocks in which one chop sounds alone. The tail of the one before takes 2
-/// blocks from the start of the new one on.
-fn after_tails(blocks: &[BlockCost]) -> impl Iterator<Item = &BlockCost> {
-    let blocks = blocks.iter().enumerate();
-    blocks
-        .filter(|(place, _)| place % BLOCKS_PER_NOTE > 1)
-        .map(|(_, block)| block)
+const fn any(_: usize) -> bool {
+    true
 }
 
-fn instruments(costs: &ImageCost) -> Option<Vec<CostFigure>> {
+/// Returns whether no note starts in the block.
+const fn is_running(place: usize) -> bool {
+    !place.is_multiple_of(BLOCKS_PER_NOTE)
+}
+
+/// Returns whether one chop sounds alone. The tail of the one before takes 2 blocks from the
+/// start of the new one on.
+const fn is_after_tail(place: usize) -> bool {
+    place % BLOCKS_PER_NOTE > 1
+}
+
+/// Returns whether the block is the first one in which notes replace others.
+const fn is_replacing(place: usize) -> bool {
+    place == BLOCKS_PER_NOTE
+}
+
+const fn is_first(place: usize) -> bool {
+    place == 0
+}
+
+fn instruments(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> {
     let mut figures = Vec::new();
-    for (kernel, kind, modulation) in [
+    for (name, kind, modulation) in [
         (
             "synthesizer",
             VoiceKind::Synthesizer,
@@ -121,161 +252,151 @@ fn instruments(costs: &ImageCost) -> Option<Vec<CostFigure>> {
             costs::PLAIN_SYNTHESIZER_MODULATION,
         ),
     ] {
-        let blocks = blocks(costs, kernel)?;
-        let of_running = largest(running(blocks), Stage::Modulation)?;
-        let of_start = largest(blocks, Stage::Modulation)?.saturating_sub(of_running);
+        let kernel = find(kernels, name)?;
+        let of_running = kernel.largest(Stage::Modulation, is_running)?;
+        let of_start = kernel
+            .largest(Stage::Modulation, any)?
+            .saturating_sub(of_running);
         let voices = 4;
-        let start = (largest(blocks, Stage::Synthesizer)? + of_start) / voices;
-        let later = largest(running(blocks), Stage::Synthesizer)? / voices;
-        figures.push(figure(
-            format!("{kernel}, start"),
-            kind.cost().start(),
-            start,
-        ));
-        figures.push(figure(
-            format!("{kernel}, later"),
-            kind.cost().running(),
-            later,
-        ));
-        figures.push(figure(
-            format!("{kernel}, modulation"),
-            modulation,
-            of_running,
-        ));
+        let start = (kernel.largest(Stage::Synthesizer, any)? + of_start) / voices;
+        let later = kernel.largest(Stage::Synthesizer, is_running)? / voices;
+        figures.extend([
+            figure(format!("{name}, start"), kind.cost().start(), start),
+            figure(format!("{name}, later"), kind.cost().running(), later),
+            figure(format!("{name}, modulation"), modulation, of_running),
+        ]);
     }
-
-    let plain = blocks(costs, "sampler-plain")?;
-    let replacing = plain.get(BLOCKS_PER_NOTE);
-    let chop = VoiceKind::PlainChop.cost();
-    figures.extend([
-        figure(
-            "sampler-plain, start",
-            chop.start(),
-            largest(replacing, Stage::Sampler)?,
-        ),
-        figure(
-            "sampler-plain, later",
-            chop.running(),
-            largest(after_tails(plain), Stage::Sampler)?,
-        ),
-        figure(
-            "sampler-plain, modulation",
-            costs::PLAIN_SAMPLER_MODULATION,
-            largest(replacing, Stage::Modulation)?,
-        ),
-    ]);
-
-    let blocks = blocks(costs, "sampler")?;
-    let first = largest(blocks.first(), Stage::Sampler)?;
-    let replacing = blocks.get(BLOCKS_PER_NOTE);
-    let chop = VoiceKind::Chop.cost();
-    figures.extend([
-        figure("chop, start", chop.start(), first),
-        figure(
-            "chop that replaces one, start",
-            VoiceKind::ReplacingChop.cost().start(),
-            largest(replacing, Stage::Sampler)?,
-        ),
-        figure(
-            "chop, later",
-            chop.running(),
-            largest(after_tails(blocks), Stage::Sampler)?,
-        ),
-        figure(
-            "sampler, modulation",
+    for (name, kind, modulation) in [
+        (
+            "sampler",
+            VoiceKind::ReplacingChop,
             costs::SAMPLER_MODULATION,
-            largest(replacing, Stage::Modulation)?,
         ),
-    ]);
-    Some(figures)
+        (
+            "sampler-plain",
+            VoiceKind::PlainChop,
+            costs::PLAIN_SAMPLER_MODULATION,
+        ),
+    ] {
+        let kernel = find(kernels, name)?;
+        let start = kernel.largest(Stage::Sampler, is_replacing)?;
+        let later = kernel.largest(Stage::Sampler, is_after_tail)?;
+        let of_modulation = kernel.largest(Stage::Modulation, is_replacing)?;
+        figures.extend([
+            figure(format!("{name}, replaced"), kind.cost().start(), start),
+            figure(format!("{name}, later"), kind.cost().running(), later),
+            figure(format!("{name}, modulation"), modulation, of_modulation),
+        ]);
+    }
+    let first = find(kernels, "sampler")?.largest(Stage::Sampler, is_first)?;
+    let chop = VoiceKind::Chop.cost();
+    figures.push(figure("sampler, start", chop.start(), first));
+    Ok(figures)
 }
 
-fn hits(costs: &ImageCost) -> Option<Vec<CostFigure>> {
-    let kits = [
-        (
-            "kit-models",
-            [
-                VoiceKind::Cymbal,
-                VoiceKind::Snare,
-                VoiceKind::Snare,
-                VoiceKind::Snare,
-            ],
-        ),
-        ("kit-recordings", [VoiceKind::Recording; 4]),
-        ("kit-recordings-4-bit", [VoiceKind::LargeRecording; 4]),
-    ];
+fn kits(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> {
+    use VoiceKind::{Cymbal, LargeRecording, PlainCymbal, PlainSnare, Recording, Snare};
     let mut figures = Vec::new();
-    for (kernel, kinds) in kits {
-        let blocks = blocks(costs, kernel)?;
+    for (name, kinds) in [
+        ("kit-models", [Cymbal, Snare, Snare, Snare]),
+        (
+            "kit-plain",
+            [PlainCymbal, PlainSnare, PlainSnare, PlainSnare],
+        ),
+        ("kit-recordings", [Recording; 4]),
+        ("kit-recordings-4-bit", [LargeRecording; 4]),
+    ] {
+        let kernel = find(kernels, name)?;
         let sum = |cost: fn(VoiceKind) -> Cycles| {
             kinds.map(cost).into_iter().fold(costs::KIT, Cycles::plus)
         };
-        let started = sum(|kind| kind.cost().start());
-        let further = [costs::RING_DOWN_FURTHER; 3].into_iter();
-        let ends = further.fold(costs::RING_DOWN_FIRST, Cycles::plus);
-        let replaced = largest(blocks.get(BLOCKS_PER_NOTE), Stage::Drums)?;
-        let running = largest(blocks.get(BLOCKS_PER_NOTE - 1), Stage::Drums)?;
+        let start = kernel.largest(Stage::Drums, is_first)?;
+        let later = kernel.largest(Stage::Drums, |place| place == BLOCKS_PER_NOTE - 1)?;
+        let replaced = kernel.largest(Stage::Drums, is_replacing)?;
+        let further = [costs::KIT_RING_DOWN_FURTHER; 3].into_iter();
+        let ends = further.fold(costs::KIT_RING_DOWN_FIRST, Cycles::plus);
         figures.extend([
-            figure(format!("{kernel}, replaced"), started.plus(ends), replaced),
             figure(
-                format!("{kernel}, later"),
+                format!("{name}, start"),
+                sum(|kind| kind.cost().start()),
+                start,
+            ),
+            figure(
+                format!("{name}, later"),
                 sum(|kind| kind.cost().running()),
-                running,
+                later,
+            ),
+            small_figure(
+                format!("{name}, ring-down of 4 hits"),
+                ends,
+                replaced.saturating_sub(start),
             ),
         ]);
     }
-    let modulation = largest(blocks(costs, "load-track-drums")?, Stage::Modulation)?;
-    figures.push(figure("kit, modulation", costs::KIT_MODULATION, modulation));
-    Some(figures)
+    for (name, modulation) in [
+        ("load-track-drums", costs::KIT_MODULATION),
+        ("kit-plain", costs::PLAIN_KIT_MODULATION),
+    ] {
+        let estimate = find(kernels, name)?.largest(Stage::Modulation, any)?;
+        figures.push(figure(format!("{name}, modulation"), modulation, estimate));
+    }
+    Ok(figures)
 }
 
-fn effects(costs: &ImageCost) -> Option<Vec<CostFigure>> {
-    let mixer = blocks(costs, "mixer")?;
-    let track = blocks(costs, "load-track-synthesizer")?;
-    let load = blocks(costs, "load")?;
+fn single_hits(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> {
+    let slowest = |name| find(kernels, name)?.largest(Stage::Drums, any);
+    let oscillators = slowest("hit-oscillators")?;
+    let models = [
+        ("hit-kick-moving", VoiceKind::Kick, 0),
+        ("hit-snare-moving", VoiceKind::Snare, 0),
+        ("hit-hat-moving", VoiceKind::Hat, oscillators),
+        ("hit-cymbal-moving", VoiceKind::Cymbal, oscillators),
+        ("hit-clap-moving", VoiceKind::Clap, 0),
+    ];
+    let figures = models.into_iter().map(|(name, kind, shared)| {
+        let estimate = slowest(name)? + shared + HIT_WITHOUT_MODEL;
+        Ok(figure(name, kind.cost().running(), estimate))
+    });
+    figures.collect()
+}
+
+fn effects(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> {
+    let mixer = find(kernels, "mixer")?;
+    let track = find(kernels, "load-track-synthesizer")?;
+    let load = find(kernels, "load")?;
     let tracks = 4;
-    let mut inserts = largest(mixer, Stage::Channel)? / tracks;
+    let mut inserts = mixer.largest(Stage::Channel, any)? / tracks;
     for stage in [Stage::Distortion, Stage::Compressor, Stage::Eq] {
-        inserts += largest(track, stage)?;
+        inserts += track.largest(stage, any)?;
     }
     let mut of_mixer = 0;
     for stage in [Stage::Mix, Stage::Delay, Stage::Reverb, Stage::Limiter] {
-        of_mixer += largest(mixer, stage)?;
+        of_mixer += mixer.largest(stage, any)?;
     }
     for stage in [Stage::MasterEq, Stage::MasterCompressor] {
-        of_mixer += largest(load, stage)?;
+        of_mixer += load.largest(stage, any)?;
     }
-    Some(vec![
+    Ok(vec![
         figure("inserts and channel", costs::INSERTS_AND_CHANNEL, inserts),
         figure("mixer", costs::MIXER, of_mixer),
     ])
 }
 
 /// Compares the plans, whose real cost lies well below the table for some instruments.
-fn plans(costs: &ImageCost) -> Option<Vec<CostFigure>> {
-    let slowest = |blocks: &[BlockCost]| {
-        let totals = blocks.iter().map(|block| block.total().calibrated_cycles());
-        totals.max()
-    };
-    let quick = slowest(blocks(costs, "voice-plan-quiet")?)?;
-    let mut figures = vec![CostFigure {
-        margin: 40,
-        ..figure("quick sum of a plan", costs::QUICK_SUM, quick)
-    }];
-    for (place, block) in blocks(costs, "voice-plan")?.iter().enumerate() {
+fn plans(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> {
+    let quiet = find(kernels, "voice-plan-quiet")?;
+    let quick = (0..quiet.blocks.len()).map(|place| quiet.total(place));
+    let quick = quick.max().unwrap_or(0);
+    let mut figures = vec![small_figure("quick sum of a plan", costs::QUICK_SUM, quick)];
+    let cuts = find(kernels, "voice-plan")?;
+    for place in 0..cuts.blocks.len() {
         let of_track = NOTES[place % NOTES.len()] * costs::DECISION_NOTE.number();
         let mut table = costs::DECISION.number() + 2 * of_track;
         if KIT_BLOCKS.contains(&place) && of_track > 0 {
             table += 2 * (costs::EXACT_SUM.number() + of_track);
         }
-        figures.push(CostFigure {
-            margin: 60,
-            ..figure(
-                format!("plan {place} with a cut"),
-                Cycles::new(table),
-                block.total().calibrated_cycles(),
-            )
-        });
+        let name = format!("plan {place} with a cut");
+        figures.push(small_figure(name, Cycles::new(table), cuts.total(place)));
     }
-    Some(figures)
+    Ok(figures)
 }

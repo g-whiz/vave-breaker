@@ -1209,7 +1209,16 @@ Neither changes the ordinary limits, and `limit_voices` stays for a limit from o
 
 #### Costs
 
-The table is in `overload::costs`, with the origin of each figure, and nowhere else. The hits take the figures of four equal hits in Section 4.3.5, rounded up, and a hat or a cymbal also what it costs if it renders the shared oscillators alone. A single hit costs up to 5 less than the table says. The unit replaces all of them. `just check-device-cost-table` compares the table with the estimates of the kernels, and fails if a figure is more than 2% lower, or higher by more than a margin. The figures of a tone alone, of noise, and of a bass drum, a hi-hat, and a clap have no kernel, and neither has a ring-down alone. The function `plan` relies on no value. The table rounds to thousands. The examples below use the nearest figures of the synthesizer, which are 32 for a new voice and 27 for each later block if every parameter moves, and 28 and 23 with a usual patch.
+The table is in `overload::costs`, with the origin of each figure, and nowhere else. The hits take the figures of four equal hits in Section 4.3.5, rounded up. Three kinds differ from them. The later blocks of a bass drum take the kernel of its model, which gives 2 more. A cymbal takes what the kernel `kit-models` leaves for it beside 3 snares, and a hi-hat the figure of a single hit with the same supplement, because both have to pay for the shared oscillators alone. A single hit costs up to 5 less than the table says. The unit replaces all of them. `just check-device-cost-table` compares the table with the estimates of the kernels, and fails if a figure is more than 2% lower, or more than 10% higher. For the plan itself and the ring-down of a kit, which are small, 80% is allowed. It does not see these figures, because no kernel measures them alone:
+
+- a hit with a tone alone, and one with noise
+- the ring-down of a synthesizer or a sampler, and the later blocks of any ring-down
+- the snare and the cymbal of a usual patch, of which it sees only the sum of 3 snares and a cymbal
+- the difference between a hit that starts and one that sounds, of which it sees only the sum of 4 hits
+- the end of a bass drum, whose ring-down costs more than that of the hits in the kernels
+- the level, the pan, and the settings of a single hit, for which it adds a constant
+
+The function `plan` relies on no value. The table rounds to thousands. The examples below use the nearest figures of the synthesizer, which are 32 for a new voice and 27 for each later block if every parameter moves, and 28 and 23 with a usual patch.
 
 - The cost of a voice depends on the instrument, the model, and the settings, and not on a clock. Which settings of a synthesizer count as a usual patch is still open. The caller of the plan has to decide it.
 - A new voice is charged for its start, which includes 3 for the start of its modulators and, for a chop, the samples that the decoder has to pass. From its second block on, it is charged only its running cost. A held note therefore does not take room that it no longer needs.
@@ -1244,7 +1253,7 @@ The rules lead to two results that the words of the owner do not name. In some b
 | --- | --- | --- |
 | CPU0, sampler and synthesizer | 68% | 45% |
 | CPU0, two synthesizers | 60% | 33% |
-| CPU1, kit and synthesizer | 33% | 13% |
+| CPU1, kit and synthesizer | 31% | 1% |
 
 These songs are much denser than real ones, so 7 to 11% of their blocks have a cut.
 
@@ -1289,7 +1298,7 @@ A cancelled voice must not cost more than the ring-down in the block in which th
 | Sampler, for a chop on the same track | Tail, as for every replaced chop (Section 5.2) | Counted in the 61 of a chop that replaces another one |
 | Sampler, for a note on another track (step 2) | Ring-down | Ring-down |
 
-A ring-down takes 7.3 in its first block, with the choice of the voice, and about 3 in each of the 9 blocks after it (estimated with a trial of the synthesizer). One serves all voices of an instrument, so each further voice that ends adds only 2.2. The plan counts these cycles, so the first voice that ends on a track frees 20 of its 27, and each further one 25. It also counts the ring-downs and tails that still sound from earlier blocks.
+A ring-down takes 7.3 in its first block, with the choice of the voice, and about 3 in each of the 9 blocks after it (estimated with a trial of the synthesizer). One serves all voices of an instrument, so each further voice that ends adds only 2.2. In a kit, the first hit that ends takes up to 6 and each further one 1.6, because the kit does not choose a voice for it. The plan counts these cycles, so the first voice that ends on a track frees 20 of its 27, and each further one 25. It also counts the ring-downs and tails that still sound from earlier blocks.
 
 The shortest release was rejected for the synthesizer. It lasts 30 ms, or 10 blocks, in which the voice costs as much as before, so it would free nothing when it matters. The tail of a chop lasts 2 blocks and has the same fault.
 
@@ -1327,7 +1336,7 @@ The plan charges each track for the voices that can sound together after the new
 
 | `Sharing` | Instrument | What counts |
 | --- | --- | --- |
-| `Hits` | Kit | The plan knows the number of each hit. A hit and its repetition (Section 5.1) count once, with the dearer one of both. Of more than 4 different hits, the 4 dearest count. The plan does not know which hits choke others, so in a block with new hits it counts the end of every hit but one in the ring-down. |
+| `Hits` | Kit | The plan knows the number of each hit. A hit and its repetition (Section 5.1) count once, with the dearer one of both. Of more than 4 different hits, the 4 dearest count. Of the sounding and the new hits, as many end in the ring-down as cannot sound together at the end of the block. If the track says with `with_chokes` that a new hit is in the choke group of another one with a different number, the plan counts the end of every hit but one, because it does not know the groups. This adds at most 1.6 for each hit that does not end, so a voice can end too early in such a block |
 | `Voices` | Synthesizer | The planner cannot know which voice the instrument takes over, because that depends on the loudness. It counts the dearest voices among the sounding and the new ones, as many as may sound. A new note takes over a voice that has to go, so only what is left of these ends in the ring-down. |
 | `Single` | Sampler, and a synthesizer in unison | A new note replaces all voices but the leaving ones, and the end of these is a part of its cost. The leaving voices count beside it. Without a new note, all voices count. |
 
@@ -1351,6 +1360,7 @@ impl TrackPlan {
 impl<'a> TrackLoad<'a> {
     pub const fn new(sharing: Sharing, fixed: Cycles) -> Self;
     pub const fn with_ring_down(self) -> Self;
+    pub const fn with_chokes(self) -> Self;
     pub const fn with_voices(self, voices: [Option<VoiceLoad>; VOICES]) -> Self;
     pub const fn with_notes(self, notes: &'a [NewNote]) -> Self;
 }
@@ -1379,14 +1389,14 @@ One call plans one core. `VoiceCost::times` gives the cost of a note in unison. 
 
 `just device-cost` runs the plan for two tracks with 4 voices each in the kernels `voice-plan`, in which something has to go, and `voice-plan-quiet`. One call and the step of the pressure take these cycles by the calibrated value, for each kind of instrument:
 
-| New notes on each track | Everything fits | Something has to go |
-| --- | --- | --- |
-| 0 | 700 | 5,900 to 6,700 |
-| 1 | 800 | 6,800 to 11,800 |
-| 4 | 1,000 | 8,500 to 16,400 |
-| 16, the most that a track can start | 1,600 | 15,600 to 35,200 |
+| New notes on each track | Something has to go |
+| --- | --- |
+| 0 | 5,800 to 6,700 |
+| 1 | 6,700 to 12,400 |
+| 4 | 8,500 to 17,400 |
+| 16, the most that a track can start | 15,800 to 37,600 |
 
-The higher figures of the last column are those of two kits, whose hits the plan has to add up exactly. The left column is a quick sum that is never too low. If it exceeds the budget, the full decision runs, which can still find that everything fits. The cost of a plan is not in the budgets above. `Budget` therefore has a reserve, which has to hold the quick sum, together with the work of the other core. That is 20 on CPU0 and 38 on CPU1. The rest counts only when it is needed: the plan takes the cost of the exact sum and of the decision off the budget itself, by the constants `DECISION`, `DECISION_NOTE`, and `EXACT_SUM`. In a block in which nothing has to go, the plan therefore costs a song no voice. `CorePlan::cost` includes these cycles. By the call graph of the image, the plan uses 764 bytes of stack, of which 676 are the frame of the kernel function into which the compiler puts it.
+The higher figures are those of two kits, whose hits the plan has to add up exactly. If everything fits, only a quick sum runs, which is never too low and takes at most 1,900. If it exceeds the budget, the full decision runs, which can still find that everything fits. The cost of a plan is not in the budgets above. `Budget` therefore has a reserve, which has to hold the quick sum, together with the work of the other core. That is 20 on CPU0 and 38 on CPU1. The rest counts only when it is needed: the plan takes the cost of the exact sum and of the decision off the budget itself, by the constants `DECISION`, `DECISION_NOTE`, and `EXACT_SUM`. A block that the quick sum lets through therefore loses no voice to the plan. A block with a kit that fits by less than the exact sum, which takes 2.2 and 0.5 for each new note, can lose one. `CorePlan::cost` includes these cycles. By the call graph of the image, the plan uses 812 bytes of stack, of which 720 are the frame of the kernel function into which the compiler puts it.
 
 What the user notices is a proposal too, like the division itself:
 
@@ -1412,12 +1422,25 @@ All percentages are of the 371 and 742 thousand cycles of the core, and not of t
 `PressureState` holds the pressure of one core:
 
 - The pressure rises by 1 after a block that takes more than 100% of the limit, at most once per 8 blocks. A block that takes exactly the limit is not late. A lower threshold would be wrong. The budget fills up to 97% by design, so a correct plan would raise the pressure.
-- It falls by 1 after one second of calm blocks. A block within the limit is calm if it took no more than the last column says, which lies 5% above the level, or no more than 105% of its own plan with the reserve.
+- It falls by 1 after one second of calm blocks. A block within the limit is calm if it took no more than the last column says, which lies 5% above the level. It is also calm if its plan exceeded the budget of the level, because the level then has nothing left to take away.
 - The second case is needed because the last new note of each track always starts. Two synthesizers with all connections in use then take up to 79% of CPU0 at pressure 3, which is above the 75% of the table. Without this case, three late blocks at the start would leave such a song at pressure 3 for good, almost without voices.
-- If the table of costs is right to within 5%, every song within the limit comes back to pressure 0 from each level. A single spike then lowers the budget for one second for each level.
+- Every song within the limit comes back to pressure 0 from each level if its blocks take at most 9% more than their plans. A block of such a song is always calm: a plan within the budget of pressure 1 takes at most 95% of the limit with this error and the reserve, and the other levels have more room (calculated). A single spike then lowers the budget for one second for each level.
 - A fixed threshold of 70% was rejected. A song that fills the budget of pressure 1 takes about 90% and would never come below it.
 - A song that is late at one level and fits well at the next goes back and forth between the two. It then has about one late block in each second. If this happens on the unit, the time until the fall has to grow with each return.
-- If the table is too low by more than 5%, a full song stays at the higher pressure, which is then the right one. If the song gets thinner, the pressure falls.
+- If the table is too low by more than 9%, a song can stay at a higher pressure although it would fit without it. Cache misses can cause such an error, and only the unit can show it (question 18 in Section 16). If the song gets thinner, the pressure falls.
+
+A simulation started 700 random songs for two tracks on CPU0 at pressure 3 and played each one for 24 s. "Fits" counts the songs that are never late at pressure 0 with this error. The last column is the mean of the other songs in the last 12 s (measured on the host):
+
+| Blocks take more than their plans | Fits | Of these, not back at pressure 0 | Late blocks per second in the songs that do not fit |
+| --- | --- | --- | --- |
+| 0% | 696 | 0 | 0.5 |
+| 5% | 419 | 0 | 0.4 |
+| 8% | 197 | 0 | 0.6 |
+| 10% | 145 | 0 | 0.8 |
+| 12% | 114 | 8 | 0.7 |
+| 15% | 94 | 18, of which 3 at pressure 3 | 0.8 |
+
+The songs of the review of this design were harder. Above 10%, 184 of 228 of them did not come back. With an error of 10%, the second case makes songs that do not fit go back and forth more often: 379 of 555 in place of 252, with 0.8 late blocks per second in place of 0.6. In return, no song that fits stays without most of its voices. Without the second case, 9 of 145 did, and one of their tracks was silent in 93% of the blocks on average.
 
 Inserts and modulators stay (OD-5). An earlier proposal lowered the number of voices of every track at once, down to 1. It was rejected because it thins out all tracks when one voice would be enough, and because it needs a second order.
 
@@ -1425,17 +1448,19 @@ If the pressure rises during ordinary songs, the table of costs is wrong. A bloc
 
 #### How Often It Acts
 
-The table takes the slowest block of each planned load with division A and pressure 0, after the 3% and the reserve. A negative number has to be covered by voices. In these blocks every voice starts anew, so a note that is skipped saves its 32, and the voice that it would have taken over ends in the ring-down. The first one on a track therefore saves 25, and each further one 30. A drum hit that is skipped saves about 38, and the number on CPU1 counts only drum hits. A cut also has to cover the plan itself, which is 10 to 19 more (calculated):
+The table takes a block of each planned load with division A and pressure 0 in which every voice gives way to a new note. A test runs the real plan on these blocks, with the table of costs. "Left" is what the budget leaves without a cut, with the cost of the exact sum. The table of costs is rounded up, so this is less than the sums in Section 5.6 of `docs/design/benchmark.md` leave. "Fewer voices" compares the voices at the end of the block with those of a block without a cut (calculated):
 
-| Load | Left on CPU0 | Voices that go | Left on CPU1 | Voices that go |
+| Load | Left on CPU0 | Fewer voices | Left on CPU1 | Fewer voices |
 | --- | --- | --- | --- | --- |
-| `song-busy` with a usual patch | 16 | 0 | 55 | 0 |
-| `song-busy` with every parameter moving | -25 | 2 | -51 | 2 of 8 |
-| `song-breaks` | -51 | 3 | -109 | 4 of 8 |
-| `song-slowest` | -127 | 5 of 8 | -109 | 4 of 8 |
-| `song-synthesizers` | -127 | 5 of 8 | -6 | 1 of 8 |
+| `song-busy` with a usual patch | 5 | 0 of 5 | 31 | 0 of 8 |
+| `song-busy` with every parameter moving | -43 | 2 of 5 | -56 | 2 of 8 |
+| `song-breaks` | -48 | 2 of 5 | -103 | 3 of 8 |
+| `song-slowest` | -126 | 5 of 8 | -103 | 3 of 8 |
+| `song-synthesizers` | -126 | 5 of 8 | -9 | 1 of 8 |
 
-With 44% of a block for CPU0 in place of 40%, 37 more are left there. On CPU0, `song-busy` then loses no voice, `song-breaks` 1, and `song-slowest` 4.
+`song-busy` with a usual patch therefore loses no voice, even in the block in which a kit replaces its four dearest hits and all other voices start.
+
+With 44% of a block for CPU0 in place of 40%, 36 more are left there. On CPU0, `song-busy` with every parameter moving and `song-breaks` then lose 1 voice, and `song-slowest` 4.
 
 An ordinary song has fewer voices than `song-busy` and does not start all of them in one block, so the budget should stay silent there. The figures show that the margin is thin on both cores, and `song-busy` with a usual patch is the case that has to prove it. A test plays it for its whole length and fails if one voice ends early. The firmware counts each voice that ends for the budget, so real songs can show it too.
 
@@ -1570,7 +1595,7 @@ The tests of whole tracks will drive the engine with a real `Sequencer`, because
 - Limiter: for random input up to the largest `f32`, with random changes of the mixer and of the tempo, every sample stays within the ceiling. `vave-dsp` tests the kernel with NaN and infinities.
 - Changes: random patches, modules, and mixer changes in every block for 60 s keep the output finite, and a refused change is counted. After a change to another instrument, no note of the new one is lost, apart from those that Section 5 drops. After a `load` with the same instrument, no voice goes on, and each one that sounded ends.
 - Overload, which the module `overload` passes: for random loads of two tracks with up to 10 voices and notes, the plan equals the best one that a plain model finds among all choices. The model has its own sums. The plan never exceeds the budget unless the last new note of each track does so alone, every loss is needed, a protected voice goes only if it does not fit beside newer protected ones, and the same input gives the same plan. The real `Voices` of each instrument, which carry out random plans, never cost more than the plan says by the table, with notes in every tick, unison, chokes, and changed limits. The same holds for the real `Kit` with 4 models, alone and mixed, with and without chokes. The kit ends exactly the hits that the plan names, and after each tick it reports the hits that sound, as a record of the test has them.
-- Pressure, which exists too: one spike, a lasting overload, a song that fills each level, one that stays between two thresholds, and one that goes back and forth between two levels. From each level, random songs whose costs the table describes rightly come back to 0, also if their last new notes exceed the budget.
+- Pressure, which exists too: one spike, a lasting overload, a song that fills each level, one that stays between two thresholds, and one that goes back and forth between two levels. From each level, random songs whose costs the table describes rightly come back to 0, also if their last new notes exceed the budget, and if their blocks take up to 9% more than planned.
 - Overload, with the real parts: the plan keeps the budget while notes start in every tick, `song-busy` with a usual patch ends no voice, and a repeated hit in a kit that fits ends no voice of another track.
 - Extremes (TEST-16, TEST-18): silence, all parameters at their ends, truncated recordings, and a step index above 88 cause no panic.
 
@@ -1894,6 +1919,7 @@ Questions for a measurement or a later design:
 | 7 | How do recordings get onto the unit (question 5 in Section 10 of `docs/design/architecture.md`)? | The tests make their own recordings |
 | 9 | Does the analogue output of the unit block a constant offset? No source of this project says so. | Nothing relies on it |
 | 10 | Does the master need a filter that removes an offset ahead of the limiter? The answer to question 9 decides. | No filter |
+| 18 | How far does the time of a block on the unit lie above its plan, with cache misses and flash reads? Above 9%, the pressure can stay too high (Section 10.1). | The costs of the table, and the pressure as it is |
 
 ## 17. Security Considerations
 

@@ -93,11 +93,15 @@ pub enum VoiceKind {
     Cymbal,
     /// A drum hit with the model of a clap.
     Clap,
+    /// A snare in whose patch only the brightness and the decay move.
+    PlainSnare,
+    /// A cymbal in such a patch.
+    PlainCymbal,
 }
 
 impl VoiceKind {
     /// Every kind.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::Synthesizer,
         Self::PlainSynthesizer,
         Self::Chop,
@@ -112,6 +116,8 @@ impl VoiceKind {
         Self::Hat,
         Self::Cymbal,
         Self::Clap,
+        Self::PlainSnare,
+        Self::PlainCymbal,
     ];
 
     /// Returns what a voice of this kind costs.
@@ -120,8 +126,11 @@ impl VoiceKind {
     /// | --- | --- |
     /// | Synthesizers | A quarter of the kernels `synthesizer` and `synthesizer-plain`, with a quarter of what 4 new notes add to the modulation |
     /// | Chops | The kernel `sampler`, whose chops play at the largest speed and start inside a block of the format, and the kernel `sampler-plain` |
-    /// | Hits without a metal model | A quarter of a trial of 4 equal hits, each with 8 settings that move |
-    /// | Hats and cymbals | The same trial and one of a single hit, for a hit that renders the shared oscillators alone |
+    /// | Other hits without a metal model | A quarter of a trial of 4 equal hits, each with 8 settings that move |
+    /// | Snares and cymbals of a usual patch | The same, less a quarter of what the kernel `kit-plain` takes less than `kit-models` |
+    /// | Bass drums | The start from that trial, and the later blocks from the kernel `hit-kick-moving` with what a snare takes in a kit beside its model |
+    /// | Cymbals | The kernel `kit-models`, less [`KIT`] and 3 snares |
+    /// | Hats | A trial of one hit, with what a cymbal of the kernel `kit-models` takes more than one in the same trial |
     ///
     /// The hits do not include [`KIT`]. A single hit costs up to 5 thousand cycles less than
     /// the table says, because the kit then has no silence to write. A second hit with a metal
@@ -138,24 +147,34 @@ impl VoiceKind {
             Self::Recording => VoiceCost::thousands(38, 38),
             Self::LargeRecording => VoiceCost::thousands(36, 36),
             Self::Noise => VoiceCost::thousands(39, 39),
-            Self::Kick => VoiceCost::thousands(29, 27),
+            Self::Kick => VoiceCost::thousands(29, 28),
             Self::Snare => VoiceCost::thousands(33, 31),
-            Self::Hat => VoiceCost::thousands(34, 33),
-            Self::Cymbal => VoiceCost::thousands(45, 45),
+            Self::Hat => VoiceCost::thousands(33, 32),
+            Self::Cymbal => VoiceCost::thousands(42, 42),
             Self::Clap => VoiceCost::thousands(26, 25),
+            Self::PlainSnare => VoiceCost::thousands(31, 29),
+            Self::PlainCymbal => VoiceCost::thousands(41, 40),
         }
     }
 }
 
-/// The first block of a ring-down that takes the end of one voice, from a trial with the
-/// synthesizer. It includes the choice of the voice.
+/// The first block of a ring-down that takes the end of one voice of a synthesizer or a
+/// sampler, from a trial with the synthesizer. It includes the choice of the voice.
 pub const RING_DOWN_FIRST: Cycles = Cycles::new(7300);
 
-/// Each further voice whose end a ring-down takes in the same block. The trials with the
-/// synthesizer and with 4 hits that replace others stay below the sum of both figures.
+/// Each further voice whose end such a ring-down takes in the same block, from the same trial.
 pub const RING_DOWN_FURTHER: Cycles = Cycles::new(2200);
 
-/// Each later block of a ring-down, from the trial with the synthesizer.
+/// The first block of the ring-down of a kit that takes the end of one hit. It covers a hit
+/// with a low part. The end of 4 others in one block takes 7 thousand cycles by the kernels
+/// `kit-*`, and that of 4 bass drums 11 thousand by a trial.
+pub const KIT_RING_DOWN_FIRST: Cycles = Cycles::thousands(6);
+
+/// Each further hit whose end the ring-down of a kit takes in the same block.
+pub const KIT_RING_DOWN_FURTHER: Cycles = Cycles::new(1600);
+
+/// Each later block of any ring-down, from the trials with the synthesizer and with 4 bass
+/// drums.
 pub const RING_DOWN_LATER: Cycles = Cycles::thousands(3);
 
 /// A kit in which no hit sounds.
@@ -185,6 +204,9 @@ pub const PLAIN_SAMPLER_MODULATION: Cycles = Cycles::thousands(21);
 /// The modulation of a drum track with the start of 4 hits, from the kernel
 /// `load-track-drums`.
 pub const KIT_MODULATION: Cycles = Cycles::thousands(56);
+
+/// The same with the patch of the kernel `kit-plain`.
+pub const PLAIN_KIT_MODULATION: Cycles = Cycles::thousands(14);
 
 /// The quick sum with which each plan begins, with the step of the pressure, from the kernel
 /// `voice-plan-quiet`. The reserve of the budget has to hold it.

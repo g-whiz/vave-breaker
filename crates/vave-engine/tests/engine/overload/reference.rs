@@ -2,8 +2,8 @@ use core::cmp::Reverse;
 use vave_engine::overload::{
     CorePlan, Cycles, NewNote, Sharing, TrackLoad, TrackPlan, VoiceLoad, VoiceState,
     costs::{
-        DECISION, DECISION_NOTE, EXACT_SUM, RING_DOWN_FIRST, RING_DOWN_FURTHER, RING_DOWN_LATER,
-        VoiceCost,
+        DECISION, DECISION_NOTE, EXACT_SUM, KIT_RING_DOWN_FIRST, KIT_RING_DOWN_FURTHER,
+        RING_DOWN_FIRST, RING_DOWN_FURTHER, RING_DOWN_LATER, VoiceCost,
     },
     plan,
 };
@@ -37,6 +37,7 @@ struct Track {
     sharing: Sharing,
     fixed: u32,
     has_ring_down: bool,
+    has_chokes: bool,
     voices: [Option<Voice>; VOICES],
     notes: Vec<Note>,
 }
@@ -82,6 +83,7 @@ impl Track {
             sharing,
             fixed: random.below(3000),
             has_ring_down: random.below(3) == 0,
+            has_chokes: random.below(3) == 0,
             voices,
             notes,
         }
@@ -96,11 +98,27 @@ impl Track {
     }
 
     fn first_end(&self) -> u32 {
+        let first = match self.sharing {
+            Sharing::Hits => KIT_RING_DOWN_FIRST,
+            Sharing::Voices(_) | Sharing::Single => RING_DOWN_FIRST,
+        };
         if self.has_ring_down {
-            RING_DOWN_FIRST.minus(RING_DOWN_LATER).number()
+            first.minus(RING_DOWN_LATER).number()
         } else {
-            RING_DOWN_FIRST.number()
+            first.number()
         }
+    }
+
+    fn further_end(&self) -> u32 {
+        match self.sharing {
+            Sharing::Hits => KIT_RING_DOWN_FURTHER.number(),
+            Sharing::Voices(_) | Sharing::Single => RING_DOWN_FURTHER.number(),
+        }
+    }
+
+    /// Returns the least that a voice counts for.
+    fn least(&self) -> u32 {
+        self.first_end().max(self.further_end())
     }
 
     /// Returns what the track costs if it keeps some of its voices and notes.
@@ -108,7 +126,7 @@ impl Track {
     /// The members of a group sound one after another, so only the dearest one counts. Leaving
     /// voices of [`Sharing::Single`] sound beside a new note.
     fn cost(&self, kept: &[Item]) -> u32 {
-        let counted = |voice: Voice| voice.cost.max(self.first_end());
+        let counted = |voice: Voice| voice.cost.max(self.least());
         let voices = || self.voices.iter().flatten();
         let is_staying = |voice: &&Voice| voice.state != VoiceState::Leaving;
         let floor = match self.sharing {
@@ -168,14 +186,15 @@ impl Track {
         };
         costs.truncate(limit);
         let ring_downs = match self.sharing {
-            Sharing::Hits if new > 0 => old + new - 1,
+            Sharing::Hits if new > 0 && (self.has_chokes || leaving > 0) => old + new - 1,
+            Sharing::Hits if new > 0 => old + new - costs.len(),
             Sharing::Voices(_) => gone.saturating_sub(new),
             Sharing::Single if new > 0 => gone_leaving,
             Sharing::Hits | Sharing::Single => gone,
         };
         let ends = match u32::try_from(ring_downs).unwrap() {
             0 => 0,
-            count => self.first_end() + (count - 1) * RING_DOWN_FURTHER.number(),
+            count => self.first_end() + (count - 1) * self.further_end(),
         };
         self.fixed + costs.iter().chain(&[ends]).sum::<u32>() + starts.sum::<u32>()
     }
@@ -267,9 +286,7 @@ fn best_choice(tracks: &[Track; TRACKS], budget: u32) -> Vec<(usize, Item)> {
 /// Returns what a plan costs that adds up this track exactly.
 fn exact_sum(track: &Track) -> u32 {
     let costs = track.voices.iter().flatten();
-    let costs: Vec<u32> = costs
-        .map(|voice| voice.cost.max(track.first_end()))
-        .collect();
+    let costs: Vec<u32> = costs.map(|voice| voice.cost.max(track.least())).collect();
     let floor = costs.iter().copied().max().unwrap_or(0);
     let mut all = costs
         .into_iter()
@@ -318,6 +335,11 @@ fn plan_of(tracks: &[Track; TRACKS], budget: u32) -> CorePlan<TRACKS> {
         let load = TrackLoad::new(track.sharing, Cycles::new(track.fixed))
             .with_voices(voices)
             .with_notes(&notes[place]);
+        let load = if track.has_chokes {
+            load.with_chokes()
+        } else {
+            load
+        };
         if track.has_ring_down {
             load.with_ring_down()
         } else {

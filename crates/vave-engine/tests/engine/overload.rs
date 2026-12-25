@@ -1,8 +1,8 @@
 use vave_engine::overload::{
     Cycles, NewNote, Sharing, TrackLoad, TrackPlan, VoiceLoad, VoiceState,
     costs::{
-        DECISION, DECISION_NOTE, EXACT_SUM, RING_DOWN_FIRST, RING_DOWN_FURTHER, RING_DOWN_LATER,
-        VoiceCost, VoiceKind,
+        DECISION, DECISION_NOTE, EXACT_SUM, KIT_RING_DOWN_FIRST, KIT_RING_DOWN_FURTHER,
+        RING_DOWN_FIRST, RING_DOWN_FURTHER, RING_DOWN_LATER, VoiceCost, VoiceKind,
     },
     plan,
 };
@@ -10,6 +10,7 @@ use vave_mod::VoiceIndex;
 use vave_seq::{Frame, NOTE_STARTS, NoteNumber};
 
 mod instrument;
+mod loads;
 mod pressure;
 mod reference;
 
@@ -169,7 +170,7 @@ fn a_repeated_hit_counts_only_once_more_in_the_ring_down() {
     let kit = TrackLoad::new(Sharing::Hits, NO_CYCLES).with_voices([snare, None, None, None]);
     let budget = cycles([
         cost.start(),
-        RING_DOWN_FIRST,
+        KIT_RING_DOWN_FIRST,
         VoiceKind::Synthesizer.cost().running(),
     ]);
     let same = [new_note(0, 38, cost)];
@@ -230,13 +231,7 @@ fn a_cheap_hit_does_not_count_like_the_dearest_one() {
     let kit = TrackLoad::new(Sharing::Hits, NO_CYCLES)
         .with_voices([Some(voice), None, None, None])
         .with_notes(&note);
-    let budget = cycles([
-        snare.running(),
-        clap.start(),
-        RING_DOWN_FIRST,
-        EXACT_SUM,
-        DECISION_NOTE,
-    ]);
+    let budget = cycles([snare.running(), clap.start(), EXACT_SUM, DECISION_NOTE]);
     let fitting = plan(&[kit], budget);
     assert_eq!(fitting.tracks(), [TrackPlan::NOTHING]);
     assert_eq!(fitting.cost(), budget);
@@ -264,4 +259,39 @@ fn a_leaving_voice_counts_beside_a_note_in_unison() {
         .with_notes(&note);
     let expected = cycles([voice.start(), voice.start(), voice.running()]);
     assert_eq!(plan(&[track], Cycles::new(1_000_000)).cost(), expected);
+}
+
+#[test]
+fn only_hits_that_give_way_count_in_the_ring_down() {
+    let cost = VoiceKind::Snare.cost();
+    let voice = |note| {
+        Some(VoiceLoad::new(
+            4000,
+            number(note),
+            cost.running(),
+            VoiceState::Held,
+        ))
+    };
+    let voices = [voice(0), voice(1), voice(2), voice(3)];
+    let same = [0, 1, 2, 3].map(|note| new_note(0, note, cost));
+    let other = [4, 5].map(|note| new_note(0, note, cost));
+    let kit = TrackLoad::new(Sharing::Hits, NO_CYCLES);
+    let full = kit.with_voices(voices);
+    let two = kit.with_voices([voices[0], voices[1], None, None]);
+    for (kit, starts, ends) in [
+        (full.with_notes(&same), 4, 4),
+        (full.with_notes(&same).with_chokes(), 4, 7),
+        (full.with_notes(&other), 2, 2),
+        (two.with_notes(&other), 2, 0),
+        (two.with_notes(&other).with_chokes(), 2, 3),
+    ] {
+        let hits = [cost.running(); 4];
+        let starts = vec![cost.start().minus(cost.running()); starts];
+        let mut of_ends = vec![KIT_RING_DOWN_FURTHER; ends];
+        if let Some(first) = of_ends.first_mut() {
+            *first = KIT_RING_DOWN_FIRST;
+        }
+        let expected = cycles(hits.into_iter().chain(starts).chain(of_ends));
+        assert_eq!(plan(&[kit], Cycles::new(1_000_000)).cost(), expected);
+    }
 }

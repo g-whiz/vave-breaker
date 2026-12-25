@@ -165,14 +165,20 @@ fn a_block_that_takes_exactly_the_limit_is_not_late() {
 }
 
 #[test]
-fn a_block_is_calm_up_to_five_percent_above_its_plan() {
-    let planned = Cycles::new(300_000).minus(RESERVE);
-    for (spent, below) in [(315_000, Pressure::Two), (315_001, Pressure::Three)] {
+fn a_long_block_is_calm_only_if_its_plan_exceeds_the_budget_of_the_level() {
+    let of_level = budget().cycles(Pressure::Three);
+    let above = of_level.plus(Cycles::new(1));
+    for (spent, planned, after) in [
+        (LIMIT, above, Pressure::Two),
+        (LIMIT, of_level, Pressure::Three),
+        (LIMIT / 100 * 75, of_level, Pressure::Two),
+        (LIMIT / 100 * 76, of_level, Pressure::Three),
+    ] {
         let mut state = at_level(Pressure::Three);
         for _ in 0..SECOND {
             state.finish_block(Cycles::new(spent), planned, budget());
         }
-        assert_eq!(state.pressure(), below, "{spent}");
+        assert_eq!(state.pressure(), after, "{spent} {planned:?}");
     }
 }
 
@@ -240,7 +246,7 @@ impl Song {
 
 /// Three late blocks at the start raise the pressure to its highest level. Two notes in every
 /// half second then exceed the threshold of that level, because the last note of each track
-/// always starts.
+/// always starts. Real blocks take up to 6% more than their plan.
 #[test]
 fn a_song_whose_last_notes_exceed_the_budget_leaves_the_highest_level() {
     let synthesizer = INSERTS_AND_CHANNEL.plus(SYNTHESIZER_MODULATION);
@@ -257,7 +263,10 @@ fn a_song_whose_last_notes_exceed_the_budget_leaves_the_highest_level() {
             [sampler, synthesizer],
         ),
     ];
-    for (kinds, costs, fixed) in songs {
+    let songs = songs
+        .into_iter()
+        .flat_map(|song| [100, 106].map(|percent| (song, percent)));
+    for ((kinds, costs, fixed), percent) in songs {
         let mut random = Random::new(5);
         let mut song = Song::new(kinds, costs, fixed);
         let mut state = PressureState::new();
@@ -270,23 +279,27 @@ fn a_song_whose_last_notes_exceed_the_budget_leaves_the_highest_level() {
             let spent = if is_late {
                 LIMIT + 1
             } else {
-                played.spent + RESERVE.number()
+                played.spent / 100 * percent + RESERVE.number()
             };
             state.finish_block(Cycles::new(spent), Cycles::new(played.planned), budget());
             highest = highest.max(state.pressure());
             silent += u32::from(song.instruments.iter().any(|track| track.sounding() == 0));
             if block > 4 * SECOND {
-                assert_eq!(state.pressure(), Pressure::Zero, "{kinds:?} at {block}");
+                assert_eq!(
+                    state.pressure(),
+                    Pressure::Zero,
+                    "{kinds:?} {percent}% at {block}"
+                );
             }
         }
         assert_eq!(highest, Pressure::Three);
-        assert!(silent < 3 * SECOND, "{kinds:?}: {silent} blocks");
+        assert!(silent < 3 * SECOND, "{kinds:?} {percent}%: {silent} blocks");
     }
 }
 
-/// The costs lie up to 3% above or below their estimates.
+/// The costs lie up to 3% below or 9% above their estimates.
 #[test]
-fn a_song_whose_costs_are_right_leaves_every_level() {
+fn a_song_leaves_every_level_if_its_costs_are_nearly_right() {
     let mut random = Random::new(21);
     let (mut checked, mut above_threshold, mut cuts) = (0, 0, 0);
     for _ in 0..600 {
@@ -297,14 +310,14 @@ fn a_song_whose_costs_are_right_leaves_every_level() {
             Kind::Chops => VoiceKind::ReplacingChop,
         });
         let fixed = kinds.map(|_| Cycles::new(20_000 + random.below(100_000)));
-        let error = 970 + random.below(61);
+        let error = 970 + random.below(121);
         let interval = 1 + random.below(300);
         let level = LEVELS[random.below(4) as usize];
         let mut song = Song::new(kinds, costs, fixed);
         let mut state = at_level(level);
         let mut is_within_limit = true;
         let mut exceeds_level = false;
-        for block in 0..3 * SECOND {
+        for block in 0..4 * SECOND {
             if random.below(40) == 0 {
                 song.instruments[0].release_oldest();
                 song.instruments[1].end_released();
@@ -315,7 +328,7 @@ fn a_song_whose_costs_are_right_leaves_every_level() {
             });
             let pressure = state.pressure();
             let played = song.play(counts, budget().cycles(pressure), &mut random);
-            let spent = (played.spent + RESERVE.number()) / 1000 * error;
+            let spent = played.spent / 1000 * error + RESERVE.number();
             is_within_limit &= spent <= LIMIT;
             exceeds_level |= spent / 100 > LIMIT / 10_000 * (105 - 10 * pressure as u32);
             cuts += u32::from(played.is_cut);

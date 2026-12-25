@@ -2,7 +2,10 @@ use vave_dsp::TICK_FRAMES;
 use vave_engine::{
     overload::{
         Cycles, NewNote, Sharing, TrackLoad, TrackPlan, VoiceLoad, VoiceState,
-        costs::{RING_DOWN_FIRST, RING_DOWN_FURTHER, RING_DOWN_LATER, VoiceCost},
+        costs::{
+            KIT_RING_DOWN_FIRST, KIT_RING_DOWN_FURTHER, RING_DOWN_FIRST, RING_DOWN_FURTHER,
+            RING_DOWN_LATER, VoiceCost,
+        },
         plan,
     },
     voices::{Placement, Previous, Voices},
@@ -161,14 +164,17 @@ impl Instrument {
                 VoiceLoad::new(age, number, sounding.cost.running(), state)
             });
         }
-        if self.ring_down_blocks > 0 {
-            let track = TrackLoad::new(sharing, fixed.plus(RING_DOWN_LATER)).with_ring_down();
-            track.with_voices(loads).with_notes(notes)
+        let track = if self.ring_down_blocks > 0 {
+            TrackLoad::new(sharing, fixed.plus(RING_DOWN_LATER)).with_ring_down()
         } else {
             TrackLoad::new(sharing, fixed)
-                .with_voices(loads)
-                .with_notes(notes)
-        }
+        };
+        let track = if self.has_chokes {
+            track.with_chokes()
+        } else {
+            track
+        };
+        track.with_voices(loads).with_notes(notes)
     }
 
     /// Plays what the plan leaves, and returns what the voices and the ring-down cost.
@@ -234,12 +240,16 @@ impl Instrument {
         }
         if ring_downs > 0 {
             self.ring_down_blocks = RING_DOWN_BLOCKS;
-            let first = if had_ring_down {
-                RING_DOWN_FIRST.minus(RING_DOWN_LATER)
-            } else {
-                RING_DOWN_FIRST
+            let (first, further) = match self.kind {
+                Kind::Kit => (KIT_RING_DOWN_FIRST, KIT_RING_DOWN_FURTHER),
+                Kind::Notes | Kind::Unison | Kind::Chops => (RING_DOWN_FIRST, RING_DOWN_FURTHER),
             };
-            let further = u32::try_from(ring_downs - 1).unwrap() * RING_DOWN_FURTHER.number();
+            let first = if had_ring_down {
+                first.minus(RING_DOWN_LATER)
+            } else {
+                first
+            };
+            let further = u32::try_from(ring_downs - 1).unwrap() * further.number();
             cost += first.number() + further;
         }
         cost

@@ -5,7 +5,9 @@ use vave_engine::{
     Recording, SampleFormat,
     overload::{
         Cycles, NewNote, Sharing, TrackLoad, TrackPlan, VoiceLoad, VoiceState,
-        costs::{RING_DOWN_FIRST, RING_DOWN_FURTHER, RING_DOWN_LATER, VoiceCost, VoiceKind},
+        costs::{
+            KIT_RING_DOWN_FIRST, KIT_RING_DOWN_FURTHER, RING_DOWN_LATER, VoiceCost, VoiceKind,
+        },
         plan,
     },
     voices::{Placement, Previous},
@@ -41,7 +43,7 @@ impl Song<'_> {
         self.kinds[usize::from(number)].cost()
     }
 
-    fn load<'n>(&self, notes: &'n [NewNote]) -> TrackLoad<'n> {
+    fn load<'n>(&self, hits: &[Hit], notes: &'n [NewNote]) -> TrackLoad<'n> {
         let voices = self.stage.kit.sounding_hits().map(|hit| {
             let hit = hit?;
             let cost = hit.kind().cost().running();
@@ -57,7 +59,24 @@ impl Song<'_> {
         } else {
             TrackLoad::new(Sharing::Hits, Cycles::ZERO)
         };
+        let load = if self.can_choke(hits) {
+            load.with_chokes()
+        } else {
+            load
+        };
         load.with_voices(voices).with_notes(notes)
+    }
+
+    /// Returns whether a new hit shares its group with a hit that has another number.
+    fn can_choke(&self, hits: &[Hit]) -> bool {
+        let group = |number: u8| self.groups[usize::from(number)];
+        let new = || hits.iter().map(|hit| hit.number);
+        let old = self.sounding.iter().flatten().map(|(_, number)| *number);
+        let all: Vec<u8> = old.chain(new()).collect();
+        new().any(|number| {
+            let mut others = all.iter().filter(|other| **other != number);
+            group(number) != 0 && others.any(|other| group(*other) == group(number))
+        })
     }
 
     fn end_hits(&mut self, plan: TrackPlan) -> u32 {
@@ -148,13 +167,13 @@ impl Song<'_> {
             let running = sounding.map(|(_, number)| self.cost(*number).running().number());
             cost += running.sum::<u32>() / 4;
         }
-        let mut first = RING_DOWN_FIRST;
+        let mut first = KIT_RING_DOWN_FIRST;
         if had_ring_down {
             cost += RING_DOWN_LATER.number();
             first = first.minus(RING_DOWN_LATER);
         }
         if ends > 0 {
-            cost += first.number() + (ends - 1) * RING_DOWN_FURTHER.number();
+            cost += first.number() + (ends - 1) * KIT_RING_DOWN_FURTHER.number();
         }
         cost
     }
@@ -212,7 +231,7 @@ fn a_kit_with_chokes_never_costs_more_than_its_plan() {
                         NewNote::new(Frame::new(frame).unwrap(), number, song.cost(hit.number))
                     })
                     .collect();
-                let load = song.load(&notes);
+                let load = song.load(&hits, &notes);
                 let budget = Cycles::new(20_000 + random.below(250_000));
                 let plan = plan(&[load], budget);
                 let [of_track] = plan.tracks();

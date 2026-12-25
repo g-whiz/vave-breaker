@@ -1,7 +1,7 @@
 use vave_mod::VOICES;
 use vave_seq::NoteNumber;
 
-use super::{Cycles, NewNote, Sharing, TrackLoad, VoiceLoad, VoiceState, costs::RING_DOWN_FURTHER};
+use super::{Cycles, NewNote, Sharing, TrackLoad, VoiceLoad, VoiceState};
 
 /// Adds up what a track costs with some of its voices and new notes, while all others go.
 ///
@@ -12,6 +12,7 @@ pub(super) struct Tally {
     sharing: Sharing,
     fixed: Cycles,
     first_end: Cycles,
+    further_end: Cycles,
     /// The least that a voice and a note count for. The end of a voice is then never dearer
     /// than the voice, and a voice that a note takes over without a ring-down never dearer
     /// than the note.
@@ -24,6 +25,7 @@ pub(super) struct Tally {
     sounding: u8,
     /// The voices that only fade out.
     leaving: u8,
+    has_chokes: bool,
     counts: Counts,
     /// The sum of the entries. For [`Sharing::Single`], which has no entries, it is what the
     /// voices or the notes cost, and with a new note also what the leaving voices cost.
@@ -74,7 +76,7 @@ const LARGEST_LIMIT: u8 = VOICES as u8;
 impl Tally {
     /// Starts with the voices and notes that all go.
     pub(super) fn new(track: &TrackLoad<'_>) -> Self {
-        let least_voice = track.first_end.max(RING_DOWN_FURTHER);
+        let least_voice = track.least_voice();
         let (mut sounding, mut leaving) = (0, 0);
         let (mut staying, mut largest) = (Cycles::ZERO, Cycles::ZERO);
         for voice in track.voices.iter().flatten() {
@@ -101,6 +103,7 @@ impl Tally {
             sharing: track.sharing,
             fixed: track.fixed,
             first_end: track.first_end,
+            further_end: track.further_end,
             least_voice,
             least_note,
             dearest: [Kept {
@@ -110,6 +113,7 @@ impl Tally {
             limit,
             sounding,
             leaving,
+            has_chokes: track.has_chokes,
             counts,
             sum: Cycles::ZERO,
             starts: Cycles::ZERO,
@@ -234,21 +238,30 @@ impl Tally {
         let ring_downs = match self.sharing {
             Sharing::Hits => match counts.notes {
                 0 => counts.ended,
-                notes => self.sounding.saturating_add(notes - 1),
+                notes => {
+                    let survivors = if self.has_chokes || self.leaving > 0 {
+                        1
+                    } else {
+                        counts.kept
+                    };
+                    self.sounding
+                        .saturating_add(notes)
+                        .saturating_sub(survivors)
+                }
             },
             Sharing::Voices(_) => counts.ended.saturating_sub(counts.notes),
             Sharing::Single => counts.ended,
         };
-        let ends = ends(self.first_end, ring_downs);
+        let ends = ends(self.first_end, self.further_end, ring_downs);
         self.fixed.plus(sum).plus(starts).plus(ends)
     }
 }
 
 /// Returns what a ring-down costs in the block in which it takes the end of this number of
 /// voices.
-pub(super) fn ends(first: Cycles, voices: u8) -> Cycles {
+pub(super) fn ends(first: Cycles, further: Cycles, voices: u8) -> Cycles {
     match voices {
         0 => Cycles::ZERO,
-        count => first.plus(RING_DOWN_FURTHER.times(count - 1)),
+        count => first.plus(further.times(count - 1)),
     }
 }

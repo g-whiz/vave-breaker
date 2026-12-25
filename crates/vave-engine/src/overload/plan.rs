@@ -1,5 +1,5 @@
 use vave_mod::{VOICES, VoiceIndex};
-use vave_seq::{Frame, NOTE_STARTS};
+use vave_seq::{Frame, NOTE_STARTS, NoteNumber};
 
 use super::{
     Cycles, NewNote, Sharing, TrackLoad, VoiceLoad, VoiceState, costs,
@@ -168,13 +168,15 @@ struct Estimate {
 
 /// Returns a quick estimate of what a track costs with everything that it asks for.
 fn most(track: &TrackLoad<'_>) -> Estimate {
-    let least = track.first_end.max(costs::RING_DOWN_FURTHER);
-    let (mut sounding, mut staying) = (0, Cycles::ZERO);
+    let least = track.least_voice();
+    let mut numbers = 0_u32;
+    let (mut sounding, mut staying) = (0_u8, Cycles::ZERO);
     let (mut leaving, mut largest) = (Cycles::ZERO, Cycles::ZERO);
     let mut smallest = Cycles::new(u32::MAX);
     for voice in track.voices.iter().flatten() {
         let cost = voice.cost.max(least);
         sounding += 1;
+        numbers |= bit_of(voice.number);
         largest = largest.max(cost);
         smallest = smallest.min(cost);
         if voice.state == VoiceState::Leaving {
@@ -188,6 +190,7 @@ fn most(track: &TrackLoad<'_>) -> Estimate {
     for note in track.new_notes() {
         let cost = note.cost.running();
         count += 1;
+        numbers |= bit_of(note.number);
         starts = starts.plus(note.cost.of_start());
         dearest = dearest.max(cost);
         smallest = smallest.min(cost.max(largest));
@@ -208,7 +211,13 @@ fn most(track: &TrackLoad<'_>) -> Estimate {
     };
     let sounding_together = match track.sharing {
         Sharing::Hits => {
-            let ends = ends(track.first_end, sounding + (count - 1));
+            let survivors = if track.has_chokes || leaving > Cycles::ZERO {
+                1
+            } else {
+                count_up_to_voices(numbers)
+            };
+            let ended = (sounding + count).saturating_sub(survivors);
+            let ends = ends(track.first_end, track.further_end, ended);
             sum.min(largest.times(ALL_VOICES)).plus(ends)
         }
         Sharing::Voices(limit) => sum.min(largest.times(limit.clamp(1, ALL_VOICES).max(sounding))),
@@ -218,6 +227,22 @@ fn most(track: &TrackLoad<'_>) -> Estimate {
         cost: track.fixed.plus(starts).plus(sounding_together),
         is_exact,
     }
+}
+
+/// Returns a bit for the number of a hit. Different hits can have the same one.
+fn bit_of(number: NoteNumber) -> u32 {
+    1 << (number.number() % 32)
+}
+
+/// Returns how many bits are set, up to the number of voices.
+fn count_up_to_voices(bits: u32) -> u8 {
+    let mut rest = bits;
+    let mut count = 0;
+    while rest != 0 && count < ALL_VOICES {
+        rest &= rest - 1;
+        count += 1;
+    }
+    count
 }
 
 #[expect(clippy::cast_possible_truncation, reason = "a track has few voices")]

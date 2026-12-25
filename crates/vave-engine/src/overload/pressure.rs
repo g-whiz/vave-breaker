@@ -111,11 +111,12 @@ const CALM_BLOCKS: u16 = 345;
 /// second. A block within the limit is calm in either of these cases:
 ///
 /// - It took at most 5% of the limit more than the level allows.
-/// - It took at most 5% more than its plan and the reserve. This covers a plan that exceeds
-///   the budget, because the last new note of each track always starts.
+/// - Its plan exceeds the budget of the level, because the last new note of each track always
+///   starts. The level then has nothing left to take away.
 ///
-/// A song within the limit whose estimates are at most 5% too low therefore comes back to
-/// the level 0.
+/// A song within the limit whose blocks take at most 9% more than their plans therefore comes
+/// back to the level 0, if the reserve is right. If they take more, a song can stay at a
+/// higher level. One that is late at a level and fits at the next goes back and forth.
 ///
 /// # Examples
 ///
@@ -164,7 +165,7 @@ impl PressureState {
     ///
     /// The function is safe to call in the audio path.
     pub fn finish_block(&mut self, spent: Cycles, planned: Cycles, budget: Budget) {
-        let Budget { limit, reserve } = budget;
+        let limit = budget.limit;
         let can_rise = self.pause == 0;
         self.pause = self.pause.saturating_sub(1);
         if spent.number() > limit.number() {
@@ -176,9 +177,8 @@ impl PressureState {
             return;
         }
         let of_level = percent_of(limit, self.pressure.percent() + MARGIN_PERCENT);
-        let of_plan = percent_of(planned.plus(reserve), 100 + MARGIN_PERCENT);
-        let allowed = of_level.max(of_plan);
-        if percent_of(spent, 100) > allowed {
+        let is_level_used_up = planned > budget.cycles(self.pressure);
+        if percent_of(spent, 100) > of_level && !is_level_used_up {
             self.calm = 0;
             return;
         }
@@ -190,8 +190,8 @@ impl PressureState {
     }
 }
 
-/// How much more of the limit than its level allows, or how much more than its plan, a block
-/// may take before the estimates count as wrong, in percent.
+/// How much more of the limit than its level allows a block may take before the estimates
+/// count as wrong, in percent.
 const MARGIN_PERCENT: u32 = 5;
 
 /// Multiplies by a percentage of at most 105. Numbers far above the length of a block count

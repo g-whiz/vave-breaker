@@ -74,10 +74,9 @@ impl NewNote {
 )]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sharing {
-    /// A drum kit. A hit replaces the one with the same number, and one hit gives way if
-    /// too many sound. Each replaced hit ends in the ring-down, and so does one that another
-    /// hit chokes. The plan does not know which hits do that, so it counts the end of every
-    /// hit but the last one in a block with new hits.
+    /// A drum kit, of which all 4 voices may sound. A hit replaces the one with the same
+    /// number, and one hit gives way if too many sound. Each replaced hit ends in the
+    /// ring-down, and so does one that another hit [chokes](TrackLoad::with_chokes).
     Hits,
     /// A synthesizer, of which at most so many voices sound. A new note takes over a voice
     /// that has to go, without a ring-down.
@@ -93,6 +92,8 @@ pub struct TrackLoad<'a> {
     pub(super) sharing: Sharing,
     pub(super) fixed: Cycles,
     pub(super) first_end: Cycles,
+    pub(super) further_end: Cycles,
+    pub(super) has_chokes: bool,
     pub(super) voices: [Option<VoiceLoad>; VOICES],
     pub(super) notes: &'a [NewNote],
 }
@@ -104,10 +105,18 @@ impl<'a> TrackLoad<'a> {
     /// a ring-down from earlier blocks.
     #[must_use]
     pub const fn new(sharing: Sharing, fixed: Cycles) -> Self {
+        let (first_end, further_end) = match sharing {
+            Sharing::Hits => (costs::KIT_RING_DOWN_FIRST, costs::KIT_RING_DOWN_FURTHER),
+            Sharing::Voices(_) | Sharing::Single => {
+                (costs::RING_DOWN_FIRST, costs::RING_DOWN_FURTHER)
+            }
+        };
         Self {
             sharing,
             fixed,
-            first_end: costs::RING_DOWN_FIRST,
+            first_end,
+            further_end,
+            has_chokes: false,
             voices: [None; VOICES],
             notes: &[],
         }
@@ -118,9 +127,26 @@ impl<'a> TrackLoad<'a> {
     #[must_use]
     pub const fn with_ring_down(self) -> Self {
         Self {
-            first_end: costs::RING_DOWN_FIRST.minus(costs::RING_DOWN_LATER),
+            first_end: self.first_end.minus(costs::RING_DOWN_LATER),
             ..self
         }
+    }
+
+    /// Says that a new hit of the block is in the same choke group as another hit that sounds
+    /// or starts, and has another number.
+    ///
+    /// The plan does not know the groups, so it then counts the end of every hit but one.
+    #[must_use]
+    pub const fn with_chokes(self) -> Self {
+        Self {
+            has_chokes: true,
+            ..self
+        }
+    }
+
+    /// Returns the least that a voice counts for, which is what its end costs.
+    pub(super) fn least_voice(&self) -> Cycles {
+        self.first_end.max(self.further_end)
     }
 
     /// Sets the voices that sound, each at the place of its index.

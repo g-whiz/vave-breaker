@@ -363,15 +363,18 @@ fn cost(image: &[u8]) -> Result<String, String> {
 /// Compares the costs with which the engine plans a block with those of the image.
 fn cost_table(image: &[u8]) -> Result<String, String> {
     let costs = measure_cost(image, LIMIT_MS).map_err(|error| error.to_string())?;
-    let figures = compare_cost_table(&costs);
+    let figures = compare_cost_table(&costs.cycles()).map_err(|error| error.to_string())?;
     let mut lines = vec![format!(
-        "cycles of a block in the table of the engine, and by the calibrated estimate\n{:<34} {:>9} {:>9}",
-        "part", "table", "estimate"
+        "cycles of a block in the table of the engine, and by the calibrated estimate\n{:<36} {:>7} {:>8}  {:>18}",
+        "part", "table", "estimate", "allowed"
     )];
     lines.extend(figures.iter().map(ToString::to_string));
     let text = lines.join("\n");
-    let is_right = !figures.is_empty() && figures.iter().all(CostFigure::is_right);
-    if is_right { Ok(text) } else { Err(text) }
+    if figures.iter().all(CostFigure::is_right) {
+        Ok(text)
+    } else {
+        Err(text)
+    }
 }
 
 /// Describes what the functions of the project store take in each of its kernels.
