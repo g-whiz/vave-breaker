@@ -99,9 +99,9 @@ impl Peak {
 
 /// A stereo equalizer with a low shelf, two peaks, and a high shelf.
 ///
-/// The four bands follow one another. Each is a state-variable filter with the
-/// trapezoidal rule, which remembers two values per channel. It stays stable while its
-/// parameters move, however fast. The shelves are as steep as they can be without a bump
+/// The four bands follow one another. Each is a [state-variable filter](crate::filter),
+/// which remembers two values per channel. It stays stable while its parameters move,
+/// however fast. The shelves are as steep as they can be without a bump
 /// in their response.
 ///
 /// # Examples
@@ -193,6 +193,7 @@ impl Eq {
             bands.process(right_states, right, &[AtRest; 4], 0);
         }
         self.recover();
+        self.fall_silent();
     }
 
     /// Filters frames in which the bands move.
@@ -246,10 +247,25 @@ impl Eq {
             self.states = [[State::default(); 4]; 2];
         }
     }
+
+    /// Ends the decay of the bands that nobody can hear any more.
+    #[inline]
+    fn fall_silent(&mut self) {
+        for state in self.states.as_flattened_mut() {
+            if state.band.abs() + state.low.abs() < SILENT {
+                *state = State::default();
+            }
+        }
+    }
 }
 
 /// The number of frames that share the coefficients of the states while the bands change.
 const GROUP: u16 = 16;
+const GROUP_LENGTH: f32 = GROUP as f32;
+
+/// The states below which a band falls silent, 400 dB below full scale. A decay would
+/// otherwise reach the subnormal numbers, with which many processors are slow.
+const SILENT: f32 = 1e-20;
 
 /// The change of the output of a filter within a group.
 trait Motion {
@@ -294,8 +310,8 @@ impl Motion for Steps {
     #[inline]
     fn start(&self, end: Shares) -> Shares {
         Shares {
-            band: end.band - 15.0 * self.0.band,
-            side: end.side - 15.0 * self.0.side,
+            band: end.band - (GROUP_LENGTH - 1.0) * self.0.band,
+            side: end.side - (GROUP_LENGTH - 1.0) * self.0.side,
         }
     }
 
@@ -496,7 +512,7 @@ impl<S: Side> Filter<S> {
     /// its factor.
     #[inline]
     fn steps_from(&self, last: &Self) -> Steps {
-        const SHARE: f32 = 0.0625;
+        const SHARE: f32 = 1.0 / GROUP_LENGTH;
         let band = last.shares.band * last.angle * self.inverse;
         Steps(Shares {
             band: SHARE * (self.shares.band - band),

@@ -196,7 +196,8 @@ fn a_ramp_ends_on_the_new_response() {
 }
 
 /// Jumps between -18 and 18 dB every 512 frames, which a change of the
-/// coefficients at once would turn into clicks of -28.7 dB.
+/// coefficients at once would turn into clicks of -28.7 dB. Coefficients for groups of
+/// 16 frames give -34.0 dB.
 #[test]
 #[expect(clippy::cast_possible_truncation, reason = "the kernel takes f32")]
 fn a_jump_of_the_gain_sets_in_without_a_click() {
@@ -214,7 +215,7 @@ fn a_jump_of_the_gain_sets_in_without_a_click() {
     }
     let clicks = 10.0 * Spectrum::new(&output).power(5000.0..22_000.0, &[]).log10();
     println!("the clicks have {clicks:.1} dB");
-    assert!(clicks < -33.0, "the clicks have {clicks} dB");
+    assert!(clicks < -33.9, "the clicks have {clicks} dB");
 }
 
 /// Sends one impulse after silence, at each frame of the first group after a change of the
@@ -402,24 +403,81 @@ fn an_equalizer_falls_silent_under_every_periodic_movement() {
 #[test]
 fn an_equalizer_starts_again_after_a_sample_that_is_not_finite() {
     let bands = [[500.0, 12.0, 1.0]; 4];
-    for (place, bad) in [(0, f32::NAN), (31, f32::INFINITY), (31, f32::NAN)] {
-        for is_left in [true, false] {
-            let mut kernel = eq(bands);
-            let (mut hit, mut other) = ([0.5; TICK], [0.5; TICK]);
-            hit[place] = bad;
-            if is_left {
-                kernel.process(&mut hit, &mut other);
-            } else {
-                kernel.process(&mut other, &mut hit);
+    for first in [bands, [[2000.0, -6.0, 2.0]; 4]] {
+        for (place, bad) in [(0, f32::NAN), (31, f32::INFINITY), (31, f32::NAN)] {
+            for is_left in [true, false] {
+                let mut kernel = eq(first);
+                set(&mut kernel, bands);
+                let (mut hit, mut other) = ([0.5; TICK], [0.5; TICK]);
+                hit[place] = bad;
+                if is_left {
+                    kernel.process(&mut hit, &mut other);
+                } else {
+                    kernel.process(&mut other, &mut hit);
+                }
+                let mut fresh = eq(bands);
+                let [mut output, mut expected] = [[[0.5; TICK]; 2]; 2];
+                for (kernel, [left, right]) in
+                    [(&mut kernel, &mut output), (&mut fresh, &mut expected)]
+                {
+                    kernel.process(left, right);
+                }
+                assert_eq!(output, expected);
             }
-            let mut fresh = eq(bands);
-            let [mut output, mut expected] = [[[0.5; TICK]; 2]; 2];
-            for (kernel, [left, right]) in [(&mut kernel, &mut output), (&mut fresh, &mut expected)]
-            {
-                kernel.process(left, right);
-            }
-            assert_eq!(output, expected);
         }
+    }
+}
+
+/// A band of 40 Hz rings longest. A PC computes subnormal numbers slowly.
+#[test]
+fn an_equalizer_falls_silent_without_subnormal_numbers() {
+    let mut random = Random::new(0x51e7);
+    for bands in [
+        [[40.0, 18.0, 1.0], [40.0, 18.0, 4.0], FLAT, FLAT],
+        [[16_000.0, 18.0, 1.0], [40.0, -18.0, 4.0], FLAT, FLAT],
+        [[40.0, 18.0, 1.0]; 4],
+    ] {
+        let mut kernel = eq(bands);
+        let (mut left, mut right) = ([0.0; 4096], [0.0; 4096]);
+        random.fill(&mut left);
+        random.fill(&mut right);
+        kernel.process(&mut left, &mut right);
+        assert_falls_to(0.0, 20, |left, right| {
+            kernel.process(left, right);
+            for sample in left.iter().chain(&*right) {
+                assert!(!sample.is_subnormal(), "{sample:e}");
+            }
+        });
+    }
+}
+
+#[test]
+fn a_ramp_of_the_bands_gives_the_same_result_for_any_split() {
+    let mut random = Random::new(0x3417);
+    let mut kernels = [eq([FLAT; 4]), eq([FLAT; 4])];
+    for pieces in [
+        [5, 7, 11, 9],
+        [2, 15, 3, 12],
+        [16, 13, 1, 2],
+        [10, 6, 14, 2],
+    ] {
+        let bands = random_bands(&mut random);
+        let [mut left, mut right] = [[0.0; TICK]; 2];
+        random.fill(&mut left);
+        random.fill(&mut right);
+        let (mut split_left, mut split_right) = (left, right);
+        let [whole, split] = &mut kernels;
+        set(whole, bands);
+        whole.process(&mut left, &mut right);
+        set(split, bands);
+        let mut start = 0;
+        for frames in pieces {
+            let piece = start..start + frames;
+            split.process(&mut split_left[piece.clone()], &mut split_right[piece]);
+            start += frames;
+        }
+        assert_eq!(start, TICK);
+        assert_eq!([split_left, split_right], [left, right], "{pieces:?}");
     }
 }
 
