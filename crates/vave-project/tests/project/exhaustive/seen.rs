@@ -12,23 +12,23 @@ use super::state::{Part, State};
 
 pub(super) struct Seen {
     /// The states, each with the one before it.
-    pub(super) shards: Vec<Mutex<HashMap<u128, u128, Mixer>>>,
+    pub(super) shards: Vec<Mutex<HashMap<u128, u128, BuildKeyHasher>>>,
 }
 
 #[derive(Clone, Copy, Default)]
-pub(super) struct Mixer;
+pub(super) struct BuildKeyHasher;
 
-impl BuildHasher for Mixer {
-    type Hasher = MixerState;
+impl BuildHasher for BuildKeyHasher {
+    type Hasher = KeyHasher;
 
-    fn build_hasher(&self) -> MixerState {
-        MixerState(0)
+    fn build_hasher(&self) -> KeyHasher {
+        KeyHasher(0)
     }
 }
 
-pub(super) struct MixerState(u64);
+pub(super) struct KeyHasher(u64);
 
-impl Hasher for MixerState {
+impl Hasher for KeyHasher {
     fn finish(&self) -> u64 {
         self.0
     }
@@ -61,7 +61,7 @@ impl Seen {
     }
 
     pub(super) fn add(&self, key: u128, before: u128) -> bool {
-        let shard = usize::try_from(Mixer.hash_one(key) % 251).unwrap();
+        let shard = usize::try_from(BuildKeyHasher.hash_one(key) % 251).unwrap();
         let mut shard = self.shards[shard].lock().unwrap();
         let entry = shard.entry(key);
         let is_new = matches!(entry, Entry::Vacant(_));
@@ -70,7 +70,7 @@ impl Seen {
     }
 
     pub(super) fn before(&self, key: u128) -> u128 {
-        let shard = usize::try_from(Mixer.hash_one(key) % 251).unwrap();
+        let shard = usize::try_from(BuildKeyHasher.hash_one(key) % 251).unwrap();
         self.shards[shard].lock().unwrap()[&key]
     }
 

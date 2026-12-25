@@ -7,7 +7,7 @@ use vave_seq::MELODIC_EFFECTS;
 const PERCENT: Curve = Curve::Linear { min: 0.0, max: 1.0 };
 const SHAPES: Curve = Curve::Choices(&["Sine", "Triangle", "Saw", "Square", "Noise"]);
 
-/// Describes `N` parameters with numbers from `FIRST` on, `STEP` apart. Every
+/// Describes `N` parameters with numbers from 0 on, `STEP` apart. Every
 /// fourth one is a list, and the last one of eight is fixed.
 const fn parameters<const N: usize, const STEP: u8>() -> [Descriptor; N] {
     let mut table = [Descriptor::new(0, "Value", Unit::Percent, PERCENT, Norm::HALF); N];
