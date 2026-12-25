@@ -868,7 +868,7 @@ Most tests use a catalogue of their own with small and full modules, and a simul
 - Names: 0 and 12 characters and each allowed character survive a save. A name with 13 characters, a character outside `0x20` to `0x7E`, a space at an end, or a byte after its end is refused, also in a header with a correct CRC.
 - List: each state of Section 7.8 comes from a named content of the flash. For random content, `check` and `load` give the same result.
 - Work of the encoder: a part of the body is encoded from the piece in which the last part starts, or from its own when the parts do not overlap, and never from an earlier one.
-- Changes: documentation tests with `compile_fail` show that an edit and a look at the store during a save do not compile. A second save without a change writes nothing, the first one after a scan always writes, and a new name alone is a change.
+- Changes: documentation tests with `compile_fail` show that an edit and a look at the store during a save do not compile. A second save without a change writes nothing, also when a write of another project has ended without room or without a number in between. The first save after a scan always writes, and a new name alone is a change.
 - Versions: a header with version 2 and a correct CRC gives `NewerVersion`, and saves of the other projects never use its place.
 - Lists: a choice keeps its entry when the list gets longer.
 

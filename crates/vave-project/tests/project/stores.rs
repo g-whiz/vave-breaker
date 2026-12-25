@@ -2,9 +2,9 @@ use core::cell::Cell;
 
 use vave_mod::{InsertIndex, Interpolation, LaneIndex, ModuleDescriptor, ModuleKind, Patch, Place};
 use vave_project::{
-    FlashError, FlashPlace, LoadFault, PAGE_BYTES, PLACE_BYTES, PLACES, PROJECTS, PageIndex,
-    Progress, Project, ProjectFlash, ProjectName, SaveError, SaveStart, SectorIndex, SlotContent,
-    Store,
+    DeleteError, FlashError, FlashPlace, LoadFault, PAGE_BYTES, PLACE_BYTES, PLACES, PROJECTS,
+    PageIndex, Progress, Project, ProjectFlash, ProjectName, SaveError, SaveStart, SectorIndex,
+    SlotContent, Store,
 };
 
 use vave_seq::{Edit, LaneSettings, PhantomStep};
@@ -230,6 +230,55 @@ fn a_refused_save_does_not_make_the_store_forget_its_last_write() {
         unit.save(0, &project).unwrap_err();
     }
     let writes = unit.writes();
+    unit.save(0, &named("A")).unwrap();
+    assert_eq!(unit.writes(), writes);
+}
+
+/// Fills every place but one: three projects, and a newer copy of the second one that is
+/// damaged. A write in the first slot takes the last place.
+fn with_one_place_left() -> Unit {
+    let mut unit = Unit::new(1);
+    for (number, name) in [(1, "B"), (2, "Old C"), (3, "D"), (2, "New C")] {
+        unit.save(number, &named(name)).unwrap();
+    }
+    unit.flip(3, 512);
+    unit
+}
+
+#[test]
+fn a_save_without_room_does_not_make_the_store_forget_its_last_write() {
+    let mut unit = with_one_place_left();
+    unit.save(0, &named("A")).unwrap();
+    let writes = unit.writes();
+    let error = unit.save(1, &named("New B")).unwrap_err();
+    assert!(matches!(error, SaveError::DamagedCopy(_)), "{error}");
+    let error = unit.delete(1).unwrap_err();
+    assert!(matches!(error, DeleteError::DamagedCopy(_)), "{error}");
+    unit.save(0, &named("A")).unwrap();
+    assert_eq!(unit.writes(), writes);
+}
+
+#[test]
+fn a_save_without_room_does_not_make_the_store_forget_its_last_deletion() {
+    let mut unit = with_one_place_left();
+    unit.delete(0).unwrap();
+    let writes = unit.writes();
+    let error = unit.save(1, &named("New B")).unwrap_err();
+    assert!(matches!(error, SaveError::DamagedCopy(_)), "{error}");
+    unit.delete(0).unwrap();
+    assert_eq!(unit.writes(), writes);
+}
+
+#[test]
+fn a_save_without_a_number_left_does_not_make_the_store_forget_its_last_write() {
+    let mut unit = Unit::new(1);
+    let mut image = Image::of(&Project::new());
+    (image.slot, image.sequence) = (1, u32::MAX);
+    unit.set_place(0, image.bytes());
+    unit.save(0, &named("A")).unwrap();
+    let writes = unit.writes();
+    let error = unit.save(1, &named("B")).unwrap_err();
+    assert_eq!(error, SaveError::SequenceExhausted);
     unit.save(0, &named("A")).unwrap();
     assert_eq!(unit.writes(), writes);
 }

@@ -153,8 +153,7 @@ pub struct Store<F> {
     left_over: [Option<(ProjectSlot, u32)>; PLACES],
     /// Whether no place without a valid header can hold one that comes back.
     pub(crate) is_clean: bool,
-    /// The place that the store has written to the end, until the next write
-    /// begins.
+    /// The place that the store has written to the end, until the next erase begins.
     pub(crate) finished: Option<FlashPlace>,
 }
 

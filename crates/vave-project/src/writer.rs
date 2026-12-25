@@ -328,9 +328,6 @@ impl<F: ProjectFlash> Writer<'_, F> {
         if let Stage::Ended(result) = self.stage {
             return result.map(|()| Progress::Done);
         }
-        if !matches!(self.stage, Stage::Check) {
-            self.store.finished = None;
-        }
         match self.advance(check) {
             Ok(Stage::Ended(result)) => {
                 self.stage = Stage::Ended(result);
@@ -479,7 +476,11 @@ impl<F: ProjectFlash> Writer<'_, F> {
     /// The erase follows whether or not the zeros succeed, and no other step comes in
     /// between. A write that is dropped there would leave the old header if the zeros do
     /// not hold.
+    ///
+    /// No write comes before the first call, so the store forgets its last write here. One
+    /// that ends earlier has changed nothing, and the last one still counts.
     fn erase_first(&mut self, place: FlashPlace, mut next: Next) -> Stage {
+        self.store.finished = None;
         self.store.begin_erase(place);
         let _is_written = self
             .store
