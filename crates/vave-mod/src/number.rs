@@ -145,8 +145,8 @@ macro_rules! index {
             /// # Errors
             ///
             /// Returns [`RangeError`] when a track has no such item.
-            pub fn new(index: $number) -> Result<Self, RangeError> {
-                if usize::from(index) < $count {
+            pub const fn new(index: $number) -> Result<Self, RangeError> {
+                if (index as usize) < $count {
                     Ok(Self(index))
                 } else {
                     Err(RangeError)

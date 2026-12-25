@@ -153,7 +153,7 @@ The tone image writes no marker, because it plays for as long as it runs. The ti
 
 The images have one stack for the main code and one for the interrupts directly below it (Section 7.1 of `docs/design/architecture.md`). They replace the two stacks of 8 KiB that the linker script of `fm1` sets [BSP-LD]. If the main code needs more than its stack, the next interrupt overwrites the variables of the function that runs. This gives wrong results without a fault, and only if an interrupt comes at the wrong moment, so an unrelated change to the code can hide or show it. A comparison of results is therefore no reliable test for it.
 
-The linker script of `fm1` gives an image at most 585,440 bytes, or 884,448 bytes of the application area if the image sets the symbol `__fm1_assets_xip_end` [BSP-LD]. Only `vave-dsp-check` sets it. It holds every kernel, needs more than the first limit since the sound engine is built at `opt-level = 3`, and never leaves the emulator. The firmware images keep the first limit.
+The linker script of `fm1` gives an image at most 585,440 bytes, or 884,448 bytes of the application area if the image sets the symbol `__fm1_assets_xip_end` [BSP-LD]. Only `vave-dsp-check` sets it. It holds every kernel, needs more than the first limit since the sound engine is built at `opt-level = 3`, and never leaves the emulator. Its file has 780,660 bytes with the kernels of the whole engine. The firmware images keep the first limit.
 
 The runner accepts an image that keeps the stack pointers it found at power-on, or one whose stacks lie where `crates/vave-firmware/stacks.ld` puts them. It rejects every other place, because it cannot tell which bytes to check there. It checks the stacks in two ways:
 

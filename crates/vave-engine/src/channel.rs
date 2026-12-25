@@ -56,6 +56,18 @@ pub struct Channel {
 }
 
 impl Channel {
+    /// The channel of a track without a patch, which is silent.
+    pub(crate) const EMPTY: Self = Self {
+        table: ParameterTable::EMPTY,
+        gain: None,
+    };
+
+    /// Finds the parameters again after the module of the channel has changed. The gains move
+    /// on from where they are.
+    pub(crate) fn follow(&mut self, patch: &Patch) {
+        self.table = ParameterTable::new(patch, Place::Channel);
+    }
+
     /// Creates the channel of a track whose patch holds [`CHANNEL`] in [`Place::Channel`].
     ///
     /// Without that module, the track is silent.

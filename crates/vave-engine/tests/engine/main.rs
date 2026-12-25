@@ -9,6 +9,8 @@ mod clicks;
 #[cfg(test)]
 mod context;
 #[cfg(test)]
+mod engines;
+#[cfg(test)]
 mod inserts;
 #[cfg(test)]
 mod instruments;
@@ -35,11 +37,15 @@ mod sampler;
 #[cfg(test)]
 mod sequences;
 #[cfg(test)]
+mod song;
+#[cfg(test)]
 mod synthesizer;
 #[cfg(test)]
 mod tables;
 #[cfg(test)]
 mod tails;
+#[cfg(test)]
+mod tracks;
 #[cfg(test)]
 mod voices;
 #[cfg(test)]

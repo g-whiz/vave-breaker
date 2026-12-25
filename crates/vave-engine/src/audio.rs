@@ -120,7 +120,8 @@ impl TrackAudio {
     }
 }
 
-/// Returns the largest absolute value, or one that is not finite if any sample is not.
+/// Returns the largest absolute value, or one that is not finite if any sample is not. A value
+/// below the smallest normal number counts as 0.
 ///
 /// The bits of absolute values have the order of the values, and those of infinity and of a
 /// value that is not a number come last.
@@ -135,5 +136,10 @@ fn peak(samples: &[f32]) -> f32 {
     for sample in rest {
         largest = largest.max(size(*sample));
     }
-    f32::from_bits(largest)
+    let largest = f32::from_bits(largest);
+    if largest < f32::MIN_POSITIVE {
+        0.0
+    } else {
+        largest
+    }
 }
