@@ -42,7 +42,7 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 
 ## 3. Owner Decisions
 
-The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-32, and OD-43, which date from 2026-12-23, OD-66 to OD-83, OD-90 to OD-95, OD-104 to OD-119, and the present forms of OD-6, OD-18, OD-48, OD-59, and OD-60, which date from 2026-12-24, and OD-130 to OD-137, which date from 2026-12-25.
+The owner made these decisions on 2026-12-22, unless this paragraph gives another date. OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-32, and OD-43 date from 2026-12-23. OD-66 to OD-83, OD-90 to OD-95, OD-104 to OD-119, and the present forms of OD-6, OD-18, OD-48, OD-59, and OD-60 date from 2026-12-24. OD-130 to OD-142 and the present form of OD-11 date from 2026-12-25.
 
 | Decision | Subject | Content |
 | --- | --- | --- |
@@ -56,7 +56,7 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the pres
 | OD-8 | Filters | Clean multimode first, then acid or dirty, then comb, formant, and phaser. A ladder filter was not chosen. |
 | OD-9 | Mixing | A mixer, and a master chain with EQ, compressor, and limiter. A sidechain for the compressor and the gate is nice to have. |
 | OD-10 | Sampler | Streams compressed breaks from flash, with 2 voices that crossfade |
-| OD-11 | Tempo of breaks | Chops that keep their pitch, or a record-style speed change. Time-stretch is a later experiment. |
+| OD-11 | Tempo of breaks | Chops that keep their pitch, or a record-style speed change. An Akai-style time-stretch is planned as a third way (OD-141). A time-stretch with the FFT unit stays a later experiment (PROP-11). |
 | OD-12 | Drum kit | 8 configurable hits, with sampled transients and synthesized tones. OD-63 adds noise. |
 | OD-13 | Synthesizer | Virtual analogue first, then FM, then wavetable. OD-57 adds a fourth engine. |
 | OD-14 | Modulation | A fixed number of modulator slots per track. Each slot can drive any parameter of that track. |
@@ -159,6 +159,11 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the pres
 | OD-135 | Cymbal of the 808 | The owner accepted its sound in the drum kit: "808 cymbal is bang-on." |
 | OD-136 | Playing without a computer | The build with sound can be unplugged from the computer and played: "I want it to be possible for the version with sound to simply be unplugged and played with." It therefore has no keep-alive timer. |
 | OD-137 | Recordings on the page | The published page may hold the real recordings of the breaks: "Real recordings may go [...] on the public page." These are the breaks of the firmware (OD-65), in the interface that can be played from the phone. |
+| OD-138 | Screens of the synthesizer and the drum kit | The owner welcomed the direction of the sketches, with one exception: "The screens look pretty good, except for high hat body. It is not clear what the screen is showing". This decides no detail of the other screens. |
+| OD-139 | First page of a hi-hat | Two pictures side by side. The left one is the wave that dies away, above knob 1 for the bite and knob 2 for the decay. The right one is a filter curve, above knob 3 for the tone, which moves the peak, and knob 4 for the low cut, which moves the edge. What the low cut removes turns grey. The owner chose this from two new versions: "B looks good". |
+| OD-140 | Choosing a synthesizer engine | Provisional. The owner said about the way described here: "That way of choosing sounds like a decent start. I will come back to it later". Turning ALGORITHM on the first screen of a synthesizer track opens a picker with four pictures, one for each engine of OD-57. SEL confirms, and HOME cancels. The settings that the engines share stay, such as the envelope of the loudness and the glide. The settings of the new engine start with a good basic sound. Undo should bring the old engine back. A preset brings its engine with it. |
+| OD-141 | Akai-style time-stretch | "Definitely add akai style stretching to the plan". The owner answered an agent's offer: the sampler cuts a break into short pieces and repeats or skips them, so the tempo changes and the pitch stays. The offer described the sound as metallic and grainy, as known from jungle, and made the stretch a third choice of the sampler's parameter `Speed`. Section 4.2.6 of `docs/design/engine.md` lists what its design has to settle. |
+| OD-142 | Android app | The owner asked: "could we feasibly make an android companion app with similar function to the web app. And with the ability to record live sessions to phone storage?" An agent proposed to build the web tool first, then to make the app from it, and to add the recording once the firmware has stereo USB audio. Asked whether to add it to the plan that way, the owner answered: "Sure". Section 6 of `docs/design/roadmap.md` describes the app. |
 
 The owner was also offered four as the number of connections, inserts, and drum hits, and did not choose it. The 32 connections (OD-43), 3 inserts (OD-6), and 8 configurable hits (OD-12) therefore stay. On 2026-12-24, the owner asked to consider a fourth insert if computing power is left (Section 6 of `docs/design/roadmap.md`).
 
@@ -195,7 +200,7 @@ For OD-94, the owner compared three ways to end a stolen synthesizer voice on 20
 
 They said: "1: take 3 clicks / 2: 3 clicks / 3: maybe 2 clicks. Not super clear / 4: no clicks, last take sounds louder". An agent reads the answers for files 2 and 3 as takes 3 and 2. The takes that click are then the hard cut each time, and the owner named no fault of the ring-down. The louder take of file 4 is the fade. Its peak is 0.15 dB higher, and its mean level is the same (measured). The owner judged the sound and did not choose a method. Section 10.1 of `docs/design/engine.md` gives the choice of this project.
 
-`docs/design/interface.md` describes the screens, controls, and look of OD-66 to OD-83, OD-104 to OD-114, OD-116, OD-119, OD-130 to OD-134, and OD-137 and the question of OD-59, and holds the proposals and open questions for the rest of the interface. `docs/design/project-format.md` proposes the details of OD-58 to OD-61. `docs/design/sequencer.md` proposes the details of OD-40 and OD-41 in its Section 4, and those of OD-45 in its Section 8. PROP-18 proposes what happens to a fifth hit (OD-50) and how the replaced hit ends (OD-62). Sections 4.3 and 7.2 of `docs/design/engine.md` propose the details of OD-63, such as the seed and the level of the noise, the choke groups, and all ranges and defaults.
+`docs/design/interface.md` describes the screens, controls, and look of OD-66 to OD-83, OD-104 to OD-114, OD-116, OD-119, OD-130 to OD-134, and OD-137 to OD-140 and the question of OD-59, and holds the proposals and open questions for the rest of the interface. `docs/design/project-format.md` proposes the details of OD-58 to OD-61. `docs/design/sequencer.md` proposes the details of OD-40 and OD-41 in its Section 4, and those of OD-45 in its Section 8. PROP-18 proposes what happens to a fifth hit (OD-50) and how the replaced hit ends (OD-62). Sections 4.3 and 7.2 of `docs/design/engine.md` propose the details of OD-63, such as the seed and the level of the noise, the choke groups, and all ranges and defaults.
 
 OD-117 replaces the rule that the lowest note of a chord stays on a sound with one voice, so the engine has to change. If a sound has several voices but fewer than the notes of a chord, the same rule could choose the notes (proposal).
 
@@ -244,7 +249,7 @@ Portable crates use `no_std` and allocate nothing. They take buffers and tables 
 | PROP-8 | Codec | Breaks in 3 bits (OD-64), in blocks of 192 bytes with the step sizes of IMA ADPCM and with distances and index changes of their own. Drum hits in 4-bit IMA ADPCM, in blocks of 256 bytes (Section 4.2.1 of `docs/design/engine.md`). | Listening test of drum hits in 3 bits |
 | PROP-9 | Rate of the samples | 21.82 kHz for the breaks of OD-65, so that they fit in 176 KiB. 22.05 kHz by default for drum hits, and 44.1 kHz per sample. | Owner, and listening |
 | PROP-10 | Interpolation | Hold, linear, and smooth, chosen per automated parameter in a clip | Owner |
-| PROP-11 | FFT unit | Spectrum display first, then a test for time-stretch | Benchmark |
+| PROP-11 | FFT unit | Spectrum display first, then a test for a time-stretch that uses the unit. The stretch of OD-141 does not use it. | Benchmark |
 | PROP-12 | Note effects | A chain per track in a fixed order, between the note sources and the instrument (Section 6.5) | Owner |
 | PROP-13 | Pitch | A scale degree or a note, plus a fine offset, from the first version of the project format and the engine interface (Section 6.6) | Design document of `vave-project`, before M6 |
 | PROP-14 | Tuning | 12 offsets per octave, one per semitone above the key that the track uses, so that intervals can be unequal (Section 6.6) | Owner |

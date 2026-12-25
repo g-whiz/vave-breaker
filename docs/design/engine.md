@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-24 |
+| Date | 2026-12-25 |
 | Applies to | The portable crate `vave-engine`, of which every step in Section 15 exists except 15 and a part of 17: tracks, instruments, voices, inserts, sends, mixer, and safety limiter |
 
 ## Abstract
@@ -275,6 +275,21 @@ Nothing is stored with the recordings. The kernel `waveform` estimates at most 3
 | 16 small pictures, each of the whole Amen | 3,600 | 430 ms |
 
 The last row is the worst case for a grid of all chops, and real chops are far shorter. A picture of 56 columns takes 112 bytes, so 16 of them take 1,792 bytes. `add_block` uses about 1.1 KiB of the stack. The rejected alternative was an overview that is stored in flash, which would take space from the samples and would not serve the close views.
+
+#### 4.2.6. Planned Time-Stretch
+
+The parameter `Speed` is to get a third choice, an Akai-style time-stretch (OD-141). It has no design and no code yet. Section 6 of `docs/design/roadmap.md` proposes its place in the order.
+
+The stretch mostly reads a break in two places at once. An agent estimates that this needs little more computing power, but nobody has measured it. The design has to settle these points:
+
+- How long the pieces are (the cycle length), and whether the user sets this length.
+- Whether a modulator can move the cycle length.
+- How one piece crossfades into the next.
+- How a chop with its start and end behaves, because nothing from the end on may be heard (Section 4.2.3).
+- What the smallest and the largest stretch are.
+- Whether `Pitch` stays independent of the tempo.
+- What the stretch costs, with the second decoder and with the samples that a decoder has to pass when it jumps to another place (Section 4.2.1).
+- What the second decoder means for the 2 voices of the sampler (OD-10). A chop and the tail of a replaced one already use one decoder each, so two stretched chops could need four.
 
 ### 4.3. Drum Kit
 
@@ -863,7 +878,7 @@ Sampler:
 | 4 | `Level` | `Decibels`, -60 to 0 dB | 0 dB | Voice |
 | 5 | `Pan` | `Linear`, -1 to 1 | 0 | Voice |
 
-All six apply to every chop of the track. The chops themselves are not parameters (Section 4.2.2). An earlier version had the choices `Sample` and `Slices` as numbers 0 and 1. No project has been saved yet, so their numbers are used again.
+A third choice of `Speed` is planned (Section 4.2.6). All six parameters apply to every chop of the track. The chops themselves are not parameters (Section 4.2.2). An earlier version had the choices `Sample` and `Slices` as numbers 0 and 1. No project has been saved yet, so their numbers are used again.
 
 The drum kit has 15 parameters for each hit h from 0 to 7, with the number 16 h + n, and one for all hits. The names start with the number of the hit, such as `1 Decay`:
 
