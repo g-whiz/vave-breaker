@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-24 |
+| Date | 2026-12-25 |
 | Applies to | The portable crate `vave-seq`: clock, steps, clips, scenes, note effects, and tunings |
 
 ## Abstract
@@ -88,7 +88,7 @@ For each block, CPU0 fills this output for the job of Section 6.1 of `docs/desig
 
 With counts, a flag, and padding, a track takes 68 + 12 + 320 + 128 + 384 + 8 = 920 bytes, and the output of 4 tracks 4 x 920 + 4 + 12 + 32 = 3,728.
 
-- The notes of a step start in the order of their stored pitch byte, so fixed notes come before degrees and lower ones first. The order in which the user added them has no effect. It could otherwise change which voice a note gets and which notes are stolen, also through a save, which sorts the notes (Section 5.4 of `docs/design/project-format.md`). If a chord has more notes than its track has voices, the order also decides which ones are lost. On a synthesizer or sampler track these are the higher notes, because no note takes the voice of one that starts in the same tick, so a track with one voice plays the lowest note. On a drum kit they are the hits with the lower numbers, because a hit may replace one of the same tick. Question 5 in Section 12 asks the owner whether that is right.
+- The notes of a step start in the order of their stored pitch byte, so fixed notes come before degrees and lower ones first. The order in which the user added them has no effect. It could otherwise change which voice a note gets and which notes are stolen, also through a save, which sorts the notes (Section 5.4 of `docs/design/project-format.md`). If a chord has more notes than its track has voices, the order also decides which ones are lost. On a synthesizer or sampler track these are the higher notes, because no note takes the voice of one that starts in the same tick, so a track with one voice plays the lowest note. On a drum kit they are the hits with the lower numbers, because a hit may replace one of the same tick. OD-117 replaces this rule for a sound with one voice, and question 5 in Section 12 asks the owner about the other cases.
 - Ends and starts have separate lists in the order of their frames. CPU1 merges the two lists of a tick by frame, with ends first in the same frame, so a note shorter than a tick starts before it ends.
 - The number of a note start selects the drum hit or the chop of a sampler. The pitch cannot select it, because a fine offset of 100 cents gives hit 5 the pitch of hit 6. Neither the tuning nor the fine offset changes the number.
 - The note count, which `vave-mod` hashes for its random values, is made from the clip, the pass, the step, the pitch, and the repeat number of a sequenced note. Equal clips in two places of a track therefore get different values. Live notes use a counter of their own, so playing along never changes the random values of a clip.
@@ -188,12 +188,12 @@ While a launch waits for time t, no note of the old clip plays whose step lies a
 
 - Live recording stores a note before the note effects (OD-28). It removes the swing, takes the nearest step, and keeps the rest as micro-timing, or drops the rest if record quantization is on. The key release sets the length, up to that of the clip. The clip first plays the note in the next pass, because the key already sounds.
 - Live recording adds to the clip or replaces the steps that it passes, and a turned encoder writes its value into a lane at each step. If a pool is full, the note sounds and is not stored, and `status` reports it.
-- In step recording, notes held together go to the step at the cursor, which moves on when all are released. Rest and back move the cursor, and tie lengthens the last notes by a step.
+- In step recording, a pressed key enters its note at the step of the cursor, which is the selected step. A knob moves the cursor, and releasing the keys does not. A key that is held while the cursor advances lengthens its note through these steps (OD-76). Section 5.8 of `docs/design/interface.md` proposes how notes are shortened, removed, and split.
 
 The firmware decides what the 27 keys, 14 buttons, and 7 encoders do. The crate gives it:
 
 - Note start and end by key. The end names the key and neither the note nor the track, and the crate remembers both (rule 3 of Section 7.2). A change of octave or track during a held key therefore leaves nothing sounding.
-- Layouts from key to pitch (chromatic, degrees of the mode, drum hits, chops), and edits of a step, of the values of a held step, launches, fill, transport, tempo, and swing. A page of 16 steps leaves 11 keys for other uses.
+- Layouts from key to pitch (chromatic, degrees of the mode, drum hits, chops), and edits of a step, of the values of a held note (OD-78), launches, fill, transport, tempo, and swing. For clips of drums and breaks, a page of 16 steps leaves 11 keys for other uses. For a melody, all 27 keys play notes (OD-76).
 - The current step, the content of a page, playing and waiting clips, and the use of each pool, for the LEDs and the screen.
 
 ### 6.1. Status
@@ -230,7 +230,7 @@ It is one edit, because the two edits `Edit::Note` for the second part and `Edit
 
 ### 6.3. Undo
 
-A change to a clip applies at once and without a question, so the user needs a way back. `vave-seq` keeps the history, and the interface decides what one step is and which controls undo and redo. Section 12 asks the owner three questions about this.
+A change to a clip applies at once and without a question, so the user needs a way back. `vave-seq` keeps the history, and the interface decides what one step is and which controls undo and redo. Section 12 asks the owner two questions about this.
 
 One step is what the user did in one gesture, and not one `Edit`. These rules for the interface are a proposal:
 
@@ -405,9 +405,9 @@ The other built-in modes need no tuning. Their semitones are general knowledge a
 
 ## 9. First Version and Later Stages
 
-- M6: Clock at the internal tempo, start and stop, one looping clip per track with note values and lanes per step, step edits, live notes, `release_all`, the pitches for glide, the frozen seed, lanes that wrap, and equal temperament.
-- Right after M6 (OD-46): Swing, live recording, and the external clock. Micro-timing, step recording, continue, and jumps come with them (proposal).
-- Note effects: The other settings of the phantom step, the seed that is not frozen, chance, conditions, and repeats per note, then the effects in the order of OD-25, with bounce last.
+- M6: Clock at the internal tempo, start and stop, one looping clip per track with note values and lanes per step, step edits, live notes, `release_all`, the pitches for glide, the frozen seed, lanes that wrap, and equal temperament. Step recording also belongs here, because it is the main way to enter a melody (proposal). So does the chance of each note, which the crate already plays and a knob of the step editor changes (proposal, Section 5.8 of `docs/design/interface.md`).
+- Right after M6 (OD-46): Swing, live recording, and the external clock. Micro-timing, continue, and jumps come with them (proposal).
+- Note effects: The other settings of the phantom step, the seed that is not frozen, and conditions and repeats per note. Then come the effects in the order of OD-25, with bounce last.
 - Arrangement: 4 clips per track, scenes, launch quantization, and key and mode per scene.
 - Format: The note format is complete in M6. Until a stage exists, `vave-project` accepts only the neutral value of its fields.
 - Parallel work: The modules `counts`, `time`, `note`, and `event` come first. Then `sync`, `song`, `sounding`, `tuning`, and one file per effect can be written side by side. `player` and `record` join them.
@@ -482,12 +482,12 @@ impl Sequencer {
 
 The stack frame of `status` has 248 bytes. The deepest path of a split takes 690 bytes, and the frame of `next_block` has 816 (read from the code of the same image).
 
-The owner answers the other questions. The first three concern the undo of Section 6.3. The crate leaves the rules for a gesture and the controls to the interface. If the first undo has to include the knobs of the sound, `record` takes their values, but the code that finds and sends them is still missing:
+The owner answers the other questions. Questions 2 and 3 concern the undo of Section 6.3. The crate leaves the rules for a gesture and the controls to the interface. If the first undo has to include the knobs of the sound, `record` takes their values, but the code that finds and sends them is still missing:
 
 2. Is it acceptable that the first undo covers only clips, scenes, tunings, and the seed, or does it have to include the knobs of the sound from the start?
 3. Is one gesture one step, as Section 6.3 describes it, with a pause of 1 s between two turns of the same knob?
-4. Is a redo wanted? It costs no RAM, but it needs a control, as the undo does.
-5. If a chord has more notes than a synthesizer or sampler track has voices, the higher notes are lost, and a track with one voice plays the lowest one (Section 3.5). Is that right, or shall such a track play the highest note, or the one that was added last? The proposal is the highest note, with a setting for it later. The last choice needs the order in which the notes were added, and no project stores it. A drum kit loses the hits with the lower numbers.
+4. Answered by OD-116, which also gives the controls for undo and redo.
+5. If a chord has more notes than a synthesizer track with several voices can play, which notes are lost? The crate loses the higher ones (Section 3.5), and Section 3 of `docs/design/architecture.md` proposes the rule of OD-117 instead. For a sound with one voice, OD-117 has decided this. The crate plays the lowest note there, so it has to change, and for the last note played it needs the order in which the notes were added, which no project stores. A drum kit loses the hits with the lower numbers. Is that right?
 
 ## 13. Security Considerations
 

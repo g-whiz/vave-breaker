@@ -6,6 +6,17 @@ case "$1" in
     find) ;;
     *) record "m-flasher $*" ;;
 esac
+
+# Goes on for 5 minutes at least, unless the case releases the write or ends before.
+wait_for_release() {
+    local tries
+    for ((tries = 0; tries < 6000; tries++)); do
+        [[ -e "${FAKE}/commands" && ! -e "${FAKE}/released" ]] || return 0
+        kill -0 "$(value holder "")" 2>/dev/null || return 0
+        /bin/sleep 0.05
+    done
+}
+
 unit="$(<"${FAKE}/unit")"
 if [[ "$1" == find && "$(value sg-driver good)" != good ]]; then
     printf "a unit is in download mode, but Linux's SCSI generic driver is not loaded: run \`sudo modprobe sg\`\\n" >&2
@@ -127,9 +138,7 @@ Installs ${product} (0x04000-0x0FFFF)."
             good) ;;
             slow) /bin/sleep 1.5 ;;
             held)
-                while [[ -e "${FAKE}/commands" && ! -e "${FAKE}/released" ]] && kill -0 "$(value holder "")" 2>/dev/null; do
-                    /bin/sleep 0.05
-                done
+                wait_for_release
                 ;;
             killed)
                 kill -KILL "${PPID}"
@@ -139,7 +148,7 @@ Installs ${product} (0x04000-0x0FFFF)."
                 trap '' HUP
                 exec >/dev/null 2>&1
                 kill -KILL "${PPID}"
-                /bin/sleep 15
+                wait_for_release
                 exit 1
                 ;;
             failed)
