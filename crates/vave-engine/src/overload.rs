@@ -7,8 +7,8 @@
 //! lowers the budget for a while.
 //!
 //! A track reports a [`TrackLoad`] before a block, and carries out its [`TrackPlan`]. It ends
-//! exactly the voices that the plan names before its first tick, and leaves out the notes
-//! that the plan skips.
+//! exactly the voices that the plan names, and leaves out the notes that the plan skips. The
+//! voices end before the first tick, except those of a synthesizer that new notes take over.
 //!
 //! The functions read no clock and change nothing but their own state. Nothing calls them
 //! yet.

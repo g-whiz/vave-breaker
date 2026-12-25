@@ -47,7 +47,14 @@ pub(super) struct Tone {
 
 impl Tone {
     /// Adds the next tick of `tone` to both channels, in which the note `next` can start.
-    /// What `memory` holds before has no effect.
+    ///
+    /// The samples ahead of the gain go to `samples`. `last` holds those of the tick before,
+    /// and it is changed to what fits the gain and the voice after this tick. What `samples`
+    /// and `second` hold before has no effect.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one caller passes the parts of a voice and of the track"
+    )]
     pub(super) fn render(
         tone: &mut Option<Self>,
         next: Option<(NoteStart, Part)>,
@@ -55,12 +62,14 @@ impl Tone {
         settings: &Settings,
         values: &Values,
         [left, right]: [&mut TickBuffer; 2],
-        memory: &mut [TickBuffer; 2],
+        [last, samples]: [&mut TickBuffer; 2],
+        second: &mut TickBuffer,
     ) {
         let place = |frame: Option<u16>| frame.map(usize::from);
         let start = place(frames.start()).unwrap_or(0).min(TICK);
         let (left_before, left) = left.split_at_mut(start);
         let (right_before, right) = right.split_at_mut(start);
+        let (samples_before, samples) = samples.split_at_mut(start);
         let tone = match (tone, next) {
             (Some(tone), None) => {
                 tone.set(settings, values, TICK);
@@ -68,17 +77,24 @@ impl Tone {
             }
             (Some(tone), Some((note, part))) => {
                 let end = place(frames.previous_end()).filter(|end| *end < start);
-                tone.add_part(end, left_before, right_before, memory);
-                tone.take_over(note, part, settings, values, TICK - start);
+                tone.add_part(end, left_before, right_before, samples_before, second);
+                let factor = tone.take_over(note, part, settings, values, TICK - start);
+                if (factor - 1.0).abs() > 0.0 {
+                    for sample in last.iter_mut().chain(samples_before) {
+                        *sample *= factor;
+                    }
+                }
                 tone
             }
             (tone, Some((note, part))) => {
+                last.fill(0.0);
+                samples_before.fill(0.0);
                 tone.insert(Self::new(note, part, settings, values, TICK - start))
             }
             (None, None) => return,
         };
         let end = place(frames.end()).map(|end| end.saturating_sub(start));
-        tone.add_part(end, left, right, memory);
+        tone.add_part(end, left, right, samples, second);
     }
 
     /// Starts `note`, of which the tick holds this number of `frames`.
@@ -165,6 +181,9 @@ impl Tone {
     }
 
     /// Goes on with `note` in place of the old one, with the present loudness.
+    ///
+    /// Returns the factor from the samples ahead of the old gain to those ahead of the new
+    /// one.
     fn take_over(
         &mut self,
         note: NoteStart,
@@ -172,14 +191,15 @@ impl Tone {
         settings: &Settings,
         values: &Values,
         frames: usize,
-    ) {
+    ) -> f32 {
         let is_connected = note
             .glide()
             .is_some_and(|glide| glide.previous() == PreviousNote::Connected);
         let is_legato = settings.is_legato && is_connected && self.is_held;
         let note_gain = gain_of(note, part);
         self.gain.scale(note_gain / self.note_gain);
-        self.envelope.scale(self.note_gain / note_gain);
+        let factor = self.note_gain / note_gain;
+        self.envelope.scale(factor);
         self.note_gain = note_gain;
         self.part = part;
         self.note_pan = note.pan().into();
@@ -191,6 +211,7 @@ impl Tone {
         if !is_legato {
             self.envelope.start();
         }
+        factor
     }
 
     /// Releases the note at once and as fast as possible.
@@ -209,22 +230,27 @@ impl Tone {
         self.envelope.is_finished()
     }
 
+    /// Returns the gains between the samples of the voice and the output.
+    pub(super) const fn gain(&self) -> &StereoGain {
+        &self.gain
+    }
+
     /// Returns the present gain of the voice, by which the quietest voices are found.
     pub(super) fn loudness(&self) -> f32 {
         self.level * self.envelope.level()
     }
 
-    /// Adds the next frames to both channels, of which the note ends at `end`.
+    /// Adds the next frames to both channels, of which the note ends at `end`. The samples
+    /// ahead of the gain go to `samples`, which has the length of the channels.
     fn add_part(
         &mut self,
         end: Option<usize>,
         left: &mut [f32],
         right: &mut [f32],
-        [samples, second]: &mut [TickBuffer; 2],
+        samples: &mut [f32],
+        second: &mut TickBuffer,
     ) {
-        let frames = left.len().min(TICK);
-        let (samples, _) = samples.split_at_mut(frames);
-        let (second, _) = second.split_at_mut(frames);
+        let (second, _) = second.split_at_mut(samples.len().min(TICK));
         self.render_oscillators(samples, second);
         self.filter.process_mono(samples);
         if let Some(end) = end {

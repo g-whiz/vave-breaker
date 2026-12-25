@@ -86,7 +86,8 @@ A project whose recording is missing still loads (proposal). This crate does not
 | Seed that is not frozen (OD-40) | A field of the settings, under the same rule |
 | Other note effects (OD-25, OD-26, OD-33) | New parameter numbers in the note effects of the track, or a new kind for drums and breaks |
 | Adjustable glide curve (OD-47), sidechain source (OD-9, OD-44) | New parameter numbers |
-| Akai-style time-stretch (OD-141) | A new entry at the end of the list of the sampler's `Speed`, and new parameter numbers for any values that the user can set. Neither needs a new format version (Section 8). |
+| Akai-style time-stretch (OD-141) and the other sampler engines and features (OD-144) | New parameter numbers for the values of the track. Whether the sampler engine is a new entry at the end of the list of `Speed` or a new parameter is open. None of them needs a new format version (Section 8). |
+| Direction, loop, pitch, level, and pan of each chop (OD-144) | Fields that the record of a chop should reserve (proposal, Section 5.4) |
 | FM, wavetable, and physical modelling (OD-13, OD-57), other inserts and filters (OD-7, OD-8) | New kinds in the catalogue |
 | Envelope follower (OD-44) and other modulators | A new `ModulatorKind` with its number |
 | More clips or scenes (OD-37) | Their numbers have room in the records. The size has to be calculated again. |
@@ -278,6 +279,20 @@ Each record starts with its number, and the numbers in a section are strictly as
 - The pitch byte holds a note or a scale degree, and the next byte of the note the fine offset, as PROP-13 asks.
 - The count n of a module is its highest parameter number plus 1. The value at place i belongs to parameter number i. A number that the module does not have holds `0xFFFF`, which no value uses.
 - The order of the notes in a clip has no meaning in `Song`, so sorting them loses nothing.
+
+The record of a chop should grow from 8 to 16 bytes, for the settings of each chop that Section 4.2.7 of `docs/design/engine.md` plans (proposal). Section 8 says why this should happen before version 1 is fixed. These fields follow the end of the chop:
+
+| Field | Bytes |
+| --- | --- |
+| Flags for the loop and the direction | 1 |
+| Pitch | 2 |
+| Level | 2 |
+| Pan | 2 |
+| Spare, 0 | 1 |
+
+The spare byte has room for a sampler engine for each chop (inferred). The codes, the units, and the neutral values of the other fields are open.
+
+With these records, the largest body of Section 4 grows from 14,256 to 14,384 bytes, and one with chops on all 4 tracks from 14,652 to 15,164. Both stay below the limit of 15,872 (calculated). A fourth insert and a time signature, which Section 6 of `docs/design/roadmap.md` lists as possible later features, are not in these figures.
 
 ### 5.5. Codes
 
@@ -712,6 +727,8 @@ A project that uses none of the additions still opens in the older firmware.
 - A changed range or curve takes a new parameter number (Section 3.4). The first such change adds a table to the catalogue: kind, old number, new number, and a function that converts the value. The table also applies to the lanes and connections that name the old number. It is not built before it is needed.
 
 Version 1 is fixed with the first build that the owner uses to save projects (proposal). Before that, a change replaces version 1 and its example files, and stored test projects are lost.
+
+The fields that Section 5.4 proposes for a chop should be in the record by then, because adding them later would raise the version. Until the firmware plays them, a load accepts only their neutral values (proposal).
 
 If the number or size of the flash places changes, the magic number changes too, and the firmware that makes the change has to move the projects. An older firmware sees such places as free.
 

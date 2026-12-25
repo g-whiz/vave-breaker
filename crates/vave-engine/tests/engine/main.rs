@@ -9,6 +9,8 @@ mod clicks;
 #[cfg(test)]
 mod context;
 #[cfg(test)]
+mod endings;
+#[cfg(test)]
 mod engines;
 #[cfg(test)]
 mod inserts;
@@ -46,6 +48,8 @@ mod tables;
 mod tails;
 #[cfg(test)]
 mod tracks;
+#[cfg(test)]
+mod voice_plans;
 #[cfg(test)]
 mod voices;
 #[cfg(test)]

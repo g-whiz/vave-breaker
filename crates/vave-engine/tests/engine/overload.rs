@@ -13,7 +13,7 @@ use vave_seq::{Frame, NOTE_STARTS, NoteNumber};
 mod instrument;
 mod loads;
 mod pressure;
-mod reference;
+pub(crate) mod reference;
 
 const NO_CYCLES: Cycles = Cycles::ZERO;
 

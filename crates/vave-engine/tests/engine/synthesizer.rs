@@ -5,6 +5,7 @@ mod glides;
 mod levels;
 mod modulators;
 mod pitches;
+mod places;
 mod spectra;
 mod stage;
 mod unisons;

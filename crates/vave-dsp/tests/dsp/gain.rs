@@ -50,6 +50,22 @@ fn each_channel_gets_the_input_times_its_ramp() {
 }
 
 #[test]
+fn the_gain_of_a_fade_is_the_present_one_of_each_channel() {
+    let mut fade = StereoGain::new(0.2, 0.9).fade_out();
+    for _ in 0..FadeOut::FRAMES / TICK {
+        let (mut left, mut right) = ([0.0; TICK], [0.0; TICK]);
+        fade.gain().add(&[1.0; TICK], &mut left, &mut right);
+        let present = [left[TICK - 1], right[TICK - 1]];
+        assert_eq!([left, right], present.map(|gain| [gain; TICK]));
+
+        let (mut left, mut right) = ([0.0; TICK], [0.0; TICK]);
+        fade.add(&[1.0; TICK], &mut left, &mut right);
+        assert!(left[0] < present[0] && right[0] < present[1]);
+        assert!(present[0] - left[0] < 0.02 && present[1] - right[0] < 0.02);
+    }
+}
+
+#[test]
 fn frames_that_only_some_slices_have_stay_as_they_are() {
     let mut gain = StereoGain::new(1.0, 1.0);
     let (mut left, mut right) = ([5.0; 6], [5.0; 9]);

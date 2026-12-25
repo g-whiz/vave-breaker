@@ -68,6 +68,14 @@ fn hit(name: &'static str, cycles: u64) -> KernelCycles {
     one_block(name, &[(Stage::Drums, cycles)])
 }
 
+/// Returns the blocks of a kernel in which voices end, with what each block costs.
+fn endings(name: &'static str, stage: Stage, blocks: &[u64]) -> KernelCycles {
+    KernelCycles {
+        name,
+        blocks: blocks.iter().map(|cycles| vec![(stage, *cycles)]).collect(),
+    }
+}
+
 /// Returns the costs of an image that the table describes exactly.
 fn exact() -> Vec<KernelCycles> {
     use VoiceKind::{
@@ -87,6 +95,21 @@ fn exact() -> Vec<KernelCycles> {
         _ => decision + 4 * notes * note + 2 * sum,
     });
     let plans = [of_plan, of_kits, of_plan];
+    let (first, later) = (
+        number(costs::RING_DOWN_FIRST),
+        number(costs::RING_DOWN_LATER),
+    );
+    let two_ends = first + number(costs::RING_DOWN_FURTHER);
+    let chop = running(Chop);
+    let mut with_tail = [chop; 8];
+    with_tail[4] = start(ReplacingChop);
+    with_tail[5] = chop + number(costs::TAIL);
+    let voice = running(Synthesizer);
+    let mut of_voices = [voice; 16];
+    of_voices[2] = 3 * voice + first;
+    of_voices[3] = 3 * voice + later;
+    of_voices[4] = voice + two_ends;
+    of_voices[5] = voice + later;
     let empty = 2500;
     let insert = |name, kind: InsertKind| {
         one_block(name, &[(Stage::Distortion, empty + number(kind.cost()))])
@@ -106,6 +129,8 @@ fn exact() -> Vec<KernelCycles> {
             plain_chops,
             costs::PLAIN_SAMPLER_MODULATION,
         ),
+        endings("sampler-tail", Stage::Sampler, &with_tail),
+        endings("synthesizer-endings", Stage::Synthesizer, &of_voices),
         kit("kit-models", [Cymbal, Snare, Snare, Snare], Cycles::ZERO),
         kit("kit-plain", plain_snares, costs::PLAIN_KIT_MODULATION),
         kit("kit-recordings", [Recording; 4], Cycles::ZERO),
@@ -242,6 +267,42 @@ fn a_single_hit_and_the_ring_down_are_compared_alone() {
         panic!("one figure is wrong");
     };
     assert!(line.starts_with("kit-models, ring-down") && line.ends_with("too low"));
+}
+
+/// Another figure of the same kernel would hide each of them.
+#[test]
+fn the_tail_and_each_part_of_a_ring_down_are_compared_alone() {
+    for (kernel, changes, name) in [
+        ("sampler-tail", &[(5, 5000)][..], "sampler-tail "),
+        (
+            "synthesizer-endings",
+            &[(2, 2000)],
+            "ring-down, end of a voice",
+        ),
+        (
+            "synthesizer-endings",
+            &[(4, 2000)],
+            "ring-down, two further ends",
+        ),
+        (
+            "synthesizer-endings",
+            &[(3, 1000), (4, 1000), (5, 1000)],
+            "ring-down, later block",
+        ),
+    ] {
+        let mut kernels = exact();
+        let blocks = &mut find(&mut kernels, kernel).blocks;
+        for (block, cycles) in changes {
+            blocks[*block][0].1 += cycles;
+        }
+        let [line] = &wrong(&kernels)[..] else {
+            panic!("one figure is wrong for {name}: {:?}", wrong(&kernels));
+        };
+        assert!(
+            line.starts_with(name) && line.ends_with("too low"),
+            "{line}"
+        );
+    }
 }
 
 #[test]

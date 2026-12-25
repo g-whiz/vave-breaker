@@ -1,4 +1,6 @@
-use vave_engine::{SYNTHESIZER, TrackReport, context::TickContext, synthesizer::Synthesizer};
+use vave_engine::{
+    SYNTHESIZER, TrackReport, context::TickContext, synthesizer::Synthesizer, voices::Placement,
+};
 use vave_mod::{Norm, Patch, PatchChange, Place, TICK_FRAMES, TrackModulation};
 use vave_seq::{
     BLOCK_FRAMES, Balance, BlockOutput, Event, Frames, Level, LiveNote, MELODIC_EFFECTS,
@@ -95,6 +97,7 @@ pub(super) struct Stage {
     pub(super) synthesizer: Synthesizer,
     pub(super) audio: [Vec<f32>; 2],
     pub(super) dropped: usize,
+    pub(super) placements: Vec<Placement>,
     patches: [Patch; TRACKS],
     song: Song,
     sequencer: Sequencer,
@@ -112,6 +115,7 @@ impl Stage {
             synthesizer: Synthesizer::new(&Patch::new()),
             audio: [Vec::new(), Vec::new()],
             dropped: 0,
+            placements: Vec::new(),
             patches: [const { Patch::new() }; TRACKS],
             song: Song::new(),
             sequencer: Sequencer::new(),
@@ -189,6 +193,7 @@ impl Stage {
                         let start = start.with_pan(self.note_pan);
                         let placement = self.synthesizer.note_on(start, &mut self.modulation);
                         self.dropped += usize::from(placement.has_lost_note());
+                        self.placements.push(placement);
                     }
                     Event::NoteEnd(end) => self.synthesizer.note_off(end, &mut self.modulation),
                     Event::Patch(change) => self.modulation.apply(&change).unwrap(),

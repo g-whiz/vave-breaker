@@ -5,6 +5,7 @@ mod settings;
 mod tone;
 mod unison;
 
+use vave_dsp::RingDown;
 use vave_mod::{Patch, Place, TICK_FRAMES, TrackModulation, VOICES, VoiceIndex};
 use vave_seq::{NoteEnd, NoteStart};
 
@@ -12,7 +13,8 @@ use crate::{
     INSTRUMENT_BYTES, SYNTHESIZER, SYNTHESIZER_VOICES, TickBuffer, TrackReport,
     context::{ParameterTable, TickContext, table_size},
     note::note_values,
-    voices::{Placement, Voices},
+    overload::{Cycles, TrackPlan, VoiceLoad},
+    voices::{LastTicks, Placement, Voices, is_silent},
 };
 use settings::{Settings, Values, number};
 use tone::Tone;
@@ -25,6 +27,10 @@ type Table = ParameterTable<{ table_size(&SYNTHESIZER) }>;
 /// In each control tick, the caller passes the notes, moves the modulation on, renders the
 /// tick, and finishes it, in this order. All functions but [`new`](Self::new) are safe to
 /// call in the audio path.
+///
+/// A synthesizer takes more than 2 KiB. A caller with a small stack assigns
+/// [`EMPTY`](Self::EMPTY) to the place of the synthesizer and then calls
+/// [`follow`](Self::follow), because [`new`](Self::new) returns a copy on the stack.
 ///
 /// # Examples
 ///
@@ -57,22 +63,37 @@ pub struct Synthesizer {
     voices: Voices,
     slots: [Slot; SYNTHESIZER_VOICES],
     limit: u8,
-    /// Memory for the samples of a voice, which saves clearing it on the stack.
-    memory: [TickBuffer; 2],
+    /// The place of the older one of the last two ticks in the [`LastTicks`] of each voice.
+    older: usize,
+    ring_down: RingDown,
+    /// Memory for the second oscillator of a voice, which saves clearing it on the stack.
+    second: TickBuffer,
 }
 
-/// The sound of a voice, and the note that starts on it in the present tick.
+/// The sound of a voice with its last two ticks ahead of the gain, and the note that starts
+/// on it in the present tick.
 #[derive(Clone, Debug)]
 struct Slot {
     tone: Option<Tone>,
     next: Option<(NoteStart, Part)>,
+    last_ticks: LastTicks,
 }
 
 impl Slot {
     const EMPTY: Self = Self {
         tone: None,
         next: None,
+        last_ticks: LastTicks::SILENT,
     };
+
+    /// Ends the voice of the slot, which goes on in `ring_down`.
+    fn stop(&mut self, older: usize, ring_down: &mut RingDown) {
+        if let Some(tone) = &self.tone {
+            ring_down.stop(self.last_ticks.in_order(older), tone.gain());
+        }
+        self.tone = None;
+        self.next = None;
+    }
 
     fn loudness(&self) -> f32 {
         self.tone.as_ref().map_or(0.0, Tone::loudness)
@@ -88,12 +109,19 @@ const _: () = assert!(
 );
 
 impl Synthesizer {
-    const EMPTY: Self = Self {
+    /// A synthesizer without a sounding voice, which knows no parameter until it
+    /// [follows](Self::follow) a patch.
+    ///
+    /// In an optimized build, a constant that holds this one, for example in the variant of
+    /// an enum, reaches its place without a copy on the stack.
+    pub const EMPTY: Self = Self {
         table: Table::EMPTY,
         voices: Voices::new(),
         slots: [const { Slot::EMPTY }; SYNTHESIZER_VOICES],
         limit: ALL_VOICES,
-        memory: [[0.0; TICK_FRAMES as usize]; 2],
+        older: 0,
+        ring_down: RingDown::new(),
+        second: [0.0; TICK_FRAMES as usize],
     };
 
     /// Creates a synthesizer without a sounding voice. `patch` holds
@@ -103,8 +131,39 @@ impl Synthesizer {
     #[must_use]
     pub fn new(patch: &Patch) -> Self {
         let mut synthesizer = Self::EMPTY;
-        synthesizer.table = Table::new(patch, Place::Instrument);
+        synthesizer.follow(patch);
         synthesizer
+    }
+
+    /// Finds the parameters in `patch`, which holds [`SYNTHESIZER`] as its instrument.
+    ///
+    /// The caller uses the function before the first note. A parameter that the patch does
+    /// not declare counts as 0.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_engine::{SYNTHESIZER, synthesizer::Synthesizer};
+    /// use vave_mod::{PatchChange, Place, TrackModulation};
+    ///
+    /// enum Instrument {
+    ///     Empty,
+    ///     Synthesizer(Synthesizer),
+    /// }
+    ///
+    /// const NEW: Instrument = Instrument::Synthesizer(Synthesizer::EMPTY);
+    ///
+    /// let mut modulation = TrackModulation::new();
+    /// modulation.apply(&PatchChange::Module(Place::Instrument, Some(&SYNTHESIZER)))?;
+    /// let mut instrument = Instrument::Empty;
+    /// instrument = NEW;
+    /// if let Instrument::Synthesizer(synthesizer) = &mut instrument {
+    ///     synthesizer.follow(modulation.patch());
+    /// }
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    pub fn follow(&mut self, patch: &Patch) {
+        self.table = Table::new(patch, Place::Instrument);
     }
 
     /// Starts a note in the next tick that is rendered.
@@ -114,7 +173,15 @@ impl Synthesizer {
     /// 256 frames, so that the takeover does not click more than a release. With the
     /// parameter `Unison`, the note takes all voices that may sound, and the result is that
     /// of the first one.
+    ///
+    /// A note that the [plan](Self::follow_plan) of the block leaves out is dropped.
     pub fn note_on(&mut self, start: NoteStart, modulation: &mut TrackModulation) -> Placement {
+        if is_silent(start) {
+            return Placement::Silent;
+        }
+        if self.voices.skips_next() {
+            return Placement::Dropped;
+        }
         let limit = self.voice_limit(modulation);
         let unison = self.table.get(number::UNISON);
         let unison = unison.and_then(|parameter| modulation.next_choice(parameter));
@@ -166,6 +233,7 @@ impl Synthesizer {
         left.fill(0.0);
         right.fill(0.0);
         if self.voices.oldest_first().next().is_none() {
+            self.ring_down.add(left, right);
             return;
         }
         let settings = Settings::read(&self.table, context.modulation());
@@ -181,10 +249,13 @@ impl Synthesizer {
                     &settings,
                     &values,
                     [&mut *left, &mut *right],
-                    &mut self.memory,
+                    slot.last_ticks.parts_mut(self.older),
+                    &mut self.second,
                 );
             }
         }
+        self.older = 1 - self.older;
+        self.ring_down.add(left, right);
     }
 
     /// Frees the voices that have become silent, and releases those that are too many for
@@ -209,6 +280,42 @@ impl Synthesizer {
     pub fn limit_voices(&mut self, count: u8, modulation: &mut TrackModulation) {
         self.limit = count;
         self.release_surplus(modulation);
+    }
+
+    /// Carries out the plan for the next block.
+    ///
+    /// The caller uses the function before the first tick of the block and before its
+    /// notes. Of the voices that the plan ends, as many sound on as new notes can take over,
+    /// and the notes take over these first. The others end at once in a
+    /// [`RingDown`]. The notes that the plan leaves out never start. They are counted in the
+    /// order of the calls of [`note_on`](Self::note_on), without those of level 0.
+    pub fn follow_plan(&mut self, plan: TrackPlan, modulation: &mut TrackModulation) {
+        self.voices.follow(plan);
+        let limit = self.voice_limit(modulation);
+        loop {
+            let slots = &self.slots;
+            let loudness = |voice| loudness(slots, voice);
+            let Some(voice) = self.voices.next_to_end(limit, loudness) else {
+                return;
+            };
+            if let Some(slot) = self.slots.get_mut(usize::from(voice.number())) {
+                slot.stop(self.older, &mut self.ring_down);
+            }
+            modulation.end_voice(voice);
+        }
+    }
+
+    /// Describes the voices for the plan of the next block, if each one costs `cost` in a
+    /// block. The caller uses the function between two blocks.
+    #[must_use]
+    pub fn voice_loads(&self, cost: Cycles) -> [Option<VoiceLoad>; VOICES] {
+        self.voices.loads(|_| cost)
+    }
+
+    /// Returns whether voices that a plan has ended still ring down.
+    #[must_use]
+    pub const fn is_ringing_down(&self) -> bool {
+        !self.ring_down.is_silent()
     }
 
     fn release_surplus(&mut self, modulation: &mut TrackModulation) {

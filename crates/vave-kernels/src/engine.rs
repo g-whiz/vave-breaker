@@ -1,3 +1,4 @@
+mod endings;
 mod inserts;
 pub(crate) mod kit;
 pub(crate) mod mixer;
@@ -9,8 +10,8 @@ mod waveform;
 use core::hint::black_box;
 
 use vave_engine::{
-    Recording, SYNTHESIZER, TickBuffer, TrackReport, context::TickContext, sampler::Sampler,
-    synthesizer::Synthesizer,
+    Recording, SYNTHESIZER, TickBuffer, TrackReport, context::TickContext, overload::TrackPlan,
+    sampler::Sampler, synthesizer::Synthesizer,
 };
 use vave_mod::{
     Amount, CONNECTIONS, Connection, ConnectionIndex, Modulator, ModulatorKind, ModuleDescriptor,
@@ -43,11 +44,26 @@ pub(crate) const KERNELS: &[Kernel] = &[
         |memory, emit| run(memory, &PLAIN, VOICES, emit),
         (80, 0xbea0_e0c8_2ffd_c6d2),
     ),
+    Kernel::from_state(
+        "synthesizer-endings",
+        endings::run,
+        (162, 0x59be_26f8_6357_a471),
+    ),
     Kernel::from_state("sampler", sampler::run, (80, 0x41ee_2afe_7949_0813)),
     Kernel::from_state(
         "sampler-plain",
         sampler::run_plain,
         (80, 0x6812_d742_7e21_c93e),
+    ),
+    Kernel::from_state(
+        "sampler-tail",
+        sampler::run_tail,
+        (80, 0xd1c3_d563_4ac2_bb17),
+    ),
+    Kernel::from_state(
+        "sampler-ending",
+        sampler::run_ending,
+        (121, 0x624c_e55d_af04_bf3a),
     ),
     Kernel::from_state("inserts", inserts::run, (240, 0x8947_1262_ca1a_cfd6)),
     Kernel::from_state(
@@ -239,6 +255,8 @@ trait Instrument {
 
     fn note_off(&mut self, end: NoteEnd, modulation: &mut TrackModulation);
 
+    fn follow_plan(&mut self, plan: TrackPlan, modulation: &mut TrackModulation);
+
     fn render(
         &mut self,
         context: &TickContext<'_>,
@@ -259,6 +277,10 @@ impl Instrument for Synthesizer {
 
     fn note_off(&mut self, end: NoteEnd, modulation: &mut TrackModulation) {
         self.note_off(end, modulation);
+    }
+
+    fn follow_plan(&mut self, plan: TrackPlan, modulation: &mut TrackModulation) {
+        self.follow_plan(plan, modulation);
     }
 
     fn render(
@@ -333,24 +355,33 @@ fn run(memory: &mut Memory, kind: &SetUp, notes: u8, emit: &mut dyn FnMut(Event)
     }
     let synthesizer = create(synthesizer, modulation);
     sequencer.next_block();
-    render_block(synthesizer, &[], block, modulation, sequencer, &mut |_| {});
+    render_block(
+        synthesizer,
+        &[],
+        None,
+        block,
+        modulation,
+        sequencer,
+        &mut |_| {},
+    );
     for number in 0..BLOCKS {
         if number % BLOCKS_PER_CHORD == 0 {
             play_chord(sequencer, number, notes);
         }
         sequencer.next_block();
-        render_block(synthesizer, &[], block, modulation, sequencer, emit);
+        render_block(synthesizer, &[], None, block, modulation, sequencer, emit);
     }
 }
 
-/// Makes the synthesizer in a function of its own, so that its copy on the stack is gone
-/// before a block is rendered.
+/// Makes the synthesizer in its place, because a copy would take more than 2 KiB of the stack.
 #[inline(never)]
 fn create<'a>(
     synthesizer: &'a mut Option<Synthesizer>,
     modulation: &TrackModulation,
 ) -> &'a mut Synthesizer {
-    synthesizer.insert(Synthesizer::new(modulation.patch()))
+    let synthesizer = synthesizer.get_or_insert(Synthesizer::EMPTY);
+    synthesizer.follow(modulation.patch());
+    synthesizer
 }
 
 #[inline(never)]
@@ -415,6 +446,7 @@ fn play_chord(state: &mut sequencer::State, block: u32, notes: u8) {
 fn render_block<I: Instrument>(
     instrument: &mut I,
     recordings: &[Recording<'_>],
+    plan: Option<TrackPlan>,
     Block { left, right }: &mut Block,
     modulation: &mut TrackModulation,
     state: &sequencer::State,
@@ -427,6 +459,10 @@ fn render_block<I: Instrument>(
     let (lefts, _) = left.as_chunks_mut::<TICK>();
     let (rights, _) = right.as_chunks_mut::<TICK>();
     emit(Event::BlockStart);
+    if let Some(plan) = plan {
+        instrument.follow_plan(plan, modulation);
+        emit(Event::StageEnd(I::STAGE));
+    }
     for ((tick, left), right) in TickIndex::all().zip(lefts).zip(rights) {
         for event in state.output.events(track, tick) {
             match event {

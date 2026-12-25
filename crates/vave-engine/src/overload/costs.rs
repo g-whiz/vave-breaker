@@ -2,8 +2,9 @@
 //!
 //! All figures are estimates of `just device-cost` for a block of 128 frames, with the sound
 //! engine at the optimization level 3. No unit has measured them. They are rounded up to
-//! thousands of cycles, except those of a ring-down. This table is the only place that
-//! holds them, and no other code relies on their values.
+//! thousands of cycles, except those of a ring-down and of the plan itself, which are rounded
+//! up to hundreds. This table is the only place that holds them, and no other code relies on
+//! their values.
 
 use super::Cycles;
 
@@ -125,7 +126,7 @@ impl VoiceKind {
     /// | Kinds | Origin |
     /// | --- | --- |
     /// | Synthesizers | A quarter of the kernels `synthesizer` and `synthesizer-plain`, with a quarter of what 4 new notes add to the modulation |
-    /// | Chops | The kernel `sampler`, whose chops play at the largest speed and start inside a block of the format, and the kernel `sampler-plain` |
+    /// | Chops | The kernel `sampler`, whose chops play at the largest speed and start inside a block of the format, the same with whole tails in the kernel `sampler-tail`, and the kernel `sampler-plain` |
     /// | Other hits without a metal model | A quarter of a trial of 4 equal hits, each with 8 settings that move |
     /// | Snares and cymbals of a usual patch | The same, less a quarter of what the kernel `kit-plain` takes less than `kit-models` |
     /// | Bass drums | The start from that trial, and the later blocks from the kernel `hit-kick-moving` with what a snare takes in a kit beside its model |
@@ -141,7 +142,7 @@ impl VoiceKind {
             Self::Synthesizer => VoiceCost::thousands(32, 28),
             Self::PlainSynthesizer => VoiceCost::thousands(28, 23),
             Self::Chop => VoiceCost::thousands(48, 36),
-            Self::ReplacingChop => VoiceCost::thousands(62, 36),
+            Self::ReplacingChop => VoiceCost::thousands(76, 36),
             Self::PlainChop => VoiceCost::thousands(57, 26),
             Self::Tone => VoiceCost::thousands(31, 30),
             Self::Recording => VoiceCost::thousands(38, 38),
@@ -159,11 +160,16 @@ impl VoiceKind {
 }
 
 /// The first block of a ring-down that takes the end of one voice of a synthesizer or a
-/// sampler, from a trial with the synthesizer. It includes the choice of the voice.
-pub const RING_DOWN_FIRST: Cycles = Cycles::new(7300);
+/// sampler, from the kernel `synthesizer-endings`. It includes the choice of the voice.
+pub const RING_DOWN_FIRST: Cycles = Cycles::new(8600);
 
-/// Each further voice whose end such a ring-down takes in the same block, from the same trial.
+/// Each further voice whose end such a ring-down takes in the same block, from a trial.
 pub const RING_DOWN_FURTHER: Cycles = Cycles::new(2200);
+
+/// The tail of a replaced chop in a block in which no chop starts, from the kernel
+/// `sampler-tail`. A [`ReplacingChop`](VoiceKind::ReplacingChop) includes it in its first
+/// block.
+pub const TAIL: Cycles = Cycles::thousands(28);
 
 /// The first block of the ring-down of a kit that takes the end of one hit. It covers a hit
 /// with a low part. The end of 4 others in one block takes 7 thousand cycles by the kernels
@@ -173,8 +179,8 @@ pub const KIT_RING_DOWN_FIRST: Cycles = Cycles::thousands(6);
 /// Each further hit whose end the ring-down of a kit takes in the same block.
 pub const KIT_RING_DOWN_FURTHER: Cycles = Cycles::new(1600);
 
-/// Each later block of any ring-down, from the trials with the synthesizer and with 4 bass
-/// drums.
+/// Each later block of any ring-down, from the kernel `synthesizer-endings` and a trial with
+/// 4 bass drums.
 pub const RING_DOWN_LATER: Cycles = Cycles::thousands(3);
 
 /// A kit in which no hit sounds.
@@ -253,10 +259,10 @@ pub const QUICK_SUM: Cycles = Cycles::thousands(2);
 
 /// A plan that leaves something out, for a core without new notes, from the kernel
 /// `voice-plan`.
-pub const DECISION: Cycles = Cycles::thousands(7);
+pub const DECISION: Cycles = Cycles::new(8700);
 
 /// What each new note on the core adds to such a plan.
-pub const DECISION_NOTE: Cycles = Cycles::new(500);
+pub const DECISION_NOTE: Cycles = Cycles::new(600);
 
 /// What a plan needs to add up a track exactly, beside [`DECISION_NOTE`] for each of its new
 /// notes. It does so only if the quick sum exceeds the budget and is too high.

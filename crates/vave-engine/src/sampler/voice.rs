@@ -164,19 +164,20 @@ impl Voice {
     /// Adds the next tick to both channels, or the part of it from the start of the note on.
     /// Returns whether the recording could be played.
     ///
-    /// `recording` ends with the chop, `frames_left` frames after the start of the part.
+    /// `recording` ends with the chop, `frames_left` frames after the start of the part. The
+    /// samples ahead of the gain go to `samples`.
     pub(super) fn add(
         &mut self,
         recording: &Recording<'_>,
         frames_left: usize,
         frames: NoteFrames,
-        left: &mut TickBuffer,
-        right: &mut TickBuffer,
+        samples: &mut TickBuffer,
+        [left, right]: [&mut TickBuffer; 2],
     ) -> bool {
         let start = frames.start().map_or(0, usize::from).min(TICK);
         let frames_left = start.saturating_add(frames_left);
-        let mut samples: TickBuffer = [0.0; TICK];
-        let (_, sounding) = samples.split_at_mut(start);
+        let (before, sounding) = samples.split_at_mut(start);
+        before.fill(0.0);
         if recording
             .render_three_bit(&mut self.decoder, sounding)
             .is_err()
@@ -198,12 +199,17 @@ impl Voice {
         }
         if let Some(fade) = &mut self.fade {
             fade.end_within(frames_left);
-            fade.add(&samples, left, right);
+            fade.add(samples, left, right);
         } else {
             let ((_, left), (_, right)) = (left.split_at_mut(start), right.split_at_mut(start));
             self.gain.add(sounding, left, right);
         }
         true
+    }
+
+    /// Returns the gains between the samples of the chop and the output.
+    pub(super) fn gain(&self) -> StereoGain {
+        self.fade.as_ref().map_or(self.gain, FadeOut::gain)
     }
 
     /// Goes on in `tail`, in place of the chop that it held.
