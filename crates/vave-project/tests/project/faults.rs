@@ -23,7 +23,7 @@ fn error(sections: &[Section]) -> LoadError {
 fn assert_fault(code: u8, content: &[u8], fault: LoadFault, offset: usize) {
     let error = error(&with(code, content));
     let place = (code, u16::try_from(18 + offset).unwrap());
-    assert_eq!((error.fault(), error.place()), (fault, Some(place)));
+    assert_eq!((error.fault(), error.position()), (fault, Some(place)));
 }
 
 /// Changes one byte of the settings.
@@ -31,7 +31,7 @@ fn settings_fault(offset: usize, byte: u8) -> LoadFault {
     let mut settings = SETTINGS;
     settings[offset] = byte;
     let error = error(&[(1, settings.to_vec())]);
-    let (section, place) = error.place().unwrap();
+    let (section, place) = error.position().unwrap();
     assert_eq!(section, 1);
     assert!((4..14).contains(&place));
     error.fault()
@@ -68,8 +68,21 @@ fn after_filter(code: u8, last: &[u8]) -> LoadFault {
 fn an_empty_body_misses_its_settings_at_no_place() {
     let error = error(&[]);
     assert_eq!(error.fault(), LoadFault::MissingSection);
-    assert_eq!(error.place(), None);
+    assert_eq!(error.position(), None);
     assert_eq!(error.to_string(), "missing settings");
+}
+
+#[test]
+fn a_header_of_a_section_that_is_cut_off_lies_in_no_section() {
+    let settings = body(&[(1, SETTINGS.to_vec())]);
+    for length in 1..4 {
+        for complete in [&[][..], &settings] {
+            let cut_off = [complete, &[2, 0, 0][..length]].concat();
+            let error = load(&Image::new(cut_off).bytes()).unwrap_err();
+            assert_eq!(error.fault(), LoadFault::Truncated);
+            assert_eq!(error.position(), None);
+        }
+    }
 }
 
 #[test]
@@ -84,7 +97,10 @@ fn a_body_with_another_checksum_is_damaged() {
     let mut bytes = Image::of(&typical()).bytes();
     bytes[BODY + 100] ^= 1;
     let error = load(&bytes).unwrap_err();
-    assert_eq!((error.fault(), error.place()), (LoadFault::Damaged, None));
+    assert_eq!(
+        (error.fault(), error.position()),
+        (LoadFault::Damaged, None)
+    );
 }
 
 #[test]
@@ -97,7 +113,7 @@ fn a_newer_version_is_named_before_any_other_fault() {
     bytes[BODY] ^= 1;
     let error = load(&bytes).unwrap_err();
     assert_eq!(
-        (error.fault(), error.place()),
+        (error.fault(), error.position()),
         (LoadFault::NewerVersion, None)
     );
 }
@@ -113,7 +129,7 @@ fn every_reserved_byte_has_to_be_0() {
     content[1] = 1;
     let error = load(&Image::new(content).bytes()).unwrap_err();
     assert_eq!(
-        (error.fault(), error.place()),
+        (error.fault(), error.position()),
         (LoadFault::Header, Some((1, 0)))
     );
 }
@@ -148,7 +164,7 @@ fn content_after_the_settings_is_refused() {
     settings.push(0);
     let error = error(&[(1, settings)]);
     let expected = (LoadFault::TrailingBytes, Some((1, 14)));
-    assert_eq!((error.fault(), error.place()), expected);
+    assert_eq!((error.fault(), error.position()), expected);
 }
 
 #[test]
@@ -156,7 +172,7 @@ fn sections_that_no_version_1_has_are_refused() {
     for code in [0, 5, 0x0f, 0x10, 0x16, 0x46, 0x51, 0xf4, 0xff] {
         let error = error(&with(code, &[]));
         let expected = (LoadFault::UnknownSection, Some((code, 14)));
-        assert_eq!((error.fault(), error.place()), expected);
+        assert_eq!((error.fault(), error.position()), expected);
     }
 }
 
@@ -314,7 +330,7 @@ fn chops(content: &[u8]) -> Result<(), (LoadFault, usize)> {
     sections.push((0x15, content.to_vec()));
     let result = load(&Image::new(body(&sections)).bytes());
     result.map(|_| ()).map_err(|error| {
-        let (section, offset) = error.place().unwrap();
+        let (section, offset) = error.position().unwrap();
         assert_eq!(section, 0x15);
         (error.fault(), usize::from(offset) - 25)
     })
@@ -341,7 +357,10 @@ fn chops_on_a_track_without_a_sampler_are_refused() {
     let chop = [0, 0, 0, 0, 0, 0, 1, 0];
     let without_modules = error(&with(0x15, &chop));
     let expected = (LoadFault::RefusedChops, Some((0x15, 14)));
-    assert_eq!((without_modules.fault(), without_modules.place()), expected);
+    assert_eq!(
+        (without_modules.fault(), without_modules.position()),
+        expected
+    );
     for module in [[0, 0, 0], [0, 7, 0], [1, 4, 0]] {
         let mut sections = with(0x11, &module);
         sections.push((0x15, chop.to_vec()));

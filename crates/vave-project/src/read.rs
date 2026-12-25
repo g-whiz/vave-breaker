@@ -137,7 +137,8 @@ struct Position {
     offset: u16,
     /// The offset of the field that was read last.
     field: u16,
-    section: u8,
+    /// The code of the section, or `None` between two sections.
+    section: Option<u8>,
 }
 
 /// The items that the clips have taken so far.
@@ -192,7 +193,7 @@ impl Reading {
                 end: length,
                 offset: 0,
                 field: 0,
-                section: 0,
+                section: None,
             },
             last: None,
             track: None,
@@ -272,7 +273,10 @@ impl Input<'_> {
 
     /// Reports a fault in the field that was read last.
     const fn error(&self, fault: LoadFault) -> LoadError {
-        LoadError::at(fault, self.position.section, self.position.field)
+        match self.position.section {
+            Some(section) => LoadError::at(fault, section, self.position.field),
+            None => LoadError::new(fault),
+        }
     }
 
     fn take<const N: usize>(&mut self) -> Result<[u8; N], LoadError> {
@@ -381,6 +385,7 @@ impl Input<'_> {
             return Err(self.error(LoadFault::TrailingBytes));
         }
         self.position.end = self.position.length;
+        self.position.section = None;
         Ok(())
     }
 }
@@ -414,7 +419,7 @@ impl Reader<'_> {
 
     fn section(&mut self) -> Result<(), LoadError> {
         let [code, reserved, low, high] = self.input.take::<SECTION_HEADER>()?;
-        self.input.position.section = code;
+        self.input.position.section = Some(code);
         let section = Section::from_code(code);
         let section = section.ok_or_else(|| self.input.error(LoadFault::UnknownSection))?;
         let last = self.state.last;

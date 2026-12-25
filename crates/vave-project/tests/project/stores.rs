@@ -348,7 +348,7 @@ fn a_save_that_no_load_would_take_names_the_fault_and_writes_nothing() {
                 panic!("another error than a refusal");
             };
             assert_eq!(error.fault(), fault);
-            assert!(error.place().is_some());
+            assert!(error.position().is_some());
         }
         assert_eq!(unit.writes(), writes);
         unit.start();

@@ -259,8 +259,9 @@ fn load_all(open: &Project, seed: u32, count: u32) -> HashMap<Option<LoadFault>,
                 None
             }
             Err(error) => {
-                assert_eq!(error.place().is_none(), is_empty);
-                if let Some((section, offset)) = error.place() {
+                let is_truncated = error.fault() == LoadFault::Truncated;
+                assert!(error.position().is_some() || is_empty || is_truncated);
+                if let Some((section, offset)) = error.position() {
                     assert!(usize::from(offset) <= 15_872, "{section}");
                 }
                 Some(error.fault())

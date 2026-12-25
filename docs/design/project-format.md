@@ -335,7 +335,7 @@ The alternative of decoding straight into the open project needs no scratch memo
 
 A parameter that the project does not name takes its default. Every loop is bounded by the length of the body, which is at most 15,872 bytes, or by a count of `vave-seq` or `vave-mod`. No function allocates, recurses, or panics.
 
-`LoadError` holds a fault, the section, and the offset in the body, so the screen and a test can name the place. These are the faults:
+`LoadError` holds a fault and its position, which is the section and the offset in the body, so the screen and a test can name them. A fault outside every section has no position, such as a header of a section that is cut off. These are the faults:
 
 | Fault | Meaning |
 | --- | --- |

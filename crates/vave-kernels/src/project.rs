@@ -109,7 +109,7 @@ fn crc(bytes: &[u8]) -> u32 {
 
 /// Returns 0 for a success, and the section and the offset of a fault.
 fn result_word(result: Result<(), LoadError>) -> u32 {
-    match result.map_err(LoadError::place) {
+    match result.map_err(LoadError::position) {
         Ok(()) => 0,
         Err(None) => 1,
         Err(Some((section, offset))) => u32::from(section) << 16 | u32::from(offset),

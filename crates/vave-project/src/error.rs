@@ -83,18 +83,21 @@ impl core::fmt::Display for LoadFault {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LoadError {
     fault: LoadFault,
-    place: Option<(u8, u16)>,
+    position: Option<(u8, u16)>,
 }
 
 impl LoadError {
     pub(crate) const fn new(fault: LoadFault) -> Self {
-        Self { fault, place: None }
+        Self {
+            fault,
+            position: None,
+        }
     }
 
     pub(crate) const fn at(fault: LoadFault, section: u8, offset: u16) -> Self {
         Self {
             fault,
-            place: Some((section, offset)),
+            position: Some((section, offset)),
         }
     }
 
@@ -105,17 +108,18 @@ impl LoadError {
     }
 
     /// Returns the identifier of the section with the fault and the offset in the
-    /// body, or `None` when the fault concerns no section.
+    /// body, or `None` when the fault lies in no section, such as a header of a section
+    /// that is cut off.
     #[must_use]
-    pub const fn place(self) -> Option<(u8, u16)> {
-        self.place
+    pub const fn position(self) -> Option<(u8, u16)> {
+        self.position
     }
 }
 
 impl core::fmt::Display for LoadError {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.fault.fmt(formatter)?;
-        match self.place {
+        match self.position {
             Some((section, offset)) => {
                 write!(formatter, " in section {section:#04x} at byte {offset}")
             }
@@ -207,8 +211,9 @@ pub enum DeleteError {
     /// The only room holds a newer, damaged version of another project. Only the user
     /// can allow a deletion to replace it.
     DamagedCopy(DamagedCopy),
-    /// An old copy could be neither erased nor made invalid. If it is a copy of this
+    /// An old copy could be neither erased nor made invalid. If it is an older copy of this
     /// project, the project is still there. Otherwise it may come back after a restart.
+    /// [`Store::slot`](crate::Store::slot) shows whether the project is there now.
     NotErased,
 }
 
