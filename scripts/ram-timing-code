@@ -139,8 +139,8 @@ def known_tables(directory, elf, image):
 def described_places(directory, elf, image):
     """Returns the addresses of the words with the small fields in each table of
     descriptions of parameters. Such a table has no name of its own in the file, so all
-    of its rows have to fit: a default of at most 1, scope, access, note value or 0xFF,
-    unit, the number of the row, and a zero."""
+    of its rows have to fit: a default of at most 1, scope, the mark of a parameter that
+    was added later, access, note value or 0xFF, unit, and the number of the row."""
     places = set()
     for line in tool(directory, "llvm-readelf", "-s", "-W", elf).splitlines():
         fields = line.split()
@@ -151,10 +151,10 @@ def described_places(directory, elf, image):
         if not size or size % DESCRIPTION.size or size > 256 * DESCRIPTION.size:
             continue
         if all(
-            default <= 0x8000 and scope <= 1 and access <= 2 and note in (0, 1, 2, 0xFF)
-            and unit <= 5 and number == row and end == 0
+            default <= 0x8000 and scope <= 1 and later <= 1 and access <= 2
+            and note in (0, 1, 2, 0xFF) and unit <= 5 and number == row
             for row, place in enumerate(rows)
-            for default, scope, access, note, unit, number, end in [DESCRIPTION.unpack_from(image, place - START)]
+            for default, scope, later, access, note, unit, number in [DESCRIPTION.unpack_from(image, place - START)]
         ):
             places.update(place + offset for place in rows for offset in (20, 24))
     return places

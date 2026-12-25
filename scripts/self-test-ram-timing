@@ -122,8 +122,8 @@ for address in 0x11c10 0x40200 0x2200000; do
 done
 
 # A row of a table that describes parameters, with a note value that does not exist.
-change word:0x000403ff word:0x00040211
-reject_code "its data holds the address 0x40211"
+change word:0x0205ff01 word:0x02051101
+reject_code "its data holds the address 0x2051101"
 
 change csync csync
 sed --in-place '/:(\.rodata\.cst4)$/d' "${work}/changed.map"
