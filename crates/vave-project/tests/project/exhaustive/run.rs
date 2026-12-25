@@ -134,6 +134,10 @@ pub(super) fn drive(mut step: impl FnMut() -> Option<End>) -> End {
 
 /// Returns the state after a run, with the labels that follow from its
 /// end.
+///
+/// A completed write ends the doubt about a damaged slot. The one exception is an old copy
+/// whose header cannot be read at that time. The store does not know its number, so the copy
+/// can come back with a number that is not lower than the new one.
 pub(super) fn settle(
     before: &State,
     mut after: State,
@@ -147,6 +151,11 @@ pub(super) fn settle(
     };
     if end == Some(End::Done) {
         *may_be_empty = request.is_deletion;
+        let [_, mut own] = copies();
+        let can_come_back = own.any(|copy| copy.header == Part::Weak { is_valid: false });
+        if after.damaged == Some(request.slot) && !can_come_back {
+            after.damaged = None;
+        }
     } else if request.is_deletion {
         let is_kept =
             |copy: &Copy| copy.label != Label::Old && !copy.is_mark && copy.header == Part::Solid;

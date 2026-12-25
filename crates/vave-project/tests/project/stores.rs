@@ -1,17 +1,17 @@
-use core::cell::Cell;
+use core::{cell::Cell, fmt::Debug};
 
 use vave_mod::{InsertIndex, Interpolation, LaneIndex, ModuleDescriptor, ModuleKind, Patch, Place};
 use vave_project::{
-    DeleteError, FlashError, FlashPlace, LoadFault, PAGE_BYTES, PLACE_BYTES, PLACES, PROJECTS,
-    PageIndex, Progress, Project, ProjectFlash, ProjectName, SaveError, SaveStart, SectorIndex,
-    SlotContent, Store,
+    DeleteError, FlashError, FlashPlace, LoadFault, PAGE_BYTES, PLACE_BYTES, PLACES, PageIndex,
+    Progress, Project, ProjectFlash, ProjectName, SaveError, SaveStart, SectorIndex, SlotContent,
+    Store,
 };
 
 use vave_seq::{Edit, LaneSettings, PhantomStep};
 
 use crate::{
     compare::assert_same,
-    flash::{CONFIRMATION, Fault, Unit, slot},
+    flash::{CONFIRMATION, Fault, HEADER, Unit, ZEROS, slot},
     modules::{CATALOGUE, FILTER, SAMPLER},
     projects::{add_module, clip, edit, largest, note, random, typical},
     raw::{BODY, Image, body_of, correct, crc, stored},
@@ -150,23 +150,99 @@ fn a_save_without_a_step_writes_nothing() {
     assert_eq!(state(&unit, 0).0, ready("A"));
 }
 
-#[test]
-fn a_finished_save_writes_nothing_more() {
-    let mut unit = Unit::new(1);
-    let (project, mut scratch) = (named("A"), Patch::new());
-    let save = unit
-        .store_mut()
-        .save(slot(0), None, &project, &CATALOGUE, &mut scratch)
-        .unwrap();
-    let SaveStart::Writing(mut save) = save else {
-        panic!("nothing to write");
+/// Makes the steps of a write until it ends, and then `more` steps, which have to return the
+/// same result.
+fn drive<E: Copy + Debug + PartialEq>(
+    mut step: impl FnMut() -> Result<Progress, E>,
+    more: usize,
+) -> Result<Progress, E> {
+    let end = loop {
+        let result = step();
+        if result != Ok(Progress::Working) {
+            break result;
+        }
     };
-    while save.step() == Ok(Progress::Working) {}
-    let progress = save.step();
-    assert_eq!(progress, Ok(Progress::Done));
-    let writes = unit.writes();
-    unit.save(0, &project).unwrap();
-    assert_eq!(unit.writes(), writes);
+    for _ in 0..more {
+        assert_eq!(step(), end);
+    }
+    end
+}
+
+/// Ends a save in the first slot, and checks that more steps of it change nothing in the
+/// flash.
+fn end_save(unit: &Unit, project: &Project) -> Result<Progress, SaveError> {
+    let end = |more| {
+        let (mut unit, mut scratch) = (unit.clone(), Patch::new());
+        let store = unit.store_mut();
+        let save = store.save(slot(0), None, project, &CATALOGUE, &mut scratch);
+        let Ok(SaveStart::Writing(mut save)) = save else {
+            panic!("nothing to write");
+        };
+        (drive(|| save.step(), more), unit)
+    };
+    let ((result, ended), (_, stepped)) = (end(0), end(5));
+    assert_same_flash(&ended, &stepped);
+    result
+}
+
+/// Does the same with a deletion.
+fn end_deletion(unit: &Unit) -> Result<Progress, DeleteError> {
+    let end = |more| {
+        let mut unit = unit.clone();
+        let mut delete = unit.store_mut().delete(slot(0), None).unwrap();
+        (drive(|| delete.step(), more), unit)
+    };
+    let ((result, ended), (_, stepped)) = (end(0), end(5));
+    assert_same_flash(&ended, &stepped);
+    result
+}
+
+fn assert_same_flash(ended: &Unit, stepped: &Unit) {
+    assert_eq!(ended.writes(), stepped.writes());
+    for place in 0..5 {
+        assert!(ended.place(place) == stepped.place(place), "place {place}");
+    }
+}
+
+#[test]
+fn an_ended_save_writes_nothing_more() {
+    let new = named("New");
+    let mut unit = Unit::new(1);
+    unit.save(0, &named("Old")).unwrap();
+    assert_eq!(end_save(&unit, &new), Ok(Progress::Done));
+    unit.fail_after(HEADER, Fault::Error);
+    assert_eq!(end_save(&unit, &new), Err(SaveError::Flash));
+    unit.fail_after(CONFIRMATION, Fault::WrongBit);
+    assert_eq!(end_save(&unit, &new), Err(SaveError::Verify));
+    unit.clear_fault();
+    for (_, project) in refused_projects() {
+        let result = end_save(&unit, &project);
+        assert!(matches!(result, Err(SaveError::Refused(_))), "{result:?}");
+    }
+
+    for number in 1..4 {
+        unit.save(number, &named("Other")).unwrap();
+    }
+    unit.break_places(vec![4]);
+    assert_eq!(end_save(&unit, &new), Err(SaveError::NoGoodPlace));
+}
+
+#[test]
+fn an_ended_deletion_writes_nothing_more() {
+    let mut unit = Unit::new(1);
+    unit.save(0, &named("A")).unwrap();
+    assert_eq!(end_deletion(&unit), Ok(Progress::Done));
+    unit.fail_after(ZEROS + 2, Fault::Error);
+    assert_eq!(end_deletion(&unit), Err(DeleteError::Flash));
+    unit.clear_fault();
+
+    for number in 1..4 {
+        unit.save(number, &named("Other")).unwrap();
+    }
+    unit.break_places(vec![4]);
+    assert_eq!(end_deletion(&unit), Ok(Progress::Done));
+    unit.kill_places(vec![4]);
+    assert_eq!(end_deletion(&unit), Err(DeleteError::NotErased));
 }
 
 /// Projects that `Project` can hold and no load takes, each with the fault.
@@ -529,6 +605,16 @@ fn a_failed_load_changes_no_project() {
 }
 
 #[test]
-fn every_slot_has_room_and_one_place_stays_free() {
-    assert_eq!(PLACES, PROJECTS + 1);
+fn every_slot_can_be_saved_again_while_all_are_full() {
+    let mut unit = Unit::new(1);
+    for round in ["First", "Second", "Third"] {
+        let project = |number: u8| named(&format!("{round} {number}"));
+        for number in 0..4 {
+            unit.save(number, &project(number)).unwrap();
+        }
+        unit.start();
+        for number in 0..4 {
+            assert_same(&unit.load(number).unwrap(), &project(number));
+        }
+    }
 }

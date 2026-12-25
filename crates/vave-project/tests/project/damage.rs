@@ -1,4 +1,4 @@
-use vave_project::StoredCopy;
+use vave_project::{LoadFault, StoredCopy};
 
 use crate::{
     compare::assert_same,
@@ -73,13 +73,40 @@ fn change_randomly(seed: u32, count: u32) {
     }
 }
 
+/// Returns the lengths of the bodies that end with each section, from the shortest on.
+fn section_ends(body: &[u8]) -> Vec<usize> {
+    let mut ends = Vec::new();
+    let mut end = 0;
+    while let Some([_, _, low, high]) = body.get(end..end + 4) {
+        end += 4 + usize::from(u16::from_le_bytes([*low, *high]));
+        ends.push(end);
+    }
+    assert_eq!(end, body.len());
+    ends
+}
+
+/// Checks that a body with only some of its bytes loads if whole sections are left, and is
+/// refused otherwise.
+fn check_truncation(name: &str, file: &Bytes, length: usize) {
+    let fault = load_over(&SMALL, &truncate(file, length)).map_err(|error| error.fault());
+    let expected = match length {
+        0 => Err(LoadFault::MissingSection),
+        _ if section_ends(body_of(file)).contains(&length) => Ok(()),
+        _ => Err(LoadFault::Truncated),
+    };
+    assert_eq!(fault.map(|_| ()), expected, "{name} {length}");
+}
+
 #[test]
 fn some_truncated_projects_are_refused() {
     for (name, file, _) in files::all() {
         let length = body_of(&file).len();
-        for length in (0..length).step_by(97) {
-            let result = load(&truncate(&file, length));
-            assert!(result.is_err() || length >= 16, "{name} {length}");
+        let ends = section_ends(body_of(&file)).into_iter();
+        let near_ends = ends.flat_map(|end| [end - 1, end, end + 1, end + 4]);
+        for length in (0..length).step_by(97).chain(near_ends) {
+            if length <= body_of(&file).len() {
+                check_truncation(name, &file, length);
+            }
         }
     }
 }
@@ -101,10 +128,10 @@ fn some_random_changes_cause_no_panic() {
 
 #[test]
 #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
-fn no_truncation_causes_a_panic() {
-    for (_, file, _) in files::all() {
-        for length in 0..body_of(&file).len() {
-            check(&truncate(&file, length));
+fn every_truncated_project_is_refused() {
+    for (name, file, _) in files::all() {
+        for length in 0..=body_of(&file).len() {
+            check_truncation(name, &file, length);
         }
     }
 }

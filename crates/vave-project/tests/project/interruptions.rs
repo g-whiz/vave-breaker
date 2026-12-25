@@ -86,16 +86,19 @@ fn write(unit: &mut Unit, project: Option<&Project>, steps: usize) -> Result<boo
     progress.map(|progress| progress == Progress::Done)
 }
 
-/// Checks that slot 0 shows one of two versions at each start, that the other slots
-/// are as before, and that the next save ends all doubt.
-fn check_after(mut unit: Unit, count: u8, new: Option<&str>) {
+/// Checks that slot 0 shows the new version at each start, or one of two versions if the
+/// write did not end, that the other slots are as before, and that the next save ends all
+/// doubt.
+fn check_after(mut unit: Unit, count: u8, new: Option<&str>, is_done: bool) {
     unit.clear_fault();
     unit.protect(Vec::new());
     let old = (count > 0).then_some("Old");
     for _ in 0..4 {
         unit.start();
         let project = shown(&unit, 0);
-        assert!([old, new].contains(&project.as_deref()), "{project:?}");
+        let project = project.as_deref();
+        let is_old = !is_done && project == old;
+        assert!(project == new || is_old, "{project:?}, done: {is_done}");
         for number in 1..4 {
             let expected = (number < count).then_some("Old");
             assert_eq!(shown(&unit, number).as_deref(), expected);
@@ -145,10 +148,11 @@ fn check_every_fault(
                         assert!(number > 0, "no write had a fault");
                         break;
                     }
-                    if is_done == Ok(true) {
+                    let is_done = is_done == Ok(true);
+                    if is_done {
                         assert_eq!(shown(&unit, 0), new, "{fault:?} at {number}");
                     }
-                    check_after(unit, count, new.as_deref());
+                    check_after(unit, count, new.as_deref(), is_done);
                 }
             }
         }
@@ -176,7 +180,7 @@ fn check_every_drop(project: Option<&Project>) {
             unit.start();
             unit.protect(needed(&unit, project.is_none()));
             let is_done = write(&mut unit, project, steps).unwrap();
-            check_after(unit, count, new.as_deref());
+            check_after(unit, count, new.as_deref(), is_done);
             if is_done {
                 break;
             }

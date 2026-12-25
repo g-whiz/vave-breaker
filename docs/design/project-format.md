@@ -559,6 +559,8 @@ The rejected alternative was a repair that erases all free places to end such a 
 
 The cleaning has the same limit: it cannot tell a disturbed header from an unfinished copy. It reads all places again after each erase, which helps only if the disturbance ends in time. A copy whose confirmation is disturbed also loses its protection while an older confirmed copy exists. This design accepts both, because the vendor note calls the effect very improbable.
 
+One case can make a completed save disappear, and the owner has not decided on it (question 12 in Section 12). If a sound header becomes unreadable after the first write of a session, the next save of the project slot does not see its sequence number. The store does not clean again, because no write has failed. If the save also chooses another place, the unreadable copy stays, and its number can be higher than that of the new copy. Once its header reads as valid again, the older version opens. A start before the save prevents this, because the cleaning then erases the place.
+
 A load does not fall back to an older copy when the check of Section 6 refuses the current one. Its CRC is right, so a power cut is not the cause, and the user should see the reason.
 
 ### 7.5. Deleting a Project
@@ -855,7 +857,8 @@ Most tests use a catalogue of their own with small and full modules, and a simul
 - Identifiers: the two tests of Section 3.4 compare `CATALOGUE` with the recorded file. Further tests change each kind of identifier in a small module and show that a recorded line breaks, and that an addition breaks none.
 - Playback: a project with the modules of `CATALOGUE` plays from its first scene, once as it is and once after a save and a load. Every sample after the inserts and every value of the tracks and the mixer has the same bits. The cases are each parameter of the sampler track and of a synthesizer track at each of its ends, all parameters at one end, and random values. The project has all inserts, modulators, connections, lanes, chops, and chords whose notes were not added in the order of a save.
 - Codes: each code of Section 5.5 and each byte of a note is compared with a literal number, because the writer and the reader share their tables, and a round trip does not notice two codes that change places. The names in the lists of `MELODIC_EFFECTS` and of the modulators are pinned in their order as well.
-- Damaged input: for each example file, every possible truncation, every changed bit, and 100,000 random changes of several bytes, each once with the old CRC and once with a corrected one. No case panics. Each load goes over an open project. It gives an error and leaves that project unchanged, or it gives a valid project that equals the one of a load into an empty project and survives another round trip.
+- Truncated input: each possible length of the body of each example file. A body loads if it ends with a section, and any other one gives `Truncated`, or `MissingSection` if it is empty.
+- Damaged input: for each example file, every changed bit, and 100,000 random changes of several bytes, each once with the old CRC and once with a corrected one. No case panics. Each load goes over an open project. It gives an error and leaves that project unchanged, or it gives a valid project that equals the one of a load into an empty project and survives another round trip.
 - Structure: random sequences of sections and records with correct lengths and random content reach each fault of Section 6 at least once. Each fault also has a named case.
 - Limits: a project with one note, page, connection, or drum track too many is refused, and one at the limit is accepted.
 - Power cuts: a save and a delete are cut before, during, and after every step. The simulated flash leaves a random part of the bits of an interrupted erase or program unchanged. After a new scan, the project is the old or the new one, all others are unchanged, and the next save succeeds. The test covers 0, 1, and 4 stored projects.
@@ -868,6 +871,7 @@ Most tests use a catalogue of their own with small and full modules, and a simul
 - Names: 0 and 12 characters and each allowed character survive a save. A name with 13 characters, a character outside `0x20` to `0x7E`, a space at an end, or a byte after its end is refused, also in a header with a correct CRC.
 - List: each state of Section 7.8 comes from a named content of the flash. For random content, `check` and `load` give the same result.
 - Work of the encoder: a part of the body is encoded from the piece in which the last part starts, or from its own when the parts do not overlap, and never from an earlier one.
+- Ended writes: after each kind of end, more calls of `step` return the same result and leave the flash as it is.
 - Changes: documentation tests with `compile_fail` show that an edit and a look at the store during a save do not compile. A second save without a change writes nothing, also when a write of another project has ended without room or without a number in between. The first save after a scan always writes, and a new name alone is a change.
 - Versions: a header with version 2 and a correct CRC gives `NewerVersion`, and saves of the other projects never use its place.
 - Lists: a choice keeps its entry when the list gets longer.
@@ -896,6 +900,7 @@ These properties hold in every state:
 
 - Each project slot shows the last version that was reported as saved, or a later one whose save did not end. It shows no project only if it held none, or if a deletion has begun.
 - A save or a deletion fails only in a run with a fault, and `DamagedCopy` appears only with damage, or with a bad place and an interruption together.
+- With damage, the damaged project slot may show anything until its next save or deletion that ends with `Done`, and from then on the first property holds for it too. The exception is a copy whose header cannot be read during that write (Section 7.4).
 - With damage, no other project than the damaged one changes. The newest confirmed copy of the damaged one, if its body is damaged, stays as it is until a save or a deletion of the same slot, or one with `replace`.
 - A save or a deletion after `Done` that repeats the last one writes nothing, unless the deletion had to erase.
 
@@ -947,12 +952,13 @@ These sequences are also named tests. A, B, and the numbers stand for projects a
 | `damaged_newer_copy` | With 4 projects, the newest copy of A reads as damaged, and A shows its older version. Save B without and with `replace`. Repeat it with a deletion of B. | First `DamagedCopy` for the copy of A, which stays unchanged, also with a `replace` for a copy of A that has another sequence number or another body, then `Done` |
 | `cleaning_is_repeated` | Drop a save after the first erase of its cleaning, and save again | The second save cleans every free place without a valid header |
 
-Two sequences have two interruptions and show the gap of Section 7.3. Their tests record the present result, so that a change of the protocol that closes the gap is noticed:
+Two sequences have two interruptions and show the gap of Section 7.3. The third one has no interruption and shows the gap of Section 7.4. Their tests record the present result, so that a change of the protocol that closes a gap is noticed:
 
 | Test | Sequence | Result |
 | --- | --- | --- |
 | `gap_other_save_loses_project` | Save A at 0. Cut the next save of A at 1 in step 7, and start with an invalid confirmation. Cut a further save of A at 1 in the zeros of step 1, and let the copy read as valid. Save B, which takes place 0. Start with the copy at 1 invalid. | A is lost or damaged |
 | `gap_old_version_returns` | In one session, save A at 0 with an error in step 7, at 1 without a fault, and at 2 with an error in step 7. The confirmation at 0 reads as invalid and the one at 2 as valid. Save B, which passes over the failed place 0 and takes place 1. Start with the opposite readings. | A opens as the version of place 0, although the one of place 1 was reported as saved |
+| `gap_unreadable_header_comes_back_after_a_save` | In one session, save A at 0 and 1, and C at 0 and 2. The header at 1 cannot be read. Save A, which goes to place 0 with the number 1. Start with the header at 1 valid. | A opens as the version of place 1, although the one of place 0 was reported as saved. With a start before the last save, A opens as the version that was saved last. |
 
 ## 11. Order of the Work
 
@@ -984,9 +990,10 @@ Technical questions:
     - Read the confirmation page, the rest of the sector, and the neighbouring sectors as well. Nothing there may have changed.
     - Cut the power during the zeros, at different moments, and read the same areas again. Only the header page may differ.
 
-Later question for the owner:
+Later questions for the owner:
 
 11. Does the design of Section 7.9 for switching projects during playback (OD-118) suit the owner? The second project needs memory of its own, because it no longer fits into the free part of the 48 KiB of the open project. Also, an old project with changes blocks the next switch until playback stops. The alternative is a short pause for each load.
+12. Should the store close the gap of Section 7.4 in which a header that cannot be read for a time returns after a completed save? The store could remember the project slot and the sequence number of each copy whose header it has read since the start, as it does for failed erases (Section 7.5). A new copy would then get a higher number. That changes what the store remembers, so the model of the exhaustive test has to follow and the large searches have to run again. The alternative is to accept the gap as very improbable.
 
 ## 13. Security Considerations
 
