@@ -49,6 +49,10 @@ mod round_trips;
 #[cfg(test)]
 mod sequences;
 #[cfg(test)]
+mod settings;
+#[cfg(test)]
+mod shared_modules;
+#[cfg(test)]
 mod stores;
 #[cfg(test)]
 mod structure;

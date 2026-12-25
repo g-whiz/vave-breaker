@@ -54,7 +54,7 @@ The type `Project` holds everything that a save writes and a load fills:
 
 The chops lie beside the `Patch`, because they are no parameters (Section 4.2.2 of `docs/design/engine.md`). Every track has room for them, although only a sampler plays them, so that the type needs no rule about instruments. Each choice of an instrument for a track empties its chops, as it removes the lanes of the old one. This is so even if the same sampler is chosen again.
 
-`Settings` is needed because `Song` does not hold these values. `Sequencer` takes them as commands, and its status returns the tempo and the launch quantization, but the key and mode only as they apply to a track. After a load, the firmware calls `Sequencer::reset` and then sends the settings as commands.
+`Settings` is needed because `Song` does not hold these values. `Sequencer` takes them as commands, and its status returns the tempo and the launch quantization, but the key and mode only as they apply to a track. After a load, the firmware calls `Sequencer::reset` and then sends the commands of `Settings::commands`, so that no caller can leave one out.
 
 `Patch` describes one track and has no place for a send effect or the master chain. `SharedModule` therefore holds a `ModuleDescriptor` and 12 values. It moves to `vave-engine` if that crate needs the same type.
 
@@ -118,7 +118,7 @@ These rules keep the identifiers that projects store stable. They bind from the 
 3. A list keeps its entries in their order. New ones join at the end.
 4. A parameter that takes a lane or a connection goes on to do so. A load would otherwise refuse the projects that have one.
 5. An instrument keeps its chops, and at least as many tracks.
-6. A parameter that joins later has a default that leaves the sound of older projects as it was, and that default never changes. The defaults of the parameters that a module had at first may change, because a save stores every value.
+6. A parameter that joins later has a default that leaves the sound of older projects as it was, and that default never changes. The defaults of the parameters that a module had at first may change, because a save always stores their values.
 
 The file `tests/project/files/v1/identifiers.txt` records these rules as facts, one in each line, with the names of the parameters and entries. A test fails if a recorded line is no longer true. A second test fails if a new fact is missing in the file, so an addition only adds lines. It then writes the complete new file to `target/tmp/identifiers.txt`, and its message names the path. The modulators of `vave-mod` are in the file too, because a project stores their numbers in the same way. A new name for the same parameter also changes a line, and the reviewer decides that it is only a name. For rule 6, the file lists for each module the numbers of the parameters that it had at first, such as `0-6, 8-11` for `MIXER`, and it records the default of every other one. A parameter that fills a gap therefore counts as a later one. The first version has none. A third test fails if a later parameter lacks the mark `Descriptor::added_later`, or if one of the first ones has it. Whether a default leaves older projects as they were is up to the reviewer.
 
@@ -736,6 +736,9 @@ impl Project {
     pub const fn chops_mut(&mut self, track: TrackIndex) -> &mut Chops;
     pub const fn settings_mut(&mut self) -> &mut Settings;
     pub const fn shared_mut(&mut self) -> &mut [SharedModule; SHARED_PLACES];
+}
+impl Settings {
+    pub const fn commands(self) -> [Command; 3];
 }
 impl ProjectName {
     pub const fn new(name: &str) -> Result<Self, NameError>;

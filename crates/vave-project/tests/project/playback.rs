@@ -145,13 +145,8 @@ fn play(project: &Project, blocks: usize, heard: &[u8]) -> Sound {
     let mut sequencer = Sequencer::new();
     let first = SceneIndex::new(0).unwrap();
     let scene = *project.song().scene(first);
-    for command in [
-        Command::Tempo(settings.tempo()),
-        Command::Mode(settings.key(), settings.mode()),
-        Command::Quantization(settings.quantization()),
-        Command::Scene(first, scene),
-        Command::Start,
-    ] {
+    let start = [Command::Scene(first, scene), Command::Start];
+    for command in settings.commands().into_iter().chain(start) {
         sequencer.command(command);
     }
     let mut tracks: Vec<_> = TrackIndex::all()

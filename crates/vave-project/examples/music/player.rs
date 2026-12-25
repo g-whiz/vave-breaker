@@ -56,11 +56,7 @@ pub(crate) fn play(
     let mut patches = Box::new(project.patches().clone());
     let (mut sequencer, mut events) = (Sequencer::new(), BlockOutput::new());
     let settings = project.settings();
-    for command in [
-        Command::Tempo(settings.tempo()),
-        Command::Mode(settings.key(), settings.mode()),
-        Command::Quantization(settings.quantization()),
-    ] {
+    for command in settings.commands() {
         sequencer.command(command);
     }
 

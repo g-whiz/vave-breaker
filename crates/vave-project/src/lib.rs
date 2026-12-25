@@ -47,8 +47,7 @@ mod writer;
 
 pub use catalogue::{Catalogue, CatalogueError, Instrument, ModuleLists};
 pub use counts::{
-    BODY_BYTES, NAME_BYTES, PAGE_BYTES, PLACE_BYTES, PLACE_PAGES, PLACE_SECTORS, PLACES, PROJECTS,
-    SECTOR_BYTES, SHARED_PARAMETERS, SHARED_PLACES,
+    BODY_BYTES, PAGE_BYTES, PLACE_BYTES, PLACES, PROJECTS, SECTOR_BYTES, SHARED_PLACES,
 };
 pub use error::{DamagedCopy, DeleteError, LoadError, LoadFault, SaveError};
 pub use flash::{FlashError, ProjectFlash};

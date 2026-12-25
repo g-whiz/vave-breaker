@@ -22,22 +22,22 @@ pub const SECTOR_BYTES: usize = 4096;
 pub const PAGE_BYTES: usize = 256;
 
 /// The number of sectors of a flash place.
-pub const PLACE_SECTORS: usize = 4;
+pub(crate) const PLACE_SECTORS: usize = 4;
 
 /// The number of bytes of a flash place.
 pub const PLACE_BYTES: usize = PLACE_SECTORS * SECTOR_BYTES;
 
 /// The number of pages of a flash place.
-pub const PLACE_PAGES: usize = PLACE_BYTES / PAGE_BYTES;
+pub(crate) const PLACE_PAGES: usize = PLACE_BYTES / PAGE_BYTES;
 
 /// The number of places for modules that all tracks share.
 pub const SHARED_PLACES: usize = 8;
 
 /// The largest number of parameters of a shared module.
-pub const SHARED_PARAMETERS: usize = 12;
+pub(crate) const SHARED_PARAMETERS: usize = 12;
 
 /// The largest number of characters of a name.
-pub const NAME_BYTES: usize = 12;
+pub(crate) const NAME_BYTES: usize = 12;
 
 /// The first byte of the confirmation.
 pub(crate) const CONFIRMATION_START: usize = PAGE_BYTES;

@@ -1,8 +1,8 @@
 use vave_engine::chops::Chops;
 use vave_mod::{Descriptor, ModuleDescriptor, Norm, Patch, PatchChange, PatchError, Place};
 use vave_seq::{
-    Changed, Edit, EditError, History, HistoryError, Key, LaunchQuantization, Mode, OTHER_BYTES,
-    Other, Song, TRACKS, Tempo, TrackIndex,
+    Changed, Command, Edit, EditError, History, HistoryError, Key, LaunchQuantization, Mode,
+    OTHER_BYTES, Other, Song, TRACKS, Tempo, TrackIndex,
 };
 
 use crate::counts::{NAME_BYTES, SHARED_PARAMETERS, SHARED_PLACES};
@@ -118,12 +118,8 @@ impl Settings {
     /// [`Sequencer`](vave_seq::Sequencer).
     #[must_use]
     pub const fn new() -> Self {
-        const TEMPO: Tempo = match Tempo::new(12_000) {
-            Ok(tempo) => tempo,
-            Err(_) => Tempo::MIN,
-        };
         Self {
-            tempo: TEMPO,
+            tempo: Tempo::DEFAULT,
             key: Key::C,
             mode: Mode::Chromatic,
             quantization: LaunchQuantization::Bar,
@@ -173,6 +169,34 @@ impl Settings {
     #[must_use]
     pub const fn quantization(self) -> LaunchQuantization {
         self.quantization
+    }
+
+    /// Returns the commands that give every setting to a sequencer.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_project::Project;
+    /// use vave_seq::Sequencer;
+    ///
+    /// let (project, mut sequencer) = (Project::new(), Sequencer::new());
+    /// for command in project.settings().commands() {
+    ///     sequencer.command(command);
+    /// }
+    /// ```
+    #[must_use]
+    pub const fn commands(self) -> [Command; 3] {
+        let Self {
+            tempo,
+            key,
+            mode,
+            quantization,
+        } = self;
+        [
+            Command::Tempo(tempo),
+            Command::Mode(key, mode),
+            Command::Quantization(quantization),
+        ]
     }
 }
 

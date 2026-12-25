@@ -35,7 +35,8 @@ impl Tempo {
     /// The fastest tempo, 300 BPM.
     pub const MAX: Self = Self(30_000);
 
-    pub(crate) const DEFAULT: Self = Self(12_000);
+    /// The tempo of a new [`Sequencer`](crate::Sequencer), 120 BPM.
+    pub const DEFAULT: Self = Self(12_000);
 
     /// Creates a tempo from hundredths of a quarter note per minute.
     ///
