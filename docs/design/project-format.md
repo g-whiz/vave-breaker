@@ -120,7 +120,7 @@ These rules keep the identifiers that projects store stable. They bind from the 
 5. An instrument keeps its chops, and at least as many tracks.
 6. A parameter that joins later has a default that leaves the sound of older projects as it was, and that default never changes. The defaults of the parameters that a module had at first may change, because a save stores every value.
 
-The file `tests/project/files/v1/identifiers.txt` records these rules as facts, one in each line, with the names of the parameters and entries. A test fails if a recorded line is no longer true. A second test fails if a new fact is missing in the file, so an addition only adds lines. It then writes the complete new file to `target/tmp/identifiers.txt`, and its message names the path. The modulators of `vave-mod` are in the file too, because a project stores their numbers in the same way. A new name for the same parameter also changes a line, and the reviewer decides that it is only a name. For rule 6, the file lists for each module the numbers of the parameters that it had at first, such as `0-6, 8-11` for `MIXER`, and it records the default of every other one. A parameter that fills a gap therefore counts as a later one. The first version has none. Whether a default leaves older projects as they were is up to the reviewer.
+The file `tests/project/files/v1/identifiers.txt` records these rules as facts, one in each line, with the names of the parameters and entries. A test fails if a recorded line is no longer true. A second test fails if a new fact is missing in the file, so an addition only adds lines. It then writes the complete new file to `target/tmp/identifiers.txt`, and its message names the path. The modulators of `vave-mod` are in the file too, because a project stores their numbers in the same way. A new name for the same parameter also changes a line, and the reviewer decides that it is only a name. For rule 6, the file lists for each module the numbers of the parameters that it had at first, such as `0-6, 8-11` for `MIXER`, and it records the default of every other one. A parameter that fills a gap therefore counts as a later one. The first version has none. A third test fails if a later parameter lacks the mark `Descriptor::added_later`, or if one of the first ones has it. Whether a default leaves older projects as they were is up to the reviewer.
 
 A new format version gets a file of its own. Until version 1 is fixed, a change may replace the file.
 
@@ -275,7 +275,7 @@ Each record starts with its number, and the numbers in a section are strictly as
 - In the step bits of a lane, bit s modulo 8 of byte s / 8 stands for step s. Notes and values after the last step of a clip are stored too, because the `Song` keeps them.
 - The first byte of a note holds two values. Bits 0 to 5 are the step, and bits 6 and 7 say how the level of the repeats goes on: 0 stays, 1 falls, 2 rises. The last byte is the number of repeats less 1, from 0 to 7, so its bits 3 to 7 are 0. No swing is stored (OD-120).
 - The pitch byte holds a note or a scale degree, and the next byte of the note the fine offset, as PROP-13 asks.
-- The count n of a module is its highest parameter number plus 1. The value at place i belongs to parameter number i. A number that the module does not have holds `0xFFFF`, which no value uses.
+- The count n of a module is its highest parameter number plus 1. The value at place i belongs to parameter number i. A number that the module does not have holds `0xFFFF`, which no value uses. So does a parameter that joined the module later (rule 6 in Section 3.4) and has the stored form of its default. An older firmware therefore accepts the module as long as nobody uses the parameter (Section 8).
 - The order of the notes in a clip has no meaning in `Song`, so sorting them loses nothing.
 
 ### 5.5. Codes
@@ -703,7 +703,7 @@ The format version is 1. It rises by one when existing bytes get another meaning
 | Another new code of Section 5.5, such as a mode, or an entry at the end of a list | The same | `Range` |
 | A neutral value that is no longer the only one | The same | `LaterFeature` |
 
-A project that uses none of the additions still opens in the older firmware.
+A project that uses none of the additions still opens in the older firmware, also after a newer one has saved it. For a new parameter number, this follows from the mark `Descriptor::added_later`. Without the mark, a save would store the default, and the older firmware would refuse the number. A lane or a connection of the parameter uses it, whatever its value is.
 
 - The crate reads every version from 1 up to its own and writes only its own. A reader of a changed section gets the version and fills the present types directly. A chain of conversions from version to version would need a buffer for a whole project.
 - A load never writes. An old project is written in the new version at the next save, and the copy in the old version stays until a save needs its place.

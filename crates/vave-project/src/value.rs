@@ -1,6 +1,7 @@
 use vave_mod::{Curve, Norm};
 
-/// Stands for a parameter number that a module does not have.
+/// Stands for a parameter number that a module does not have, or for a parameter that joined
+/// it later and has its default.
 pub(crate) const NO_VALUE: u16 = u16::MAX;
 
 /// Returns the form in which a project stores a value of a parameter: the entry

@@ -1,5 +1,5 @@
 use vave_engine::chops::{Chop, Chops};
-use vave_mod::{Curve, Descriptor, ModuleDescriptor, Norm, Patch, PatchChange, PatchError, Place};
+use vave_mod::{Descriptor, ModuleDescriptor, Norm, Patch, PatchChange, PatchError, Place};
 use vave_seq::{
     Changed, Edit, EditError, History, HistoryError, Key, LaunchQuantization, Mode, OTHER_BYTES,
     Other, Song, TRACKS, Tempo, TrackIndex,
@@ -280,12 +280,9 @@ impl SharedModule {
         Ok(())
     }
 
-    /// Returns the curve of the parameter with this number.
-    pub(crate) fn curve(&self, number: u8) -> Option<Curve> {
-        let parameters = self.module?.parameters();
-        parameters
-            .get(self.position(number)?)
-            .map(Descriptor::curve)
+    /// Returns the description of the parameter with this number.
+    pub(crate) fn descriptor(&self, number: u8) -> Option<&'static Descriptor> {
+        self.module?.parameters().get(self.position(number)?)
     }
 
     fn position(&self, number: u8) -> Option<usize> {

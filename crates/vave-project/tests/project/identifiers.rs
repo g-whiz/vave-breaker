@@ -83,7 +83,14 @@ fn describe(place: &str, module: &ModuleDescriptor, recorded: &str) -> Vec<Strin
         }
         if !has_number(&first, parameter.number()) {
             let default = parameter.default_value();
-            lines.push(format!("{name}: {default:?} by default"));
+            let default = match parameter.curve() {
+                Curve::Choices(entries) => {
+                    let count = u8::try_from(entries.len()).unwrap();
+                    format!("entry {}", default.choice(count))
+                }
+                _ => format!("{default:?}"),
+            };
+            lines.push(format!("{name}: {default} by default"));
         }
         if let Some(value) = parameter.note_value() {
             lines.push(format!("{name}: adds the {value:?} of a note"));
@@ -101,33 +108,38 @@ fn describe(place: &str, module: &ModuleDescriptor, recorded: &str) -> Vec<Strin
     lines
 }
 
-fn present() -> Vec<String> {
+/// Returns the modules other than the instruments, with the names of their places.
+fn other_modules() -> Vec<(String, &'static ModuleDescriptor)> {
     let lists = CATALOGUE.lists();
-    let instruments = lists.instruments().iter().flat_map(describe_instrument);
-    let places = [
-        ("insert", lists.inserts()),
-        ("note effects", lists.note_effects()),
-        ("channel", lists.channels()),
+    let slots = ModulatorKind::ALL.map(ModulatorKind::descriptor);
+    let mut places = vec![
+        ("insert".to_owned(), lists.inserts()),
+        ("note effects".to_owned(), lists.note_effects()),
+        ("channel".to_owned(), lists.channels()),
+        ("slot".to_owned(), &slots),
     ];
-    let of_tracks = places.into_iter().flat_map(|(place, modules)| {
-        modules
-            .iter()
-            .flat_map(move |module| describe(place, module, RECORDED))
+    let shared = (0_u8..).zip(lists.shared());
+    places.extend(shared.map(|(place, modules)| (format!("{SHARED} {place}"), *modules)));
+    let modules = places.iter().flat_map(|(place, modules)| {
+        let modules = modules.iter().copied();
+        modules.map(|module| (place.clone(), module))
     });
-    let slots = ModulatorKind::ALL.map(|kind| describe("slot", kind.descriptor(), RECORDED));
-    let shared = (0..)
-        .zip(lists.shared())
-        .flat_map(|(place, modules): (u8, _)| {
-            let place = format!("{SHARED} {place}");
-            modules
-                .iter()
-                .flat_map(move |module| describe(&place, module, RECORDED))
-        });
-    instruments
-        .chain(of_tracks)
-        .chain(slots.into_iter().flatten())
-        .chain(shared)
-        .collect()
+    modules.collect()
+}
+
+fn every_module() -> Vec<(String, &'static ModuleDescriptor)> {
+    let instruments = CATALOGUE.lists().instruments().iter();
+    let instruments = instruments.map(|entry| ("instrument".to_owned(), entry.module()));
+    instruments.chain(other_modules()).collect()
+}
+
+fn present() -> Vec<String> {
+    let instruments = CATALOGUE.lists().instruments().iter();
+    let mut lines: Vec<_> = instruments.flat_map(describe_instrument).collect();
+    for (place, module) in other_modules() {
+        lines.extend(describe(&place, module, RECORDED));
+    }
+    lines
 }
 
 /// Returns the lines of `first` that `second` does not have.
@@ -163,6 +175,40 @@ fn every_identifier_is_recorded() {
         fs::write(&path, present.join("\n") + "\n").unwrap();
         panic!("{} has new lines: {added:#?}", path.display());
     }
+}
+
+/// Returns the parameters whose mark does not say whether they joined their module later.
+fn wrong_marks(place: &str, module: &ModuleDescriptor, recorded: &str) -> Vec<String> {
+    let name = format!("{place}, module {}", module.kind().number());
+    let title = format!("{name}: first parameters ");
+    let first = recorded.lines().find_map(|line| line.strip_prefix(&title));
+    let is_first = |number| first.is_none_or(|first| has_number(first, number));
+    let parameters = module.parameters().iter();
+    let wrong = parameters.filter(|entry| entry.is_later() == is_first(entry.number()));
+    wrong
+        .map(|entry| format!("{name}, parameter {}", entry.number()))
+        .collect()
+}
+
+#[test]
+fn exactly_the_later_parameters_have_the_mark() {
+    let wrong = every_module()
+        .iter()
+        .flat_map(|(place, module)| wrong_marks(place, module, RECORDED))
+        .collect::<Vec<_>>();
+    assert_eq!(wrong, [""; 0]);
+}
+
+#[test]
+fn a_wrong_mark_is_found() {
+    let [kind, attack, release] = PARAMETERS;
+    let first = describe("insert", &module(1, &[kind, attack]), "").join("\n");
+    let wrong = |release| wrong_marks("insert", &module(1, &[kind, attack, release]), &first);
+    assert_eq!(wrong(release), ["insert, module 1, parameter 2"]);
+    assert_eq!(wrong(release.added_later()), [""; 0]);
+    let marked = module(1, &[kind, attack.added_later()]);
+    let wrong = wrong_marks("insert", &marked, &first);
+    assert_eq!(wrong, ["insert, module 1, parameter 1"]);
 }
 
 #[test]
@@ -269,6 +315,26 @@ fn an_addition_only_adds_lines() {
             "insert, module 1, parameter 3 Decay: takes a lane",
             "insert, module 1, parameter 3 Decay: takes a connection",
         ]
+    );
+}
+
+#[test]
+fn a_later_list_can_grow_without_a_change_of_its_default() {
+    let [kind, attack, _] = PARAMETERS;
+    let first = describe("insert", &module(1, &[kind, attack]), "").join("\n");
+    let with_list = |names: &'static [&'static str], default| {
+        let count = u8::try_from(names.len()).unwrap();
+        let default = Norm::for_choice(default, count);
+        let shape = Descriptor::new(2, "Shape", Unit::None, Curve::Choices(names), default);
+        describe("insert", &module(1, &[kind, attack, shape]), &first)
+    };
+    let recorded = with_list(&["Sine", "Saw"], 1);
+    let longer = with_list(&["Sine", "Saw", "Square"], 1);
+    assert_eq!(missing(&lines(&recorded), &lines(&longer)), [""; 0]);
+    let other = with_list(&["Sine", "Saw"], 0);
+    assert_eq!(
+        missing(&lines(&recorded), &lines(&other)),
+        ["insert, module 1, parameter 2 Shape: entry 1 by default"]
     );
 }
 

@@ -76,6 +76,7 @@ pub struct Descriptor {
     scope: Scope,
     access: Access,
     note_value: Option<NoteValue>,
+    is_later: bool,
 }
 
 impl Descriptor {
@@ -101,6 +102,7 @@ impl Descriptor {
             scope: Scope::Track,
             access: Access::Modulated,
             note_value: None,
+            is_later: false,
         }
     }
 
@@ -131,6 +133,18 @@ impl Descriptor {
     #[must_use]
     pub const fn with_access(self, access: Access) -> Self {
         Self { access, ..self }
+    }
+
+    /// Marks a parameter that joined its module after projects with the module existed.
+    ///
+    /// A project then stores its value only if it is not the default, so that an older
+    /// firmware can still open a project that does not use the parameter.
+    #[must_use]
+    pub const fn added_later(self) -> Self {
+        Self {
+            is_later: true,
+            ..self
+        }
     }
 
     /// Returns the number that projects store.
@@ -179,6 +193,13 @@ impl Descriptor {
     #[must_use]
     pub const fn note_value(&self) -> Option<NoteValue> {
         self.note_value
+    }
+
+    /// Returns whether the parameter joined its module after projects with the module
+    /// existed.
+    #[must_use]
+    pub const fn is_later(&self) -> bool {
+        self.is_later
     }
 
     const fn has_valid_name(&self) -> bool {

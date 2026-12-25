@@ -487,9 +487,12 @@ impl Reader<'_> {
             let module = module.and_then(|module| SharedModule::new(module).ok());
             let empty = module.ok_or_else(|| input.error(LoadFault::UnknownModule))?;
             let mut module = empty;
-            input.values(&|number| empty.curve(number), &mut |number, value| {
-                let _is_set = module.set(number, value).is_ok();
-            })?;
+            input.values(
+                &|number| empty.descriptor(number).map(Descriptor::curve),
+                &mut |number, value| {
+                    let _is_set = module.set(number, value).is_ok();
+                },
+            )?;
             self.target.set_shared(place, module);
         }
         Ok(())

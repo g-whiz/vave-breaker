@@ -45,6 +45,8 @@ Each module kind has one constant table of descriptors in flash (Section 8), so 
 
 The field `access` is `Modulated` by default. It is `AutomatedOnly` for macros and for choices such as a filter type, which a modulator would switch many times per second, and `Fixed` for settings that rebuild state.
 
+A parameter that joins a module after projects with the module exist gets the mark `added_later`. A save then leaves its default out, so an older firmware still opens the project (Section 8 of `docs/design/project-format.md`).
+
 | Curve of the normalized value x | Value | Use |
 | --- | --- | --- |
 | `Linear` | min + (max - min) x | Pan, pitch offset in semitones |
