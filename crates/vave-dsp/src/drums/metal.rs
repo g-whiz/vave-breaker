@@ -473,7 +473,8 @@ impl Kind {
 const FULL_BITE: f32 = 3.0;
 
 /// What follows from the settings and changes only with them, because it takes time to
-/// compute.
+/// compute. The rate of a part that the sound does not have stays 0, because the level of
+/// the part is 0 too.
 #[derive(Clone, Copy, Debug)]
 struct Rates {
     falls: [f32; 2],
@@ -483,28 +484,38 @@ struct Rates {
 }
 
 impl Rates {
-    fn new(settings: &Settings) -> Self {
+    fn new(settings: &Settings, constants: &Constants) -> Self {
+        let has_second = constants.levels[1] != 0.0;
+        let factor = |exists, seconds| if exists { segment_factor(seconds) } else { 0.0 };
+        let decay = settings.decay.seconds();
         Self {
-            falls: [settings.decay, settings.second_decay]
-                .map(|time| segment_factor(time.seconds())),
-            fast: segment_factor(FAST * settings.decay.seconds()),
+            falls: [
+                segment_factor(decay),
+                factor(has_second, settings.second_decay.seconds()),
+            ],
+            fast: factor(constants.fast != 0.0, FAST * decay),
             attack: segment_factor(settings.attack_time.seconds()),
-            swell: segment_factor(settings.swell_time.seconds()),
+            swell: factor(has_second, settings.swell_time.seconds()),
         }
     }
 
-    /// Moves to new settings, and computes only what has changed.
-    fn follow(&mut self, changes: Changes, settings: &Settings) {
+    /// Moves to new settings, and computes only what has changed and what the sound has.
+    fn follow(&mut self, changes: Changes, settings: &Settings, constants: &Constants) {
         if changes.contains(DECAY) {
             let decay = settings.decay.seconds();
             self.falls[0] = segment_factor(decay);
-            self.fast = segment_factor(FAST * decay);
-        }
-        if changes.contains(SECOND_DECAY) {
-            self.falls[1] = segment_factor(settings.second_decay.seconds());
+            if constants.fast != 0.0 {
+                self.fast = segment_factor(FAST * decay);
+            }
         }
         if changes.contains(ATTACK_TIME) {
             self.attack = segment_factor(settings.attack_time.seconds());
+        }
+        if constants.levels[1] == 0.0 {
+            return;
+        }
+        if changes.contains(SECOND_DECAY) {
+            self.falls[1] = segment_factor(settings.second_decay.seconds());
         }
         if changes.contains(SWELL_TIME) {
             self.swell = segment_factor(settings.swell_time.seconds());
@@ -629,7 +640,7 @@ impl Metal {
             constants,
             settings,
             changes: Changes::NONE,
-            rates: Rates::new(&settings),
+            rates: Rates::new(&settings, constants),
             segment: Segment::NEW,
             falls: Falls::START,
             bands: [0, 1].map(|band| Band {
@@ -734,7 +745,7 @@ impl Metal {
     fn follow_settings(&mut self) {
         let changes = mem::replace(&mut self.changes, Changes::NONE);
         let (settings, constants) = (&self.settings, self.constants);
-        self.rates.follow(changes, settings);
+        self.rates.follow(changes, settings, constants);
         if changes.contains(TONE) {
             let ratio = ratio(settings.tone.semitones());
             for (number, band) in self.bands.iter_mut().enumerate() {
@@ -778,44 +789,58 @@ impl Metal {
             }
             None => squares,
         };
-        let Constants { open, bites, .. } = *self.constants;
-        let bites = bites.map(|strength| (self.bite, strength));
-        let [first, second] = &mut self.bands;
-        if first.level.is_silent() {
+        let bite = self.bite;
+        if self.bands[0].level.is_silent() {
             output.fill(0.0);
-        } else {
-            self.bite = first.render(squares, output, open, bites[0], |output, sample| {
-                *output = sample;
-            });
         }
-        let Some(second_high_pass) = &mut self.second_high_pass else {
-            if !second.level.is_silent() {
-                self.bite = second.render(squares, output, open, bites[1], |output, sample| {
-                    *output += sample;
-                });
-            }
+        self.render_band(0, bite, squares, output, |output, sample| *output = sample);
+        if self.second_high_pass.is_none() {
+            self.render_band(1, bite, squares, output, |output, sample| *output += sample);
             self.high_pass.process(output);
             return;
-        };
+        }
         self.high_pass.process(output);
         let mut memory = [0.0; TICK];
         let (part, _) = memory.split_at_mut(output.len().min(TICK));
-        if !second.level.is_silent() {
-            self.bite = second.render(squares, part, open, bites[1], |output, sample| {
-                *output = sample;
-            });
+        self.render_band(1, bite, squares, part, |output, sample| *output = sample);
+        if let Some(high_pass) = &mut self.second_high_pass {
+            high_pass.process(part);
         }
-        second_high_pass.process(part);
         each_with(output, part, |output, sample| *output += sample);
     }
 
-    /// Writes `squares` with `dirt` to `memory`, and returns the part that it wrote.
+    /// Gives `put` the samples of a band, and none if it is silent. `bite` is its state
+    /// ahead of both bands.
+    #[inline]
+    fn render_band(
+        &mut self,
+        number: usize,
+        bite: Line,
+        squares: &[f32],
+        output: &mut [f32],
+        put: impl Fn(&mut f32, f32),
+    ) {
+        let Constants { open, bites, .. } = self.constants;
+        let band = &mut self.bands[number];
+        if !band.level.is_silent() {
+            self.bite = band.render(squares, output, *open, (bite, bites[number]), put);
+        }
+    }
+
+    /// Writes `squares` with `dirt` to `memory`, and returns the part for them. While no
+    /// band can be heard, only the noise moves on.
     ///
     /// The oscillators run on, so a hit starts in the middle of their squares. The bands
     /// start as if the first value had lasted for long, because the step would click by
     /// chance, once louder and once softer.
     fn shape<'a>(&mut self, dirt: Dirt, squares: &[f32], memory: &'a mut [f32; TICK]) -> &'a [f32] {
         let (part, _) = memory.split_at_mut(squares.len().min(TICK));
+        if !self.is_new && self.bands.iter().all(|band| band.level.is_silent()) {
+            for _ in &*part {
+                self.noise.skip();
+            }
+            return part;
+        }
         let (mut noise, gain) = (self.noise, WORD * dirt.noise);
         each_with(part, squares, |output, sample| {
             *output = noise.advance() * gain + (sample + dirt.square * sample * sample);

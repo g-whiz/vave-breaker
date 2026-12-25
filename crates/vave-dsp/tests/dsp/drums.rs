@@ -1,4 +1,4 @@
-use core::f64::consts::TAU;
+use core::{f64::consts::TAU, ops::Range};
 use std::sync::LazyLock;
 
 use vave_dsp::{
@@ -541,7 +541,7 @@ fn both_widths_move_the_oscillators_alike() {
 
 #[test]
 fn a_cymbal_starts_evenly_wherever_the_oscillators_stand() {
-    let peaks = |frames: core::ops::Range<usize>| {
+    let peaks = |frames: Range<usize>| {
         let hits = (0..200).map(|seed| samples(CYMBAL_808.sound, seed, frames.end));
         let mut peaks: Vec<f32> = hits.map(|hit| peak(&hit[frames.clone()])).collect();
         peaks.sort_by(f32::total_cmp);
@@ -553,7 +553,7 @@ fn a_cymbal_starts_evenly_wherever_the_oscillators_stand() {
 
 /// Returns the power of a cymbal with some settings changed, between two times in
 /// milliseconds and as a mean over several places of the oscillators.
-fn cymbal_power(range: core::ops::Range<usize>, change: impl Fn(&mut metal::Settings)) -> f64 {
+fn cymbal_power(range: Range<usize>, change: impl Fn(&mut metal::Settings)) -> f64 {
     let mut settings = metal_settings(&CYMBAL_808);
     change(&mut settings);
     let sound = Sound::Metal(metal::Kind::Cymbal, settings);
@@ -565,7 +565,7 @@ fn cymbal_power(range: core::ops::Range<usize>, change: impl Fn(&mut metal::Sett
 
 #[test]
 fn the_attack_of_a_metal_hit_is_louder_and_goes_away() {
-    let gain = |range: core::ops::Range<usize>, time| {
+    let gain = |range: Range<usize>, time| {
         let power = |attack| {
             cymbal_power(range.clone(), |settings| {
                 (settings.attack, settings.attack_time) = (attack, seconds(time));
@@ -585,7 +585,7 @@ fn the_attack_of_a_metal_hit_is_louder_and_goes_away() {
 
 #[test]
 fn the_second_band_of_a_cymbal_swells_in() {
-    let gain = |range: core::ops::Range<usize>| {
+    let gain = |range: Range<usize>| {
         let power = |swell| {
             cymbal_power(range.clone(), |settings| {
                 settings.level = Amount::MIN;
@@ -729,6 +729,85 @@ fn the_level_of_a_metal_hit_counts_the_bite_of_each_band() {
             "band {band} of {kind:?}: {ratio}"
         );
     }
+}
+
+/// Without squares, only the noise passes the bands. A sine through the same band shows
+/// their gain.
+#[test]
+fn a_cymbal_plays_a_noise_that_its_seed_selects() {
+    const CENTRE: f64 = 3214.7;
+    const NOISE: f64 = 0.356_4;
+    let band = 0.97 * CENTRE..1.03 * CENTRE;
+    let render = |kind, seed, squares: &[f32]| {
+        let mut output = vec![0.0; squares.len()];
+        Metal::new(kind, seed, one_band(1)).render(squares, &mut output);
+        output
+    };
+    let silence = vec![0.0; 32_768];
+    let noises: Vec<_> = (1..9)
+        .map(|seed| render(metal::Kind::Cymbal, seed, &silence))
+        .collect();
+    assert_ne!(bits(&noises[0]), bits(&noises[1]));
+    let hat = render(metal::Kind::ClosedHat, 1, &silence);
+    assert!(hat.iter().all(|sample| *sample == 0.0));
+
+    let powers = noises
+        .iter()
+        .map(|noise| Spectrum::new(noise).power(band.clone(), &[]));
+    let sine = render(metal::Kind::Cymbal, 1, &sine(CENTRE, 100.0));
+    let gain = amplitude(&sine, CENTRE) / 100.0;
+    let share = (band.end - band.start) / (SAMPLE_RATE / 2.0);
+    let expected = gain.powi(2) * NOISE.powi(2) / 3.0 * share;
+    let error = decibels((powers.sum::<f64>() / 8.0 / expected).sqrt());
+    assert!(error.abs() < 0.5, "{error} dB");
+}
+
+/// The square of a sine holds half of it at twice its frequency.
+#[test]
+fn a_cymbal_adds_the_square_of_its_squares() {
+    const CENTRE: f64 = 3214.7;
+    let level = |hertz, height| {
+        let mut output = vec![0.0; 32_768];
+        let mut hit = Metal::new(metal::Kind::Cymbal, 1, one_band(1));
+        hit.render(&sine(hertz, height), &mut output);
+        amplitude(&output, CENTRE)
+    };
+    let error = decibels(level(CENTRE / 2.0, 100.0) / level(CENTRE, 0.230_5 * 100.0 * 50.0));
+    assert!(error.abs() < 0.1, "{error} dB");
+}
+
+fn sine(hertz: f64, height: f64) -> Vec<f32> {
+    #[expect(clippy::cast_possible_truncation, reason = "a sample needs no more")]
+    (0..32_768)
+        .map(|frame| (height * (TAU * hertz * f64::from(frame) / SAMPLE_RATE).sin()) as f32)
+        .collect()
+}
+
+/// While both levels are 0, a cymbal computes nothing but the places of its noise.
+#[test]
+fn the_noise_of_a_cymbal_moves_on_in_silence() {
+    let render = |silent: Range<usize>| {
+        let mut hit = Metal::new(metal::Kind::Cymbal, 1, one_band(1));
+        let mut output = vec![0.0; 16_384];
+        for (number, output) in output.chunks_mut(TICK).enumerate() {
+            let settings = one_band(1);
+            hit.set(metal::Settings {
+                second: if silent.contains(&number) {
+                    Amount::MIN
+                } else {
+                    settings.second
+                },
+                ..settings
+            });
+            hit.render(&[0.0; TICK], output);
+        }
+        output
+    };
+    let (whole, paused) = (render(0..0), render(100..200));
+    assert!(peak(&paused[TICK * 110..TICK * 200]) < 0.000_001);
+    let pairs = paused[TICK * 300..].iter().zip(&whole[TICK * 300..]);
+    let errors: Vec<f32> = pairs.map(|(paused, whole)| paused - whole).collect();
+    assert!(peak(&errors) < 0.000_1 * peak(&whole));
 }
 
 /// Returns the frequency that the loops keep for one of `fundamentals`.
