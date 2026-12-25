@@ -590,25 +590,31 @@ fn gap_old_version_returns() {
     assert_eq!(name(&unit, 0), "First");
 }
 
-/// A header that cannot be read for a time hides the number of its copy from a save in the same
-/// session, without any interruption. The copy then comes back over the new one. A start before
-/// the save prevents this, because the save then erases every place without a valid header. The
-/// test shows the present result.
+/// A header that cannot be read for a time, during a save or a deletion of its slot in the same
+/// session or after a start. Its copy is older than the new one when it can be read again.
 #[test]
-fn gap_unreadable_header_comes_back_after_a_save() {
-    for (has_start, expected) in [(false, "Second"), (true, "Third")] {
+fn an_unreadable_header_does_not_come_back_after_a_save() {
+    for (has_start, is_deletion) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut unit = with_projects(&[(0, "First"), (0, "Second"), (2, "C"), (2, "New C")]);
         unit.flip(1, 0);
         if has_start {
             unit.start();
         }
-        unit.save(0, &named("Third")).unwrap();
-        assert_eq!(name(&unit, 0), "Third");
+        if is_deletion {
+            unit.delete(0).unwrap();
+        } else {
+            unit.save(0, &named("Third")).unwrap();
+        }
         if !has_start {
             unit.flip(1, 0);
         }
         unit.start();
-        assert_eq!(name(&unit, 0), expected);
+        if is_deletion {
+            assert!(is_empty(&unit, 0));
+        } else {
+            assert_eq!(name(&unit, 0), "Third");
+        }
+        assert_eq!(name(&unit, 2), "New C");
     }
 }
 

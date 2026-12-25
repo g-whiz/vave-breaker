@@ -68,7 +68,7 @@ fn search(search: Search) -> usize {
     let start = State {
         contents,
         may_be_empty: core::array::from_fn(|number| !is_full && number < usize::from(search.slots)),
-        memory: memory_of(blank_store()),
+        memory: memory_of(blank_store(), &contents),
         is_spent: false,
         damaged: None,
         bad_place: None,

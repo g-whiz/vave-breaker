@@ -148,9 +148,10 @@ pub struct Store<F> {
     copies: [Option<Copy>; PLACES],
     /// The places in which a write has failed since the start.
     failed: [bool; PLACES],
-    /// The slot and the sequence number of the copy that the store has tried to erase in a
-    /// place, as long as that copy can still come back.
-    left_over: [Option<(ProjectSlot, u32)>; PLACES],
+    /// The slot and the sequence number of the last header that the store has read or
+    /// written in a place, until an erase has removed it for good. A header that cannot be
+    /// read any more can still come back.
+    known: [Option<(ProjectSlot, u32)>; PLACES],
     /// Whether no place without a valid header can hold one that comes back.
     pub(crate) is_clean: bool,
     /// The place that the store has written to the end, until the next erase begins.
@@ -165,7 +166,7 @@ impl<F: ProjectFlash> Store<F> {
             flash,
             copies: [None; PLACES],
             failed: [false; PLACES],
-            left_over: [None; PLACES],
+            known: [None; PLACES],
             is_clean: false,
             finished: None,
         };
@@ -194,6 +195,9 @@ impl<F: ProjectFlash> Store<F> {
                 is_confirmed: copy.is_confirmed(),
                 is_intact: copy.is_intact(),
             });
+        }
+        for (entry, copy) in self.known.iter_mut().zip(self.copies) {
+            *entry = copy.map(|copy| number_of(&copy.header)).or(*entry);
         }
     }
 
@@ -329,38 +333,33 @@ impl<F: ProjectFlash> Store<F> {
         self.is_clean = false;
     }
 
-    /// Remembers which copy the erase of a place is about to remove. A copy whose
-    /// header reads as invalid does not replace what is known from before.
-    pub(crate) fn begin_erase(&mut self, place: FlashPlace) {
-        let copy = self.copy(place);
-        let copy = copy.map(|copy| (copy.header.slot, copy.header.sequence));
-        if let Some(entry) = self.left_over.get_mut(usize::from(place.number())) {
-            *entry = copy.or(*entry);
+    /// Remembers the header that a write has put in a place, or has tried to.
+    pub(crate) fn begin_copy(&mut self, place: FlashPlace, header: &Header) {
+        if let Some(entry) = self.known.get_mut(usize::from(place.number())) {
+            *entry = Some(number_of(header));
         }
     }
 
     /// Remembers that the old copy in a place is gone for good.
     pub(crate) fn end_erase(&mut self, place: FlashPlace) {
-        if let Some(entry) = self.left_over.get_mut(usize::from(place.number())) {
+        if let Some(entry) = self.known.get_mut(usize::from(place.number())) {
             *entry = None;
         }
     }
 
-    /// Returns whether an old copy of a slot can come back in another place than this
-    /// one.
-    pub(crate) fn has_left_over(&self, slot: ProjectSlot, except: FlashPlace) -> bool {
-        let mut places = FlashPlace::all().zip(self.left_over);
+    /// Returns whether another place than this one holds a copy of a slot, or one that can
+    /// come back.
+    pub(crate) fn has_other_copy(&self, slot: ProjectSlot, except: FlashPlace) -> bool {
+        let mut places = FlashPlace::all().zip(self.known);
         places.any(|(place, copy)| place != except && copy.is_some_and(|(owner, _)| owner == slot))
     }
 
-    /// Returns the highest sequence number in the headers of a slot and in what is known
-    /// of its old copies.
+    /// Returns the highest sequence number of a slot in the headers that the flash holds,
+    /// and in those that can come back.
     pub(crate) fn highest_sequence(&self, slot: ProjectSlot) -> u32 {
-        let numbers = self.copies_of(slot).map(|(_, copy)| copy.header.sequence);
-        let left_over = self.left_over.iter().flatten();
-        let left_over = left_over.filter(|(owner, _)| *owner == slot);
-        let numbers = numbers.chain(left_over.map(|(_, sequence)| *sequence));
-        numbers.max().unwrap_or(0)
+        let known = self.known.iter().flatten();
+        let own = known.filter(|(owner, _)| *owner == slot);
+        own.map(|(_, sequence)| *sequence).max().unwrap_or(0)
     }
 
     /// Returns whether each place that a write in `slot` may use has failed. The
@@ -488,6 +487,10 @@ impl<F: ProjectFlash> Store<F> {
     fn copy(&self, place: FlashPlace) -> Option<Copy> {
         self.copies.get(usize::from(place.number())).copied()?
     }
+}
+
+const fn number_of(header: &Header) -> (ProjectSlot, u32) {
+    (header.slot, header.sequence)
 }
 
 /// Returns a key by which a newer copy of a slot is greater. Of two copies with

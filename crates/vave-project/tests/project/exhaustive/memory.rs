@@ -6,23 +6,28 @@ use std::{
 
 use vave_mod::Patch;
 use vave_project::{
-    FlashError, FlashPlace, PAGE_BYTES, PLACE_BYTES, PageIndex, ProjectFlash, SaveStart,
+    FlashError, FlashPlace, PAGE_BYTES, PLACE_BYTES, PLACES, PageIndex, ProjectFlash, SaveStart,
     SectorIndex, Store,
 };
 
 use super::{
     copies::{BLANK, bytes_of, project},
     flash::Flash,
-    state::{Contents, Label},
+    state::{Contents, Copy, Label, Part},
 };
 use crate::{flash::slot, modules::CATALOGUE};
 
+/// What a store knows of each place: the slot and the sequence number of the last header there.
+pub(super) type Notes = [Option<(u8, u8)>; PLACES];
+
 /// The memories of the store, each as it is after a look at blank flash.
+///
+/// A store reads all headers before it does anything else, so it replaces its notes of the
+/// places with a valid header. They are the same in all memories.
 #[derive(Default)]
 pub(super) struct Memories {
     pub(super) stores: Vec<Store<Current>>,
-    /// The slot and the sequence number of each old copy that a store remembers.
-    pub(super) notes: Vec<Vec<(u8, u8)>>,
+    pub(super) notes: Vec<Notes>,
     pub(super) numbers: HashMap<Store<Current>, usize>,
 }
 
@@ -106,9 +111,35 @@ impl ProjectFlash for Current {
     }
 }
 
-pub(super) fn memory_of(mut store: Store<Current>) -> usize {
+/// Lets a store read a header with each of these notes, and then blank flash.
+fn read_notes(store: &mut Store<Current>, notes: Notes) {
+    use_contents(notes.map(|note| {
+        note.map(|(slot, sequence)| Copy {
+            slot,
+            sequence,
+            label: Label::Old,
+            is_mark: true,
+            header: Part::Solid,
+            confirmation: Part::Solid,
+            body: Part::Solid,
+        })
+    }));
+    store.rescan();
     use_blank();
     store.rescan();
+}
+
+/// Returns the number of the memory of a store whose flash holds `contents`.
+pub(super) fn memory_of(mut store: Store<Current>, contents: &Contents) -> usize {
+    let has_header = |copy: Option<Copy>| copy.is_some_and(|copy| copy.header.is_valid());
+    read_notes(
+        &mut store,
+        contents.map(|copy| has_header(copy).then_some((0, 1))),
+    );
+    number_of(store)
+}
+
+fn number_of(store: Store<Current>) -> usize {
     if let Some(number) = MEMORIES.read().unwrap().numbers.get(&store) {
         return *number;
     }
@@ -122,22 +153,39 @@ pub(super) fn memory_of(mut store: Store<Current>) -> usize {
     number
 }
 
-/// Returns the slot and the sequence number of each old copy that a store remembers
-/// after a look at blank flash. Only its debug text shows them.
-fn notes_in(store: &Store<Current>) -> Vec<(u8, u8)> {
+/// Returns the notes of a store. Only its debug text shows them.
+fn notes_in(store: &Store<Current>) -> Notes {
     let text = format!("{store:?}");
-    let notes = text.split("(ProjectSlot(").skip(1).map(|note| {
+    let (_, known) = text.split_once("known: [").expect("a store without notes");
+    let (known, _) = known.split_once(']').expect("notes without an end");
+    let known = known.replace("None", "Some((ProjectSlot(), 0))");
+    let mut notes = known.split("Some((ProjectSlot(").skip(1).map(|note| {
         let (slot, rest) = note.split_once("), ").expect("a slot without a number");
         let (sequence, _) = rest.split_once(')').expect("a note without an end");
-        (slot.parse().unwrap(), sequence.parse().unwrap())
+        Some((slot.parse().ok()?, sequence.parse().unwrap()))
     });
-    notes.collect()
+    [(); PLACES].map(|()| notes.next().expect("a place without a note"))
 }
 
-/// Returns the slot and the sequence number of each old copy that the store with this
-/// number remembers.
-pub(super) fn notes_of(memory: usize) -> Vec<(u8, u8)> {
-    MEMORIES.read().unwrap().notes[memory].clone()
+pub(super) fn notes_of(memory: usize) -> Notes {
+    MEMORIES.read().unwrap().notes[memory]
+}
+
+/// Returns the number of the memory with other notes in the same places.
+pub(super) fn with_notes(memory: usize, notes: Notes) -> usize {
+    static CHANGED: LazyLock<RwLock<HashMap<(usize, Notes), usize>>> =
+        LazyLock::new(RwLock::default);
+    if notes == notes_of(memory) {
+        return memory;
+    }
+    if let Some(number) = CHANGED.read().unwrap().get(&(memory, notes)) {
+        return *number;
+    }
+    let mut store = store_with(memory);
+    read_notes(&mut store, notes);
+    let number = number_of(store);
+    CHANGED.write().unwrap().insert((memory, notes), number);
+    number
 }
 
 /// Begins a save of another project and drops it. This removes what the store
@@ -145,6 +193,7 @@ pub(super) fn notes_of(memory: usize) -> Vec<(u8, u8)> {
 /// search has none, so the states with and without it behave alike.
 pub(super) fn forget_last_write(store: &mut Store<Current>) {
     use_blank();
+    let notes = notes_in(store);
     let mut scratch = Patch::new();
     let project = project(Label::New);
     let save = store.save(slot(0), None, project, &CATALOGUE, &mut scratch);
@@ -155,6 +204,7 @@ pub(super) fn forget_last_write(store: &mut Store<Current>) {
     for _ in 0..2 {
         save.step().unwrap();
     }
+    read_notes(store, notes);
 }
 
 pub(super) fn store_with(memory: usize) -> Store<Current> {

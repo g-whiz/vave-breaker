@@ -1,4 +1,7 @@
-use std::sync::LazyLock;
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, Mutex},
+};
 
 use vave_mod::Patch;
 use vave_project::PLACES;
@@ -6,9 +9,9 @@ use vave_project::PLACES;
 use super::{
     Search, blank_store,
     flash::Script,
-    memory::memory_of,
+    memory::{memory_of, store_with, use_contents},
     run::{End, Request, run, settle},
-    state::{Copy, Part, State},
+    state::{Contents, Copy, Part, State},
 };
 
 /// Calls `emit` with every state that can follow.
@@ -18,7 +21,6 @@ pub(super) fn expand(
     scratch: &mut Patch,
     emit: &mut dyn FnMut(State),
 ) {
-    static FRESH: LazyLock<usize> = LazyLock::new(|| memory_of(blank_store()));
     let mut restart = |state: State| {
         let mut readings = vec![state.contents];
         for place in 0..PLACES {
@@ -37,7 +39,7 @@ pub(super) fn expand(
         for contents in readings {
             emit(State {
                 contents,
-                memory: *FRESH,
+                memory: fresh_memory(&contents),
                 ..state
             });
         }
@@ -95,7 +97,18 @@ pub(super) fn expand(
     }
 }
 
-/// Makes each part of a sound copy unreliable in turn.
+/// Returns the number of the memory after a start.
+fn fresh_memory(contents: &Contents) -> usize {
+    static FRESH: LazyLock<Mutex<HashMap<[bool; PLACES], usize>>> = LazyLock::new(Mutex::default);
+    let valid = contents.map(|copy| copy.is_some_and(|copy| copy.header.is_valid()));
+    let mut fresh = FRESH.lock().unwrap();
+    *fresh
+        .entry(valid)
+        .or_insert_with(|| memory_of(blank_store(), contents))
+}
+
+/// Makes each part of a sound copy unreliable in turn. The store has read its header
+/// before.
 pub(super) fn damage(search: Search, state: State, place: usize, emit: &mut dyn FnMut(State)) {
     let Some(copy) = state.contents[place].filter(|copy| copy.slot < search.slots) else {
         return;
@@ -119,11 +132,15 @@ pub(super) fn damage(search: Search, state: State, place: usize, emit: &mut dyn 
     } else {
         &parts[..]
     };
+    let mut store = store_with(state.memory);
+    use_contents(state.contents);
+    store.rescan();
     for damaged in parts {
         let mut after = state;
         after.contents[place] = Some(*damaged);
         after.is_spent = true;
         after.damaged = Some(copy.slot);
+        after.memory = memory_of(store.clone(), &after.contents);
         emit(after);
     }
 }

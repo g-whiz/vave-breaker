@@ -365,6 +365,7 @@ impl<F: ProjectFlash> Writer<'_, F> {
             Stage::CheckBody(place) => self.check_body(place, check),
             Stage::Header(place) => {
                 let page = self.header.page();
+                self.store.begin_copy(place, &self.header);
                 self.program(place, PageIndex::HEADER, &page)?;
                 Ok(Stage::CheckHeader(place))
             }
@@ -485,7 +486,6 @@ impl<F: ProjectFlash> Writer<'_, F> {
     /// that ends earlier has changed nothing, and the last one still counts.
     fn erase_first(&mut self, place: FlashPlace, mut next: Next) -> Stage {
         self.store.finished = None;
-        self.store.begin_erase(place);
         let _is_written = self
             .store
             .flash
@@ -623,7 +623,7 @@ impl<F: ProjectFlash> Writer<'_, F> {
         let is_last = erasing.places.iter().all(Option::is_none);
         let slot = self.header.slot;
         let is_newest = is_last && self.store.has_copy_of(slot, place);
-        if is_newest && self.store.has_left_over(slot, place) {
+        if is_newest && self.store.has_other_copy(slot, place) {
             return Stage::Ended(Err(Stop::NotErased));
         }
         self.erase_first(place, Next::EraseCopies(erasing))

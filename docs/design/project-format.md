@@ -429,7 +429,7 @@ This works only if the project stays the same during the save. `Save` therefore 
 
 The check in step 4 also ensures that a project that cannot be loaded never replaces one that can. Since the first steps have checked the same bytes, `Refused` in step 4 points to a fault of the crate, because a body that the flash has changed ends the save with `Verify` or `NoGoodPlace`.
 
-The sequence number is 1 more than the highest one in any valid header of the project slot and in the notes of Section 7.5, or 1 if there is none. A header counts even when its copy is damaged or unconfirmed, so an old copy that reads correctly again cannot win. At `0xFFFFFFFF`, a save returns `SequenceExhausted`. Only a crafted header gets there, and deleting the project resets the counter, unless an old copy could not be erased. Then its number counts until the next start.
+The sequence number is 1 more than the highest one of the project slot in the notes of Section 7.5, which hold every header that the store has read or written since the start and not erased, or 1 if there is none. A header counts even when its copy is damaged or unconfirmed, so an old copy that reads correctly again cannot win. At `0xFFFFFFFF`, a save returns `SequenceExhausted`. Only a crafted header gets there, and deleting the project resets the counter, unless an old copy could not be erased. Then its number counts until the next start.
 
 These rules protect the copies against weak bits:
 
@@ -542,7 +542,7 @@ The rejected alternative was to load an unconfirmed copy and also keep the old o
 
 `Store::scan` reads the 5 headers, their confirmations, and the CRC of each body with a valid header, and determines the state of each place. It writes nothing, so a power cut during the start changes nothing either. An unfinished copy needs no action at the start, because the next write cleans the store or uses its place.
 
-`Store::rescan` does the same and keeps what the store has remembered since the start: failed places, old copies that an erase has not removed, whether the cleaning has run, and the place that the last write completed. `Store::save` and `Store::delete` call it, and the firmware calls it before it shows the list again.
+`Store::rescan` does the same and keeps what the store has remembered since the start: failed places, the headers that it has read or written in each place and that no erase has removed, whether the cleaning has run, and the place that the last write completed. `Store::save` and `Store::delete` call it, and the firmware calls it before it shows the list again.
 
 `Store::slot` reports each project slot as empty, ready, or damaged, and for the last two also the name. Two flags add what the store can know from the headers:
 
@@ -559,7 +559,16 @@ The rejected alternative was a repair that erases all free places to end such a 
 
 The cleaning has the same limit: it cannot tell a disturbed header from an unfinished copy. It reads all places again after each erase, which helps only if the disturbance ends in time. A copy whose confirmation is disturbed also loses its protection while an older confirmed copy exists. This design accepts both, because the vendor note calls the effect very improbable.
 
-One case can make a completed save disappear, and the owner has not decided on it (question 12 in Section 12). If a sound header becomes unreadable after the first write of a session, the next save of the project slot does not see its sequence number. The store does not clean again, because no write has failed. If the save also chooses another place, the unreadable copy stays, and its number can be higher than that of the new copy. Once its header reads as valid again, the older version opens. A start before the save prevents this, because the cleaning then erases the place.
+A copy whose header cannot be read for a time does not come back over a completed save or deletion of its project slot:
+
+- **Header read or written since the start.** The store keeps the project slot and the sequence number of that header (Section 7.5), so the new copy gets a higher number. The unreadable copy stays in flash, and its place counts as free.
+- **Header unreadable since the start.** The store cannot know the number. The cleaning erases the place before the first save or deletion chooses its number.
+
+One case remains. If a header is unreadable since the start, and its place takes neither an erase nor zeros, the older copy can come back over a save that ended with `Done`. The alternative is to refuse every save as long as such a place exists. It was rejected because one bad place would then stop all saves.
+
+The rule costs no erase. It also costs no RAM, because the store already had an entry for each place, for the copies that a failed erase leaves. The rejected alternative was to erase each place whose header becomes unreadable. It costs an erase, and it could destroy the only good version of another project during a passing fault.
+
+The rule protects a project only from saves and deletions of its own slot. A save of another project can still take the place of a copy whose header cannot be read, as the cleaning can. The project then opens in its older version, if there is one.
 
 A load does not fall back to an older copy when the check of Section 6 refuses the current one. Its CRC is right, so a power cut is not the cause, and the user should see the reason.
 
@@ -586,7 +595,7 @@ An erase that fails does not end the deletion, because the zeros of Section 7.2 
 - If it held an older copy of the same project, the deletion stops before it erases the newest one. Otherwise the older version could take its place, now or at a later start. The project is still there in its newest version, and its place stays in use.
 - In all other cases, the deletion erases the newest copy too. The place becomes free, unless it is a bad place itself, so the other projects can be saved again.
 
-The store remembers for each place the project slot and the sequence number of a copy that an erase has not removed, because a copy whose header reads as invalid after a failed erase can still come back. The note stays until an erase of the place succeeds, with both pages read back as blank, or zeros in it can be read back. Every deletion until the next start uses it, also after one that was dropped, so a second attempt stops with `NotErased` before it erases the newest version, too. A failed erase by a save leaves the same note.
+The store has a note for each place, with the project slot and the sequence number of the last header that it has read or written there. A copy whose header reads as invalid can still come back, for example after a failed erase. The note stays until an erase of the place succeeds, with both pages read back as blank, or zeros in it can be read back. Every deletion until the next start uses it, also after one that was dropped, so a second attempt stops with `NotErased` before it erases the newest version, too. A failed erase by a save leaves the same note.
 
 If a place that has not failed becomes free, for example after the deletion of another project, the next attempt writes a mark there and ends with `Done`. The mark is newer than the old copy, because its number is above all that the store can read or has a note about. The same is true for a new save in the slot.
 
@@ -903,11 +912,11 @@ These properties hold in every state:
 
 - Each project slot shows the last version that was reported as saved, or a later one whose save did not end. It shows no project only if it held none, or if a deletion has begun.
 - A save or a deletion fails only in a run with a fault, and `DamagedCopy` appears only with damage, or with a bad place and an interruption together.
-- With damage, the damaged project slot may show anything until its next save or deletion that ends with `Done`, and from then on the first property holds for it too. The exception is a copy whose header cannot be read during that write (Section 7.4).
+- With damage, the damaged project slot may show anything until its next save or deletion that ends with `Done`, and from then on the first property holds for it too.
 - With damage, no other project than the damaged one changes. The newest confirmed copy of the damaged one, if its body is damaged, stays as it is until a save or a deletion of the same slot, or one with `replace`.
 - A save or a deletion after `Done` that repeats the last one writes nothing, unless the deletion had to erase.
 
-The test normalizes the sequence numbers and the order of the project slots, so that the number of states is finite. A project slot that the store has a note about keeps its place in the order, and the sequence numbers in the notes stay as they are. With 1 or 2 project slots, the other numbers keep their order and their distances up to 3. With 3 or 4, those up to the highest number in a header without weak bits keep only their order. This is an approximation, because an interrupted erase can weaken that header later, and the distance to the next lower number then decides which copy is newer. The test fails if it reaches a limit on the states before it has visited all.
+The test normalizes the sequence numbers and the order of the project slots, so that the number of states is finite. The notes of the store follow the copies. With 1 or 2 project slots, the numbers keep their order and their distances up to 3. With 3 or 4, those up to the highest number in a header without weak bits keep only their order. This is an approximation, because an interrupted erase can weaken that header later, and the distance to the next lower number then decides which copy is newer. The test fails if it reaches a limit on the states before it has visited all.
 
 | Search | States | Recipe |
 | --- | --- | --- |
@@ -917,7 +926,7 @@ The test normalizes the sequence numbers and the order of the project slots, so 
 
 The searches with 4 project slots begin with a stored project in each, so one place is free. The others begin with empty slots.
 
-The searches of the first two rows run in CI, so they cover the present `Save` and `Delete`. The large ones do not run in CI, and they have to run again after each change to the order of the writes. They ran on 2026-12-24. The changes since then keep the order of the writes: the store reads each erase of sector 0 back, forgets its last completed write only at the next erase, and reads the states of the places once in a step. The rule for the damaged project slot after a completed write is newer too, so only the searches of the first two rows have checked it. These are the results:
+The searches of the first two rows run in CI, so they cover the present `Save` and `Delete`. The large ones do not run in CI, and they have to run again after each change to the order of the writes. The results below are from 2026-12-24. The store has changed since then: it has a note for each header, reads each erase of sector 0 back, and forgets its last completed write only at the next erase. The rule for the damaged project slot after a completed write is newer too. The searches of the third row have not run with the present store yet. These are the results:
 
 | Project slots | Fault | States | Result |
 | --- | --- | --- | --- |
@@ -939,6 +948,7 @@ These sequences are also named tests. A, B, and the numbers stand for projects a
 | `old_version_stays_away` | Save A at 0, B at 1, A at 2, and A at 3 with a cut in step 7. Start with a valid confirmation, and save B. Start with an invalid confirmation. | B goes to place 4 and not to 2, and A opens as the version of place 2 |
 | `deleted_project_stays_away` | The same, with a deletion of A in place of its second save | B goes to place 4, and A is empty |
 | `a_new_copy_never_shares_its_number_with_a_weak_one` | Save A. Cut the next save of A in step 7, and start with an invalid confirmation. Cut a further save of A in the zeros of step 1, and start with that header invalid. Save A or delete it. Start, with every weak bit that is left reading as before the zeros. | The cleaning has erased the old header before the new number is chosen, and A is the last saved version or deleted |
+| `an_unreadable_header_does_not_come_back_after_a_save` | In one session, save A at 0 and 1, and C at 0 and 2. The header at 1 cannot be read. Save A, which goes to place 0, or delete it. Start with the header at 1 valid. In a second case, a start comes before the last write. | A opens as the version that was saved last, or is empty |
 | `a_deletion_covers_a_copy_with_a_weak_header` | Cut the first save of A in step 5, so that the header reads as invalid. Delete A, and start with the header valid. | `Store::delete` does not return `None`, and A stays empty |
 | `a_deletion_works_when_the_numbers_are_exhausted` | With `0xFFFFFFFF` as the highest number and unconfirmed or weak copies in the free places, delete A. In a second case, each erase or program in turn reports an error. | A is empty and stays empty at each later start, also after the errors, because of the zeros |
 | `a_deletion_makes_room_when_the_only_free_place_is_bad` | With 4 projects, every erase in the free place fails. Save A, delete B, and save A again. | `NoGoodPlace`, then B is deleted by erasing without an attempt to write a mark, then A is saved |
@@ -961,7 +971,6 @@ Two sequences have two interruptions and show the gap of Section 7.3. The third 
 | --- | --- | --- |
 | `gap_other_save_loses_project` | Save A at 0. Cut the next save of A at 1 in step 7, and start with an invalid confirmation. Cut a further save of A at 1 in the zeros of step 1, and let the copy read as valid. Save B, which takes place 0. Start with the copy at 1 invalid. | A is lost or damaged |
 | `gap_old_version_returns` | In one session, save A at 0 with an error in step 7, at 1 without a fault, and at 2 with an error in step 7. The confirmation at 0 reads as invalid and the one at 2 as valid. Save B, which passes over the failed place 0 and takes place 1. Start with the opposite readings. | A opens as the version of place 0, although the one of place 1 was reported as saved |
-| `gap_unreadable_header_comes_back_after_a_save` | In one session, save A at 0 and 1, and C at 0 and 2. The header at 1 cannot be read. Save A, which goes to place 0 with the number 1. Start with the header at 1 valid. | A opens as the version of place 1, although the one of place 0 was reported as saved. With a start before the last save, A opens as the version that was saved last. |
 
 ## 11. Order of the Work
 
@@ -996,7 +1005,6 @@ Technical questions:
 Later questions for the owner:
 
 11. Does the design of Section 7.9 for switching projects during playback (OD-118) suit the owner? The second project needs memory of its own, because it no longer fits into the free part of the 48 KiB of the open project. Also, an old project with changes blocks the next switch until playback stops. The alternative is a short pause for each load.
-12. Should the store close the gap of Section 7.4 in which a header that cannot be read for a time returns after a completed save? The store could remember the project slot and the sequence number of each copy whose header it has read since the start, as it does for failed erases (Section 7.5). A new copy would then get a higher number. That changes what the store remembers, so the model of the exhaustive test has to follow and the large searches have to run again. The alternative is to accept the gap as very improbable.
 
 ## 13. Security Considerations
 
