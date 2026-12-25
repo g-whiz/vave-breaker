@@ -6,7 +6,7 @@ use vave_mod::Place;
 
 use crate::{
     DISTORTION, TickBuffer,
-    context::{ParameterTable, TickContext, limited, table_size},
+    context::{ParameterTable, TickContext, table_size},
 };
 
 type Table = ParameterTable<{ table_size(&DISTORTION) }>;
@@ -46,5 +46,5 @@ impl DistortionInsert {
 
 fn read(table: Table, context: &TickContext<'_>) -> (Drive, f32) {
     let value = |number| table.track_value(context.modulation(), number);
-    (limited!(Drive, decibels, value(DRIVE)), value(LEVEL))
+    (Drive::limited(value(DRIVE)), value(LEVEL))
 }

@@ -3,7 +3,7 @@ use vave_mod::Place;
 
 use crate::{
     FILTER, TickBuffer,
-    context::{ParameterTable, TickContext, filter_output, limited, table_size},
+    context::{ParameterTable, TickContext, filter_output, table_size},
 };
 
 type Table = ParameterTable<{ table_size(&FILTER) }>;
@@ -42,7 +42,7 @@ fn read(table: Table, context: &TickContext<'_>) -> (Output, Cutoff, Resonance) 
     let value = |number| table.track_value(context.modulation(), number);
     (
         filter_output(value(TYPE)),
-        limited!(Cutoff, hertz, value(CUTOFF)),
-        limited!(Resonance, value, value(RESONANCE)),
+        Cutoff::limited(value(CUTOFF)),
+        Resonance::limited(value(RESONANCE)),
     )
 }

@@ -354,6 +354,52 @@ fn a_change_of_the_module_does_not_click() {
     }
 }
 
+/// Each setting holds the parameters of a band. The peaks have a Q of 1.
+#[test]
+fn a_change_into_an_equalizer_with_usual_boosts_does_not_click() {
+    let settings: [(&str, &[(u8, u16)]); 6] = [
+        ("low shelf, 200 Hz, 6 dB", &[(1, 8802), (2, 21_845)]),
+        ("low shelf, 200 Hz, 12 dB", &[(1, 8802), (2, 27_307)]),
+        ("peak, 100 Hz, 6 dB", &[(3, 5011), (4, 21_845), (5, 16_384)]),
+        ("peak, 200 Hz, 6 dB", &[(3, 8802), (4, 21_845), (5, 16_384)]),
+        (
+            "peak, 200 Hz, 12 dB",
+            &[(3, 8802), (4, 27_307), (5, 16_384)],
+        ),
+        (
+            "peak, 400 Hz, 12 dB",
+            &[(3, 12_593), (4, 27_307), (5, 16_384)],
+        ),
+    ];
+    for (name, values) in settings {
+        let set = |rack: &mut Rack| {
+            for (number, value) in values {
+                rack.set(*number, Norm::saturating(*value));
+            }
+        };
+        for is_new in [true, false] {
+            let make = || {
+                let mut rack = Rack::new(if is_new { None } else { Some(&EQ) });
+                if !is_new {
+                    set(&mut rack);
+                }
+                rack
+            };
+            let mut worst = f64::NEG_INFINITY;
+            for_each_phase(|hertz, phase| {
+                worst = worst.max(click_of(hertz, phase, &make, &|rack| {
+                    rack.load(if is_new { Some(&EQ) } else { None });
+                    if is_new {
+                        set(rack);
+                    }
+                }));
+            });
+            println!("{name}, into the equalizer is {is_new}: {worst:.1} dB");
+            assert!(worst < LIMIT, "{worst} dB for {name}");
+        }
+    }
+}
+
 #[test]
 fn a_change_into_the_distortion_has_no_jump() {
     let mut rack = Rack::new(None);

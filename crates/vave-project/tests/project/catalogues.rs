@@ -35,6 +35,11 @@ fn the_largest_body_counts_every_list_at_its_limit() {
 }
 
 #[test]
+fn the_real_modules_leave_room_in_a_flash_place() {
+    assert_eq!(vave_project::CATALOGUE.largest_body(), 12_655);
+}
+
+#[test]
 fn an_instrument_counts_only_on_the_tracks_that_may_use_it() {
     let empty = Catalogue::new(ModuleLists::new()).unwrap().largest_body();
     let size = |instruments: &[Instrument]| {

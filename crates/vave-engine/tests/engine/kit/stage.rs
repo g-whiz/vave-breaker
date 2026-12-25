@@ -121,8 +121,12 @@ impl<'a> Stage<'a> {
     }
 
     pub(super) fn with_recordings(mut self, recordings: &[Recording<'a>]) -> Self {
-        self.recordings = recordings.to_vec();
+        self.replace_recordings(recordings);
         self
+    }
+
+    pub(super) fn replace_recordings(&mut self, recordings: &[Recording<'a>]) {
+        self.recordings = recordings.to_vec();
     }
 
     pub(super) fn apply(&mut self, change: PatchChange) {
@@ -152,6 +156,12 @@ impl<'a> Stage<'a> {
 
     pub(super) fn play(&mut self, hits: &[Hit]) {
         self.hits.extend(hits);
+    }
+
+    /// Returns the hits that wait for a frame before `end`, in the order of their notes.
+    pub(super) fn hits_until(&self, end: usize) -> Vec<Hit> {
+        let hits = self.hits.iter().filter(|hit| hit.frame < end);
+        hits.copied().collect()
     }
 
     pub(super) fn frames(&self) -> usize {

@@ -19,9 +19,13 @@ mod files;
 #[cfg(test)]
 mod flash;
 #[cfg(test)]
+mod flips;
+#[cfg(test)]
 mod headers;
 #[cfg(test)]
 mod histories;
+#[cfg(test)]
+mod identifiers;
 #[cfg(test)]
 mod interruptions;
 #[cfg(test)]
@@ -30,6 +34,8 @@ mod limits;
 mod modules;
 #[cfg(test)]
 mod names;
+#[cfg(test)]
+mod playback;
 #[cfg(test)]
 mod projects;
 #[cfg(test)]

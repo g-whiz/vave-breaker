@@ -224,7 +224,9 @@ fn measure(
         Work::Calibration => {
             if let Some(function) = calibration::FUNCTIONS.get(index) {
                 for _ in 0..TIMED_BLOCKS {
-                    sampler.time(|| function());
+                    sampler.time(|| {
+                        function();
+                    });
                 }
             }
         }
@@ -247,7 +249,7 @@ fn measure(
             const { ticks_kernel() }.trace_engine(memory, &mut |event| match event {
                 Event::BlockStart => sampler.start(),
                 Event::StageEnd(Stage::Modulation) => sampler.stop(),
-                Event::StageEnd(_) => {}
+                Event::StageEnd(_) | Event::CallEnd(_) => {}
                 Event::Result(word) => digest.add(word),
             });
         }

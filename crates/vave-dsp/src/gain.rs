@@ -1,4 +1,4 @@
-use crate::{TICK_FRAMES, ramp::Ramps};
+use crate::{TICK_FRAMES, ramp::Ramps, unrolled::each_with};
 
 /// The gains with which a signal of one channel goes to the left and to the right.
 ///
@@ -70,6 +70,7 @@ impl StereoGain {
     ///
     /// The lengths follow the same rule as in [`render`](Self::render). The function
     /// is safe to call in the audio path.
+    #[inline(never)]
     pub fn add(&mut self, input: &[f32], left: &mut [f32], right: &mut [f32]) {
         add(&mut self.0, input, left, right);
     }
@@ -88,6 +89,33 @@ impl StereoGain {
         self.0.skip(frames);
         let gains = self.0.values();
         multiply(left, right, || gains);
+    }
+
+    /// Writes what [`add`](Self::add) would give on two silent channels, which saves the time
+    /// to silence them.
+    ///
+    /// The function is safe to call in the audio path.
+    #[inline(never)]
+    pub fn add_to_silence(&mut self, input: &[f32], left: &mut [f32], right: &mut [f32]) {
+        run(&mut self.0, input, left, right, |output, sample| {
+            *output = 0.0 + sample;
+        });
+    }
+
+    /// Multiplies `output` by the left gain and adds `other` multiplied by the right one.
+    ///
+    /// The frames that only one of the slices has stay as they are, and the function is safe
+    /// to call in the audio path.
+    pub fn mix(&mut self, output: &mut [f32], other: &[f32]) {
+        let frames = output.len().min(other.len());
+        let moving = self.0.moving_frames(frames);
+        let (moving_output, output) = output[..frames].split_at_mut(moving);
+        let (moving_other, other) = other[..frames].split_at(moving);
+        let mut line = self.0.line();
+        mix(moving_output, moving_other, || line.advance());
+        self.0.skip(frames);
+        let gains = self.0.values();
+        mix(output, other, || gains);
     }
 
     /// Returns the gains of the last frame.
@@ -395,4 +423,12 @@ fn multiply(left: &mut [f32], right: &mut [f32], mut gains: impl FnMut() -> [f32
     for (left, right) in left.iter_mut().zip(right) {
         multiply_frame(left, right);
     }
+}
+
+#[inline]
+fn mix(output: &mut [f32], other: &[f32], mut gains: impl FnMut() -> [f32; 2]) {
+    each_with(output, other, |output, other| {
+        let [output_gain, other_gain] = gains();
+        *output = *output * output_gain + other * other_gain;
+    });
 }

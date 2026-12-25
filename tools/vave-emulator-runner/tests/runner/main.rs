@@ -5,6 +5,8 @@ mod block;
 #[cfg(test)]
 mod cost;
 #[cfg(test)]
+mod cost_table;
+#[cfg(test)]
 mod machine;
 #[cfg(test)]
 mod package;

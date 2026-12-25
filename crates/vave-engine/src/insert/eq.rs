@@ -3,7 +3,7 @@ use vave_mod::Place;
 
 use crate::{
     EQ, TickBuffer,
-    context::{ParameterTable, TickContext, limited, table_size},
+    context::{ParameterTable, TickContext, table_size},
 };
 
 type Table = ParameterTable<{ table_size(&EQ) }>;
@@ -43,9 +43,9 @@ impl EqInsert {
 
 fn read(table: &Table, context: &TickContext<'_>) -> (Shelf, Peak, Peak, Shelf) {
     let value = |number| table.track_value(context.modulation(), number);
-    let frequency = |band| limited!(BandFrequency, hertz, value(band));
-    let gain = |band| limited!(Gain, decibels, value(band + 1));
-    let quality = |band| limited!(Quality, value, value(band + 2));
+    let frequency = |band| BandFrequency::limited(value(band));
+    let gain = |band| Gain::limited(value(band + 1));
+    let quality = |band| Quality::limited(value(band + 2));
     let shelf = |band| Shelf::new(frequency(band), gain(band));
     let peak = |band| Peak::new(frequency(band), gain(band), quality(band));
     (shelf(LOW), peak(FIRST), peak(SECOND), shelf(HIGH))

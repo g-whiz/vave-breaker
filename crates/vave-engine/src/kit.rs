@@ -22,6 +22,8 @@ pub use crate::tables::models::model_descriptor;
 
 const TICK: usize = TICK_FRAMES as usize;
 
+const SILENCE: TickBuffer = [0.0; TICK];
+
 const _: () = assert!(
     TICK == RingDown::PART_FRAMES,
     "the last two ticks of a hit are what the ring-down reads"
@@ -71,6 +73,9 @@ pub struct Kit {
     ring_down: RingDown,
     /// The oscillators that all metal hits share.
     oscillators: Option<Oscillators>,
+    /// The recording or the noise of one hit. It lives here, because each tick would have to
+    /// clear it anywhere else.
+    memory: TickBuffer,
     limit: u8,
 }
 
@@ -112,12 +117,13 @@ impl Slot {
     fn stop(&mut self, older: usize, ring_down: &mut RingDown) {
         if let State::Sounding(hit) = &self.state {
             let [first, second] = &self.samples;
-            let last = if older == 0 {
+            let [before, last] = if older == 0 {
                 [first, second]
             } else {
                 [second, first]
             };
-            ring_down.stop(last, hit.gain());
+            let before = if hit.has_sounded() { before } else { &SILENCE };
+            ring_down.stop([before, last], hit.gain());
         }
         self.state = State::Free;
     }
@@ -147,6 +153,7 @@ impl Kit {
             older: 0,
             ring_down: RingDown::new(),
             oscillators: None,
+            memory: SILENCE,
             limit: ALL_VOICES,
         }
     }
@@ -199,42 +206,57 @@ impl Kit {
         left: &mut TickBuffer,
         right: &mut TickBuffer,
     ) {
-        left.fill(0.0);
-        right.fill(0.0);
         let parameters = Parameters::new(context.modulation());
         let voices = self.voices;
-        for voice in voices.oldest_first() {
-            self.start(voice, context, &parameters, report);
+        let is_starting = |slot: &Slot| matches!(slot.state, State::Starting(..));
+        if self.slots.iter().any(is_starting) {
+            for voice in voices.oldest_first() {
+                self.start(voice, context, &parameters, report);
+            }
         }
         let mut squares = None;
         self.render_squares(context, &mut squares);
+        let mut is_silent = true;
         for (voice, slot) in VoiceIndex::all().zip(&mut self.slots) {
             let State::Sounding(hit) = &mut slot.state else {
                 continue;
             };
             let [first, second] = &mut slot.samples;
-            let (samples, last) = if self.older == 0 {
-                (first, second)
-            } else {
-                (second, first)
-            };
+            let samples = if self.older == 0 { first } else { second };
             let start = self.voices.frames(voice).start();
             let mut has_failed = false;
             if start.is_some() {
-                *last = [0.0; TICK];
                 has_failed = hit.lacks_recording();
             } else {
                 let parameters = parameters.of_hit(hit.number(), voice);
                 hit.set(&parameters, context.recordings());
             }
             let start = start.map_or(0, usize::from).min(TICK);
-            has_failed |= hit.render(start, context.recordings(), squares.as_ref(), samples);
+            has_failed |= hit.render(
+                start,
+                context.recordings(),
+                squares.as_ref(),
+                &mut self.memory,
+                samples,
+            );
             if has_failed {
                 report.record(Fault::SilentRecording);
             }
             let (_, samples) = samples.split_at(start);
-            let ((_, left), (_, right)) = (left.split_at_mut(start), right.split_at_mut(start));
-            hit.gain_mut().add(samples, left, right);
+            let (left_before, left) = left.split_at_mut(start);
+            let (right_before, right) = right.split_at_mut(start);
+            if is_silent {
+                is_silent = false;
+                left_before.fill(0.0);
+                right_before.fill(0.0);
+                hit.gain_mut().add_to_silence(samples, left, right);
+            } else {
+                hit.gain_mut().add(samples, left, right);
+            }
+        }
+        if is_silent {
+            left.fill(0.0);
+            right.fill(0.0);
         }
         self.older = 1 - self.older;
         self.ring_down.add(left, right);
@@ -288,8 +310,8 @@ impl Kit {
         {
             let start = start.min(TICK);
             let squares = squares.insert(Squares {
-                pair: [0.0; TICK],
-                all: [0.0; TICK],
+                pair: SILENCE,
+                all: SILENCE,
             });
             let (_, pair) = squares.pair.split_at_mut(start);
             let (_, all) = squares.all.split_at_mut(start);

@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-24 |
+| Date | 2026-12-25 |
 | Applies to | The firmware as a whole: its features, crates, data flow, and resource budgets |
 
 ## Abstract
@@ -42,7 +42,7 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 
 ## 3. Owner Decisions
 
-The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-18, OD-32, and OD-43, which date from 2026-12-23, and OD-90 to OD-95, which date from 2026-12-24.
+The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-32, and OD-43, which date from 2026-12-23, OD-66 to OD-83, OD-90 to OD-95, OD-104 to OD-119, and the present forms of OD-6, OD-18, OD-48, OD-59, and OD-60, which date from 2026-12-24, and OD-130 to OD-137, which date from 2026-12-25.
 
 | Decision | Subject | Content |
 | --- | --- | --- |
@@ -51,7 +51,7 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the pres
 | OD-3 | Licence | GPL-3.0-or-later. MIT, Apache-2.0, and MPL-2.0 code may be reused. GPL-3.0-only firmware is studied and not copied. |
 | OD-4 | Tracks | 4 at most |
 | OD-5 | Priority | When not everything fits, depth of sound design comes before the number of tracks and voices |
-| OD-6 | Effects per track | 3 inserts, plus shared reverb and delay sends |
+| OD-6 | Effects per track | 3 inserts, plus two shared sends, which start as delay and reverb (OD-113) |
 | OD-7 | Insert types | Compressor, gate, distortion, multiband EQ, ring modulation, and filters |
 | OD-8 | Filters | Clean multimode first, then acid or dirty, then comb, formant, and phaser. A ladder filter was not chosen. |
 | OD-9 | Mixing | A mixer, and a master chain with EQ, compressor, and limiter. A sidechain for the compressor and the gate is nice to have. |
@@ -63,7 +63,7 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the pres
 | OD-15 | Automation | A value per step, with configurable interpolation between steps |
 | OD-16 | Notes | Per-note level, pan, and one parameter that depends on the engine |
 | OD-17 | Arrangement | Scenes, with a clip chosen per track. OD-56 sets their number. |
-| OD-18 | Storage | Several projects, whose number OD-58 sets. The first playable version can save only while playback is stopped, and only on request (OD-59). Saving during playback is a later feature. |
+| OD-18 | Storage | Several projects, whose number OD-58 sets. The first playable version can save only while playback is stopped. OD-59 says when it saves. Saving during playback is a later feature. |
 | OD-19 | Audio format | Stereo, 44.1 kHz nominal |
 | OD-20 | USB audio | A stereo master, plus 4 stereo tracks if possible |
 | OD-21 | Flash | A balanced split, starting from about 240 KiB for samples |
@@ -93,7 +93,7 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the pres
 | OD-45 | Place of the tuning | "Tuning should only be a note effect, applied per track." The project and its scenes set no tuning. |
 | OD-46 | First playable version | It includes glide, besides one looping clip per track with values per step. Swing, live recording, and the external clock come right after it. |
 | OD-47 | Glide curves | Two to start with: an even slide, and one that starts fast and settles slowly. An adjustable curve comes later. |
-| OD-48 | Screens and controls | Planned with the owner after the first flash of this project's firmware |
+| OD-48 | Screens and controls | Planned with the owner. The planning began on 2026-12-24 at the owner's request, before the first flash of this project's firmware. |
 | OD-49 | Break tracks | At most one track of a project uses the sampler |
 | OD-50 | Sounding drum hits | At most 4 hits of a drum kit sound at the same time. The owner said "less than 8 at a time (e.g. 4)", and 4 is the value chosen from that example. The kit keeps its 8 configurable hits (OD-12). |
 | OD-51 | Longer control tick | "Option 1 sounds good if we need it." A control tick may last 64 frames instead of 32 if the load does not fit otherwise. It stays at 32 until a measurement on the unit shows that the load does not fit. |
@@ -104,21 +104,63 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the pres
 | OD-56 | Number of scenes | 4 per project |
 | OD-57 | Synthesizer engines | Four: virtual analogue, FM, wavetable, and physical modelling as the fourth. The first playable version has only the virtual analogue one. |
 | OD-58 | Number of projects | "4. Let's repurpose the extra space elsewhere". Section 7.2 proposes a use for the space. |
-| OD-59 | Saving | Only when the user asks for it. Stopping playback never saves. |
-| OD-60 | Start of the unit | The user chooses the project from a list at power-on. No project opens by itself. |
+| OD-59 | Saving | When the user asks for it, and by default when the user opens another project while the open one has unsaved changes: "auto-save by default, but have a global setting that can be toggled so that saves ask for confirmation." For the moment of the save, the owner chose the answer "Save when opening". Looking at the list of projects saves nothing, and the music goes on. Stopping playback never saves. |
+| OD-60 | Start of the unit | The user chooses the project from a list at power-on. No saved project opens by itself. If no project is saved, the unit skips the list: "if there are no projects saved, perhaps we skip that". It then starts with an empty project, until the owner has made a demo project: "Demo project. I will make it, once we have exporting. For now: empty." |
 | OD-61 | Names | Only projects have names, of at most 12 characters. A track shows its instrument, and a clip or a scene its number. |
 | OD-62 | End of a replaced drum hit | It rings down (PROP-18) and does not go on for a full fade. The paragraphs after this table quote what the owner heard. They accepted the ring-down of the present kernel on 2026-12-24. |
 | OD-63 | Noise in drum hits | Noise is a choice in the parameter that selects the recording of a hit, so a hit has a recording or noise beside its tone, and never both. For noise, `Smp level` sets the level and `Smp pitch` the brightness. Each hit also gets three parameters: a separate decay for the recording or noise, the FM feedback of the tone, and a choke for hi-hats. The owner answered "Yes, sounds good" to this proposal. |
 | OD-64 | Format of the breaks | Mono, in 3 bits per sample at about 22.05 kHz: "mono is fine for the breaks. just sum their channels" and "i think 3 bit is acceptable for all 3. sample rate matters way more". The paragraphs after this table describe the tests, and two ways to save space that are not used. |
 | OD-65 | Breaks in the firmware | 11 bars from 6 breaks: 3 of the Amen, 2 of Think (the one with the voices and one with drums only), 2 of Soul Pride, 2 of Hot Pants, 1 of Apache, and 1 of Funky Drummer. Which bars of each recording are used is an agent's choice, except for Think. The owner has not judged the cuts yet. |
+| OD-66 | Levels of editing | Holding a thing and pressing EDIT opens the editor of exactly that thing, on the whole device. The owner said, with corrected spelling: "Yeah. Definitely. Keeping that kind of pattern will help a lot with navigating the dense feature set." OD-109 and OD-110 replace the former second part, by which EDIT alone went back up one level. |
+| OD-67 | Help text | None on the screen: "All of the help text can go. Screen real estate matters. Help text can go in web docs." |
+| OD-68 | Grid of the sampler | The screen shows only a 4 x 4 grid of the 16 chops, as small waveforms with the numbers 1 to 16. "Press a key: highlights & auditions the chop it corresponds to." |
+| OD-69 | Editor of a chop | A screen of its own, which shows only the start, the end, and the waveform. Knob 1 moves coarsely, knob 2 moves finely, knob 3 zooms, knob 4 scrolls "without changing zoom or start point", and PRESETS changes the break. When the view is zoomed in closely, the values have decimals. |
+| OD-70 | Way to the projects | A tap on HOME in the overview (OD-110). This replaces the former way, which was to hold HOME and press EDIT. |
+| OD-71 | Overview | "we should have the four tracks with, as squares, bigger squares, and each has four nested squares that represent the clips, so that the home screen also serves as a clip launcher." About the clips: "They should show a clockwise motion when playing that indicates progress though the clip". The motion is a line along the border of the clip, which the owner preferred among the drawings: "I think i like c2 more." |
+| OD-72 | Colours | The four main colours stand only for the tracks, on every screen. The sampler tells the breaks apart by shades of the colour of its track. The notes of a melody are an exception (OD-81). |
+| OD-73 | Track selection on the overview | With the SELECT knob: "you don't need the black keys to be selecting tracks. That's what the select knob is for." |
+| OD-74 | Step editor of a drum clip | "Show all drum hits on the sequencer, with track selection using the select knob. Then selected instrument lets you use white keys to insert hits." An agent reads "track" here as the row of a hit, which the SELECT knob chooses. |
+| OD-75 | View of the step editor | OCT+ and OCT- move the view by 16 steps. The owner said, with corrected spelling: "Oct +/- let you move 16 notes right / left in the sequencer clip". |
+| OD-76 | Step editor of a melody | All 27 keys are piano keys: "this screen should definitely be an exception to the Black Keys rule. Since when we're putting in melodies like on the piano roll, really we're going to want to be able to play piano keys like piano keys." They enter notes at the selected step: "we should be able to press keys to input notes at the currently selected step, and if we press and hold those keys and advance the step, keys stay held through multiple steps." For the way to advance, the owner suggested a knob: "Advancing steps could be done with a knob." |
+| OD-77 | Screen keys | The first six black keys switch between the screens that matter most for performing, among them the overview and the mixer. A tap switches to the screen of the key, and holding the key shows the screen until it is released. About this proposal the owner said: "Your ideas for both the screen keys and the clickable browser thing are approved both sound good." The other screens are open. |
+| OD-78 | Values of a note in the step editors | They belong to each note (OD-16), and knobs change them while the note is held: "you can press and hold on a note, either that you just created or that already is on the step that you are currently at, and for that specific note, you can change the volume, the pan of the note if possible, and the other note-based parameters. They shouldn't be per-step, they should be per-note." |
+| OD-79 | Colour of a note in a melody | The owner said, with corrected spelling: "The colour of notes that are input should be lighter or darker depending on the selected note volume". |
+| OD-80 | Key of a lasting note in a melody | If a note began at an earlier step and still lasts at the selected one, its key means that note. An agent proposed this, and the owner answered "you were correct". |
+| OD-81 | Pan of a note in a melody | The hue of a note shows its pan, with the same colours for all tracks. The owner said, with corrected spelling: "We don't need to have distinct colour palettes for the piano rolls for each different track that's just going to be confusing. Instead, we should have the same colour palette for notes, visualizing pans on the track." |
+| OD-82 | Shapes | Larger shapes are rounded, and the notes in the piano roll are not: "less blocky graphics, more round edges on larger interface screens. So, not individual notes in the piano roll. Those should be rectangles like you have them, but like the squares that you have in the clip launcher could be rounded, for example." |
+| OD-83 | Palette | Tokyo Night for the dark surfaces, the four tracks, and the pan, and Radix (`radix-ui/colors`) for the yellow of the selection and the white tones. The owner chose from six drawn palettes: "Tokyo with radix for the yellow and white tones (e.g. white of piano roll) is good". They also said that the aesthetics need "a lot of refinement", so the look is not final. |
 | OD-90 | Name of the instrument for breaks | Sampler: "This instrument should really be called a sampler" |
 | OD-91 | Chops of a sampler | 16 for each track, one for each white key. The chops of one track may come from different breaks: "Yes, mix breaks". The user sets them by hand: "When chopping a break, I'll set the start point graphically from the waveform, then fine-tune it" (spelling corrected). |
 | OD-92 | Start and end of a chop | Each chop has both. The owner asked for an editor that "lets you edit chop start and end, and also to change the break source" (spelling corrected). An earlier answer was that a chop stops at the next start point. |
 | OD-93 | Drum models | The drum kit has separate models for the drums of the Roland TR-808 and TR-909, beside the tone of OD-12 and the noise of OD-63. The owner accepted their sound: "The new 808 and 909s sound very good". The hi-hats and cymbals of the 909 stay recordings, and the LinnDrum is next in priority. The paragraphs after this table quote the owner. |
 | OD-94 | Voices under overload | A direction and not a decision on details: "If we're running into computing power constraints under extreme conditions, rather than ordinary conditions, consider the idea of using a voice stealing scheme where the least recently triggered voice is just cancelled and swapped out for anyone." Section 10.1 of `docs/design/engine.md` proposes the details. |
 | OD-95 | Last voice of a track | Under overload, the last voice that still sounds on a track goes last: "Yes, last on the track." Section 10.1 of `docs/design/engine.md` proposes what this means for chords, held notes, and releases. |
+| OD-104 | Preview of the modulators | While LFO is held on the overview, the 16 squares of the clips show the four modulators of each track instead, "in a way that's not overly cluttered but is informative". "When released after a hold, nothing happens." |
+| OD-105 | Direct way to a modulator | On the overview, holding LFO and pressing a white key opens the modulator of that key. The 16 white keys stand for the 16 modulators, four for each track. |
+| OD-106 | Selecting a modulator | Tapping LFO on the overview keeps the view of OD-104 open, with a yellow outline on one of the 16 modulators. SELECT moves the outline through all 16, and SEL or EDIT opens the modulator. |
+| OD-107 | Unipolar and bipolar modulators | Each modulator can be switched between the two on its own screen. A unipolar one moves a parameter by the chosen amount in one direction, positive or negative. A bipolar one takes the set value as the midpoint and moves the parameter in both directions. |
+| OD-108 | Assigning a modulator | On the screen that shows the parameter, the user holds LFO and turns one of knobs 1 to 4. While LFO is held, ALGORITHM chooses which of the four modulators is assigned. |
+| OD-109 | HOME and EDIT | HOME goes back up one level, and EDIT opens whatever is selected: "I am thinking that we may want to use home as the back button instead of edit. I think that is more intuitive and instead edit should allow us to go one screen down the hierarchy depending on what we have currently selected or highlighted in the UI". The owner added: "I need to think more about the details". Holding a thing and pressing EDIT still opens exactly that thing (OD-66). |
+| OD-110 | Tapping and holding HOME | A tap goes up one level, and in the overview it opens the list of projects. Holding HOME leads straight to the overview. The owner chose this from the answers that an agent offered. |
+| OD-111 | Connections of a modulator | On the screen of a modulator, EDIT opens "a page screen that shows all of the current assignments for that modulator". |
+| OD-112 | Pages | "When we are on page screens, I think we should use the octave minus and plus buttons to move forward and backward between pages." In a step editor, a page is 16 steps (OD-75). |
+| OD-113 | Sends | The two effects that all tracks share are called sends, and they need not stay fixed: "Those could be modifiable effects slots or perhaps chains". From the answers that an agent offered, the owner chose one free effect per send, with delay and reverb at the start. |
+| OD-114 | Names under icons | None. An agent asked about icons that are hard to guess, and the owner chose "No names". |
+| OD-115 | Breaks in the public firmware | The public firmware comes preloaded with the breaks (OD-65), with a disclaimer, "at least for an initial release". |
+| OD-116 | Undo and redo | Holding EDIT and pressing OCT- undoes one step, and OCT+ redoes it. An agent concludes that EDIT has to act when it is released, and that it opens nothing if OCT- or OCT+ was pressed in the meantime. |
+| OD-117 | A chord on a sound with one voice | "Last played, tiebreak highest, no setting". The last note played wins, and among notes that start together the highest. |
+| OD-118 | Switching projects without stopping the music | The memory for a second project is reserved now, and the feature is built later. The owner chose this from the answers that an agent offered. |
+| OD-119 | Instruments of the empty project | Drum kit, sampler, synthesizer, and synthesizer, on tracks 1 to 4 |
+| OD-130 | Light of a playing clip | The light of its white key flashes: "When a clip is played [...] that clips key should have its light flash to indicate that it's playing." |
+| OD-131 | Stopping a clip with its key | "when a clip is playing if I press that clip's white key again, it should stop at the start of the next bar." |
+| OD-132 | Light of a clip that does not play | "clips that are not playing but are populated [...] should show with a solid lit white key." |
+| OD-133 | Where the owner judges the interface | On the unit: "Ultimately, it's going to be easier for me to test out the UI on the device itself. So the phone UI, while useful, should not be relied upon, at least for my own evaluation". The phone UI is the published page of the interface. |
+| OD-134 | Chops on the page | The sampler of the published page shows filled chops: "it would be very helpful for the brakes in the sampler to be populated". The owner means the breaks. |
+| OD-135 | Cymbal of the 808 | The owner accepted its sound in the drum kit: "808 cymbal is bang-on." |
+| OD-136 | Playing without a computer | The build with sound can be unplugged from the computer and played: "I want it to be possible for the version with sound to simply be unplugged and played with." It therefore has no keep-alive timer. |
+| OD-137 | Recordings on the page | The published page may hold the real recordings of the breaks: "Real recordings may go [...] on the public page." These are the breaks of the firmware (OD-65), in the interface that can be played from the phone. |
 
-The owner was also offered four as the number of connections, inserts, and drum hits, and did not choose it. The 32 connections (OD-43), 3 inserts (OD-6), and 8 configurable hits (OD-12) therefore stay.
+The owner was also offered four as the number of connections, inserts, and drum hits, and did not choose it. The 32 connections (OD-43), 3 inserts (OD-6), and 8 configurable hits (OD-12) therefore stay. On 2026-12-24, the owner asked to consider a fourth insert if computing power is left (Section 6 of `docs/design/roadmap.md`).
 
 For OD-62, the owner compared the full fade, a ring-down, and a hard cut on 2026-12-23, in blind files with a deep kick, hi-hats, a full kit, and an exposed kick. They said: "1, 3 and 4 sounds fine. 5 has some weird misalignment with the kick top and body". File 5 is the exposed kick, which plays three times. An agent asked in which parts of file 5 they heard the misalignment, and offered the answers all three, only part 1, only part 2, and only part 3. They said: "All three sound like there is an echo or something on the kick body. Part 2 has an extra out of place click". Part 2 was the hard cut. An agent reads the echo as the quiet second kick of that example, which the owner has not confirmed.
 
@@ -153,7 +195,9 @@ For OD-94, the owner compared three ways to end a stolen synthesizer voice on 20
 
 They said: "1: take 3 clicks / 2: 3 clicks / 3: maybe 2 clicks. Not super clear / 4: no clicks, last take sounds louder". An agent reads the answers for files 2 and 3 as takes 3 and 2. The takes that click are then the hard cut each time, and the owner named no fault of the ring-down. The louder take of file 4 is the fade. Its peak is 0.15 dB higher, and its mean level is the same (measured). The owner judged the sound and did not choose a method. Section 10.1 of `docs/design/engine.md` gives the choice of this project.
 
-`docs/design/project-format.md` proposes the details of OD-58 to OD-61. `docs/design/sequencer.md` proposes the details of OD-40 and OD-41 in its Section 4, and those of OD-45 in its Section 8. PROP-18 proposes what happens to a fifth hit (OD-50) and how the replaced hit ends (OD-62). Sections 4.3 and 7.2 of `docs/design/engine.md` propose the details of OD-63, such as the seed and the level of the noise, the choke groups, and all ranges and defaults.
+`docs/design/interface.md` describes the screens, controls, and look of OD-66 to OD-83, OD-104 to OD-114, OD-116, OD-119, OD-130 to OD-134, and OD-137 and the question of OD-59, and holds the proposals and open questions for the rest of the interface. `docs/design/project-format.md` proposes the details of OD-58 to OD-61. `docs/design/sequencer.md` proposes the details of OD-40 and OD-41 in its Section 4, and those of OD-45 in its Section 8. PROP-18 proposes what happens to a fifth hit (OD-50) and how the replaced hit ends (OD-62). Sections 4.3 and 7.2 of `docs/design/engine.md` propose the details of OD-63, such as the seed and the level of the noise, the choke groups, and all ranges and defaults.
+
+OD-117 replaces the rule that the lowest note of a chord stays on a sound with one voice, so the engine has to change. If a sound has several voices but fewer than the notes of a chord, the same rule could choose the notes (proposal).
 
 The methods for the goals OD-23 and OD-24 are proposals: PROP-4 for the cores, and PROP-11 for the FFT acceleration. The design for OD-25 to OD-33 is also a proposal, in PROP-12 to PROP-16 and Sections 6.5 to 6.7, and so is the design for OD-35, in PROP-17.
 
@@ -236,6 +280,8 @@ A modulator slot holds one modulator. A connection carries its output to a targe
 
 Reverb and delay exist only as sends, because four copies do not fit in RAM. An insert that needs a delay line, such as the comb filter or the phaser, gets a small fixed buffer per slot. The slot sets the upper limit of any effect's state, so an effect that needs more does not become an insert.
 
+Each send will hold one free effect (OD-113). This replaces the fixed delay and the fixed reverb of the engine and the stored format, so both have to change (Section 6 of `docs/design/roadmap.md`).
+
 ### 6.4. USB Audio
 
 The first version sends the stereo master, which fm1-rust supports. Ten channels need a new driver and fit in a full-speed packet (Section 6 of `docs/research/feasibility.md`).
@@ -299,11 +345,14 @@ The design uses the lower figure of 464 KiB. This split is a proposal for the be
 | Reverb | 32 |
 | Delay, about 1 s of stereo at 22.05 kHz, 16-bit | 88 |
 | Open project | 48 |
+| Second project, for switching without a stop (OD-118) | 15 |
 | Audio, USB, and screen buffers | 40 |
 | Code that runs from RAM | 64 |
 | Stacks and system | 32 |
 | Loops of the metal oscillators for both drum kits (Section 4.3.3 of `docs/design/engine.md`) | 8 |
-| Reserve | 24 |
+| Reserve | 9 |
+
+The second project takes 15,060 bytes (calculated, Section 7.9 of `docs/design/project-format.md`), and its own row is a proposal. That section counts it in the free part of the 48 KiB of the open project instead. If it goes there, the 15 KiB of the row return to the reserve.
 
 Of the 48 KiB for the open project, 30,556 bytes have a use so far, with 4,156 bytes for the history of the undo (Section 4 of `docs/design/sequencer.md`).
 
@@ -350,7 +399,7 @@ With the free space, samples would have 256 KiB. The proposed split is 176 KiB f
 | Hot Pants, bars 1 and 2 | 4.25 | 21,762 | 34.31 |
 | Funky Drummer, bar 1 | 2.39 | 21,776 | 19.31 |
 
-Bars that follow each other stay one recording. The files of the breaks are not in this repository.
+Bars that follow each other stay one recording. The files of the breaks are not in this repository. The public firmware contains them, with a disclaimer (OD-115).
 
 A loop has the right length if it equals the time from its first kick to the kick after its end. The next table compares the first cuts, which the owner heard, with that time (measured by this project from the peaks of the kick, to about 1 ms):
 
@@ -373,7 +422,7 @@ A loop has the right length if it equals the time from its first kick to the kic
 `docs/design/project-format.md` specifies the format and the project store. These are the main points:
 
 - The project store writes a project to a free place and marks it valid last, so a power cut leaves the old copy intact. The store has 5 places of 4 sectors each, 4 for the projects and 1 free.
-- The firmware saves only on request (OD-59).
+- The firmware saves on request, and by default when the user opens another project (OD-59). The setting that makes it ask first belongs to no project, and its place in flash is open (question 10 in Section 6 of `docs/design/interface.md`).
 - Each stored project has one header with the format version, the length of the body, and a CRC each for the header and the body.
 - After the first save since the start, a project is written again only if it has changed, to limit flash wear.
 - Nothing is written while audio plays, until a test on the unit shows that sliced erase causes no underrun.
@@ -400,13 +449,13 @@ A test that compares host and target output guards against wrong code from the y
 Answered questions are removed. The others keep their numbers, because other documents cite them.
 
 - Question 4: How many voices does each synthesizer track have? Section 4.4 of `docs/design/engine.md` proposes at most 4.
-- Question 5: How do samples get onto the unit: built into the package, or sent over USB?
+- Question 5: How do samples other than the preloaded breaks (OD-115) get onto the unit: built into the package, or sent over USB?
 - Question 6: Which USB identifier does the firmware use? `1209:0001` is a default that many firmwares share. The firmware uses it for now, so a host tool must not rely on it (Section 5.2 of `docs/design/recovery-core.md`).
 - Question 7: How large are the pools of notes and lanes? Section 4 of `docs/design/sequencer.md` proposes 512 notes and 16 lanes of 64 steps, and Section 4 of `docs/design/project-format.md` calculates that 4 projects with full pools fit in flash.
 - Question 8: Which parts of WaveGraph become dependencies?
-- Question 9: How does the interface reach every feature with 27 keys, 14 buttons, and 7 encoders? The planning of OD-48 answers this.
+- Question 9: How does the interface reach every feature with 27 keys, 14 buttons, and 7 encoders? The planning of OD-48 answers this, and `docs/design/interface.md` holds its results so far.
 - Question 11: How do modulated values reach the note effects, which run on CPU0 while CPU1 evaluates modulation? Section 7.1 of `docs/design/sequencer.md` proposes an answer.
-- Question 14: Which interface modes are there (OD-34, planned as OD-48 states), and which performance effects, if any, does the performance mode have? The owner's example for the effects is "loaf breaker", which no document here describes. (Owner)
+- Question 14: Which interface modes are there (OD-34, planned as OD-48 states), and which performance effects, if any, does the performance mode have? The owner's example for the effects is "loaf breaker", which no document here describes. On 2026-12-24, the owner said about the effects: "Not sure yet. Let's come back to this later". (Owner)
 - Question 15: What are the free 16 KiB of flash used for (OD-58)? Section 7.2 recommends samples. (Owner)
 
 ## 11. Security Considerations

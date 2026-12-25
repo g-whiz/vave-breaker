@@ -60,6 +60,7 @@ mod sine;
 mod switch;
 mod tan;
 pub mod three_bit;
+mod unrolled;
 
 pub use decibels::decibels_to_gain;
 pub use exp2::exp2;

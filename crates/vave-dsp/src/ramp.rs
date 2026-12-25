@@ -128,13 +128,13 @@ const GROUP_FRAMES: u16 = 8;
 ///
 /// As in a [`Ramp`], the last values are exactly the targets.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Ramps<const COUNT: usize, const FRAMES: u16> {
+pub(crate) struct Ramps<const COUNT: usize, const FRAMES: u16, const GROUP: u16 = GROUP_FRAMES> {
     target: [f32; COUNT],
     step: [f32; COUNT],
     remaining: u16,
 }
 
-impl<const COUNT: usize, const FRAMES: u16> Ramps<COUNT, FRAMES> {
+impl<const COUNT: usize, const FRAMES: u16, const GROUP: u16> Ramps<COUNT, FRAMES, GROUP> {
     /// Creates ramps that rest at `values`.
     pub(crate) const fn new(values: [f32; COUNT]) -> Self {
         const {
@@ -205,7 +205,21 @@ impl<const COUNT: usize, const FRAMES: u16> Ramps<COUNT, FRAMES> {
             .saturating_sub(u16::try_from(frames).unwrap_or(u16::MAX));
     }
 
-    /// Moves to the end of the current group of 8 frames, but at most `limit`
+    /// Returns the values at the start of the current group of
+    /// [`advance_group`](Self::advance_group).
+    #[inline]
+    pub(crate) fn group_start(&self) -> [f32; COUNT] {
+        self.values_before_end(self.remaining.next_multiple_of(GROUP))
+    }
+
+    /// Returns how many frames of a group are left when only a part of it has passed, or 0
+    /// at its end.
+    #[inline]
+    pub(crate) const fn frames_left_in_group(&self) -> u16 {
+        self.remaining % GROUP
+    }
+
+    /// Moves to the end of the current group of `GROUP` frames, but at most `limit`
     /// frames ahead. Returns the number of frames and the values for them, which
     /// are those at the end of the group.
     ///
@@ -216,7 +230,7 @@ impl<const COUNT: usize, const FRAMES: u16> Ramps<COUNT, FRAMES> {
         if self.remaining == 0 {
             return (limit, self.target);
         }
-        let end = (self.remaining - 1) / GROUP_FRAMES * GROUP_FRAMES;
+        let end = (self.remaining - 1) / GROUP * GROUP;
         let values = self.values_before_end(end);
         let frames = u16::try_from(limit)
             .unwrap_or(u16::MAX)

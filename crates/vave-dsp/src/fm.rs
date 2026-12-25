@@ -7,6 +7,7 @@ use core::f32::consts::TAU;
 
 use crate::{
     Frequency, TICK_FRAMES, oscillator::increment, parameter::parameter, ramp::Ramps, sine,
+    unrolled::each_in_pairs,
 };
 
 parameter! {
@@ -95,7 +96,36 @@ impl FmPair {
     ///
     /// The function is safe to call in the audio path.
     pub fn render(&mut self, output: &mut [f32]) {
-        self.run(output, |output, sample| *output = sample);
+        let frames = output.len();
+        let (moving, resting) = output.split_at_mut(self.depths.moving_frames(frames));
+        let (mut index_line, mut feedback_line) = (self.depths.line(), self.depths.line());
+        self.render_with(
+            moving,
+            || index_line.advance()[0],
+            || feedback_line.advance()[1],
+        );
+        self.depths.skip(frames);
+        let [index, feedback] = self.depths.values();
+        self.render_with(resting, || index, || feedback);
+    }
+
+    /// Writes the modulator over `output`, and then the carrier over it. Each of the two
+    /// loops holds its values in registers, which one loop for both could not.
+    #[inline]
+    fn render_with(
+        &mut self,
+        output: &mut [f32],
+        mut index: impl FnMut() -> f32,
+        mut feedback: impl FnMut() -> f32,
+    ) {
+        let mut pair = *self;
+        each_in_pairs(output, |output| {
+            *output = pair.advance_modulator(feedback());
+        });
+        each_in_pairs(output, |output| {
+            *output = pair.advance_carrier(*output, index());
+        });
+        *self = pair;
     }
 
     /// Adds the next samples to `output`, which saves the memory for a second signal.
@@ -135,9 +165,20 @@ impl FmPair {
 
     #[inline]
     fn advance(&mut self, [index, feedback]: [f32; 2]) -> f32 {
+        let modulator = self.advance_modulator(feedback);
+        self.advance_carrier(modulator, index)
+    }
+
+    #[inline]
+    fn advance_modulator(&mut self, feedback: f32) -> f32 {
         self.last = sine(self.modulator.wrapping_add(to_phase(feedback * self.last)));
-        let sample = sine(self.carrier.wrapping_add(to_phase(index * self.last)));
         self.modulator = self.modulator.wrapping_add(self.modulator_increment);
+        self.last
+    }
+
+    #[inline]
+    fn advance_carrier(&mut self, modulator: f32, index: f32) -> f32 {
+        let sample = sine(self.carrier.wrapping_add(to_phase(index * modulator)));
         self.carrier = self.carrier.wrapping_add(self.carrier_increment);
         sample
     }

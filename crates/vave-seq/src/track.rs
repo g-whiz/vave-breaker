@@ -2,8 +2,8 @@ use vave_mod::{Access, Curve, LANES, Lane, LaneIndex, Patch};
 
 use crate::{
     BlockTime, ClipId, ClipIndex, ClipStart, ClipView, FineOffset, Frame, Key, LaneSegment,
-    LaneSpan, Launch, LiveNote, Mode, NoteId, NoteStart, SceneIndex, Song, SongTime, Swing,
-    TickIndex, TickTime, TrackIndex,
+    LaneSpan, Launch, LiveNote, Mode, Note, NoteId, NoteStart, STEP_NOTES, SceneIndex, Song,
+    SongTime, Swing, TickIndex, TickTime, TrackIndex,
     effects::{Automation, Effects, Scale},
     output::TrackOutput,
     playing::{Fill, Playing, Step},
@@ -266,7 +266,7 @@ impl Track {
         let notes = clip
             .notes()
             .filter(|note| note.step() == step.number && step.plays(*note, id, seed, context.fill));
-        for note in notes {
+        for note in by_pitch(notes).into_iter().flatten() {
             let Some(number) = effects.note(note.pitch()) else {
                 continue;
             };
@@ -368,6 +368,22 @@ impl Track {
             }
         }
     }
+}
+
+/// Sorts the notes of a step by their stored pitch, so that the order in which the user
+/// added them has no effect on the voices.
+fn by_pitch(notes: impl Iterator<Item = Note>) -> [Option<Note>; STEP_NOTES] {
+    let mut sorted = [None; STEP_NOTES];
+    for note in notes {
+        let mut next = Some(note);
+        for place in &mut sorted {
+            let key = |note: Note| note.pitch().to_byte();
+            if next.is_some_and(|next| place.is_none_or(|other| key(next) < key(other))) {
+                core::mem::swap(place, &mut next);
+            }
+        }
+    }
+    sorted
 }
 
 /// The lanes whose movement a tick looks for.

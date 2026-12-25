@@ -11,6 +11,9 @@ const SHAPE: u8 = 0;
 const RATE: u8 = 1;
 const SKEW: u8 = 4;
 
+/// 20, 28, and 40 Hz.
+const RATES: [u16; 3] = [30_030, 31_358, 32_768];
+
 /// The ticks of 4 s.
 const TICKS: usize = 5_513;
 
@@ -61,6 +64,28 @@ fn a_fast_square_on_the_frequency_of_a_band_keeps_the_equalizer_stable() {
     let loudest = loudest(&mut rack);
     println!("the loudest sample is {loudest}");
     assert!(loudest < 20.0, "{loudest}");
+}
+
+/// Each LFO throws the frequency over its whole range.
+#[test]
+fn a_square_on_the_frequency_of_any_band_keeps_the_equalizer_in_bounds() {
+    let square = Norm::for_choice(3, 4);
+    for number in [1, 3, 6, 9] {
+        for gain in [Norm::ZERO, Norm::ONE] {
+            for rate in RATES {
+                let mut rack = Rack::new(Some(&EQ));
+                rack.set(number, Norm::ZERO);
+                rack.set(number + 1, gain);
+                if [3, 6].contains(&number) {
+                    rack.set(number + 2, Norm::ONE);
+                }
+                let shape = [square, Norm::saturating(rate), Norm::saturating(16_384)];
+                sweep(&mut rack, number, Amount::ONE, shape);
+                let loudest = loudest(&mut rack);
+                assert!(loudest < 20.0, "{loudest} for parameter {number}");
+            }
+        }
+    }
 }
 
 /// Four bands of 18 dB at one frequency would give 63 times the input.

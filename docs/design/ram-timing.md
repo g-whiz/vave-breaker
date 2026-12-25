@@ -3,12 +3,12 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-23 |
+| Date | 2026-12-24 |
 | Applies to | The crate `vave-ram-timing`, its checks, and the recipe `unit-timing` |
 
 ## Abstract
 
-The timing program measures on the unit what single instructions and a few kernels of the sound engine cost, before any firmware of this project is flashed. M-Flasher uploads it to RAM in download mode, so it writes no flash. It uses five registers, returns to the ROM after each case, and is gone after a restart. This document states where the program lies, what it may touch, how that is checked, how it runs, and what its numbers show.
+The timing program measures on the unit what single instructions and a few kernels of the sound engine cost, without flashing any firmware. M-Flasher uploads it to RAM in download mode, so it writes no flash. It uses five registers, returns to the ROM after each case, and is gone after a restart. This document states where the program lies, what it may touch, how that is checked, how it runs, and what its numbers show.
 
 ## 1. Introduction
 
@@ -108,7 +108,8 @@ The results hold one more entry for each load, behind the records of all cases. 
 
 | Step | Limit |
 | --- | --- |
-| Reach download mode | 20 s |
+| Appear on USB in download mode | 20 s |
+| Be listed by M-Flasher after that (Section 5 of `docs/design/flash-gate.md`) | About 15 s |
 | Upload the program, run all commands, and read the results | 120 s |
 | Restart the unit until its firmware answers | 60 status requests with 0.5 s between them, so at least 30 s |
 
@@ -137,7 +138,7 @@ An address that the code computes from harmless constants, on a path that no emu
 
 `just unit-timing s` and `just unit-timing 3` each run one level. The unit may run V15 or a build of this project, or be in download mode. The recipe leaves it with its own firmware running. The steps are:
 
-1. Refuse if the worktree has changes. Build the program from the commit, and run both checks of Section 7 on it.
+1. Refuse if the worktree has changes. Export the commit to an empty directory, build the program there, and run both checks of Section 7 on it.
 2. Copy the program to the Raspberry Pi 2, and compare its SHA-256 there with the one that passed. Compare M-Flasher with the settings too.
 3. Take the lock of the flash tool. Refuse while a flash write is incomplete, while the unit holds the build of a bootstrap session, and while a failure of a recovery function is stored. Switch the 5 V of the USB ports off.
 4. If the unit is in download mode, restart it first. An upload over a timing program of an earlier run, whose handler still answers commands, would hang the unit.

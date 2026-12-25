@@ -50,6 +50,7 @@ make_repository() {
     cp -- "${scripts}/../Cargo.lock" .
     cp -- "${scripts}/../tools/vave-emulator-runner/Cargo.lock" tools/vave-emulator-runner/
     printf 'target\n.toolchain/\n' >.gitignore
+    printf 'the commit\n' >tone
     git add .
     git commit --quiet --message Start
     cd "${work}"
@@ -143,7 +144,7 @@ setup() {
     printf '%s = %s\n' backup_1_sha256 "$(hash_of unit/first.bin)" backup_2_sha256 "$(hash_of unit/second.bin)" \
         flash_chip "0x123456 (new)" m_bootloader_version "m-bootloader 9.9-abcdef0 (fm1)" rec_at_power_on 2026-01-31 \
         core_hash "$(printf 'core\n' | sha256sum | cut -d ' ' -f 1)" \
-        dependency_hash "$(printf 'dependencies\n' | sha256sum | cut -d ' ' -f 1)" \
+        dependency_hash "$(printf 'dependencies\n' | sha256sum | cut -d ' ' -f 1)" features recovery-test \
         watchdog 2026-02-01 failed_boot_counter 2026-02-01 usb_recovery_command 2026-02-01 \
         keep_alive_timer 2026-02-01 rec_button 2026-02-01 \
         permission "unattended flashing of test builds with these hashes" >attestation
@@ -206,7 +207,8 @@ case_flash_writes_a_test_build_unattended() {
     contains output "done: the package is written and the unit answers"
     contains output "the 5 V of the USB ports is off"
     contains output "keep-alive messages are sent in the tmux session"
-    in_order "check-package package of vave-firmware-test linked vave-firmware-test" "check-flash-code linked vave-firmware-test" "check-clock-code" "check silence application of vave-firmware-test" \
+    in_order "check-crates record of vave-firmware,record of vave-firmware-test," \
+        "check-build-record record of vave-firmware-test raw vave-firmware-test" "check-package package of vave-firmware-test linked vave-firmware-test" "check-flash-code linked vave-firmware-test" "check-clock-code" "check silence application of vave-firmware-test" \
         "check tone raw vave-firmware," "check recovery-block raw vave-firmware,application of vave-firmware-test,core," \
         "check recovery raw vave-firmware,application of vave-firmware-test," "vave-unit status" "tmux new-session" \
         "uhubctl off" "sleep 15" "vave-unit status" "tmux kill-session -t =vave-keep-alive" "vave-unit download-mode" "m-flasher firmware" \
@@ -372,7 +374,7 @@ case_flash_refuses_beside_another_sender_of_keep_alive_messages() {
 
 case_bootstrap_writes_after_the_owner_confirms() {
     local name
-    for name in core_hash dependency_hash watchdog failed_boot_counter usb_recovery_command keep_alive_timer rec_button permission; do
+    for name in core_hash dependency_hash features watchdog failed_boot_counter usb_recovery_command keep_alive_timer rec_button permission; do
         forget "${name}"
     done
     fake status-exit 8
@@ -382,6 +384,14 @@ case_bootstrap_writes_after_the_owner_confirms() {
     same "$(count --yes)" 1
     same "$(count 'tmux new-session -d -s vave-keep-alive')" 0
     contains "${FAKE_DIRECTORY}/bootstrap" "commit = $(git -C repository rev-parse HEAD)"
+    contains "${FAKE_DIRECTORY}/bootstrap" "features = recovery-test"
+}
+
+case_bootstrap_shows_and_records_a_new_feature() {
+    fake features "features = flash-store,recovery-test"
+    attended 0 @digits yes yes -- flash-gate bootstrap
+    contains output "  features flash-store,recovery-test"
+    contains "${FAKE_DIRECTORY}/bootstrap" "features = flash-store,recovery-test"
 }
 
 case_bootstrap_refuses_without_a_terminal() {
@@ -412,14 +422,14 @@ case_audible_refuses_piped_answers() {
 
 case_audible_needs_the_rec_trigger() {
     local name
-    for name in core_hash dependency_hash watchdog failed_boot_counter usb_recovery_command keep_alive_timer rec_button permission; do
+    for name in core_hash dependency_hash features watchdog failed_boot_counter usb_recovery_command keep_alive_timer rec_button permission; do
         forget "${name}"
     done
     refuses_before_contact "no date for the REC trigger" vave-firmware
 }
 
 confirm() {
-    printf '%s\n' write 0123456789abcdef0123456789abcdef01234567 test 0x04000..0x10000 "$(printf 'package\n' | sha256sum | cut -d ' ' -f 1)"
+    printf '%s\n' write 0123456789abcdef0123456789abcdef01234567 test recovery-test 0x04000..0x10000 "$(printf 'package\n' | sha256sum | cut -d ' ' -f 1)"
 }
 
 confirm_refuses() {
@@ -440,8 +450,8 @@ case_confirm_refuses_a_wrong_digit() {
 
 case_confirm_refuses_other_arguments() {
     unattended 2 flash-confirm battery
-    unattended 2 flash-confirm write commit loud range hash other "no count"
-    attended 2 @digits -- flash-confirm write commit loud range hash
+    unattended 2 flash-confirm write commit loud features range hash other "no count"
+    attended 2 @digits -- flash-confirm write commit loud features range hash
 }
 
 case_confirm_refuses_another_word_than_yes() {
@@ -539,7 +549,7 @@ write_run() {
     printf 'reader\n' >"$1/ram-reader.bin"
     cp -- repository/scripts/flash-unit "$1/flash-unit"
     printf '%s = %s\n' commit "$(git -C repository rev-parse HEAD)" kind test mode normal battery count owner no \
-        core_hash "$(hash_of unit/first.bin)" dependency_hash "$(hash_of unit/first.bin)" product_id FM-1_902 \
+        core_hash "$(hash_of unit/first.bin)" dependency_hash "$(hash_of unit/first.bin)" features recovery-test product_id FM-1_902 \
         package_sha256 "$(hash_of "$1/package.fwsc")" written_end 0x10000 \
         flash_chip "0x123456 (new)" m_bootloader_version "m-bootloader 9.9-abcdef0 (fm1)" \
         backup_1 "${PWD}/unit/first.bin" backup_1_sha256 "$(hash_of unit/first.bin)" \
@@ -706,6 +716,35 @@ case_unit_checks_again_before_the_write() {
     refuses "found 0 units in download mode, expected 1"
 }
 
+# M-Flasher lost the unit after the plan, so the unit may have started again.
+case_unit_does_not_wait_between_the_plan_and_the_write() {
+    fake after-plan device
+    refuses "found 0 units in download mode, expected 1"
+    same "$(count 'sleep 0.5')" 0
+}
+
+case_flash_waits_until_m_flasher_finds_the_unit() {
+    fake sg-late 3
+    unattended 0 flash-gate flash vave-firmware-test
+    same "$(count --yes)" 1
+}
+
+case_flash_waits_for_a_unit_that_is_already_in_download_mode() {
+    mkdir state/vave-breaker
+    printf 'time = %s\nbattery = 700\n' "$(date +%s)" >state/vave-breaker/status
+    printf 'download\n' >fake/unit
+    fake sg-late 3
+    unattended 0 flash-gate flash vave-firmware-test
+    contains output "boot_record = valid"
+}
+
+case_repeat_waits_until_m_flasher_finds_the_unit() {
+    write_fails failed "failed: the write is not verified"
+    fake write good
+    fake sg-late 3
+    unattended 0 flash-gate repeat
+}
+
 case_unit_names_the_missing_driver() {
     mkdir state/vave-breaker
     printf 'time = %s\nbattery = 700\n' "$(date +%s)" >state/vave-breaker/status
@@ -839,9 +878,11 @@ case_output_that_tmux_copies_late() {
 }
 
 case_write_keeps_the_lock_when_only_the_script_ends() {
+    fake holder "${BASHPID}"
     write_fails orphaned "unknown: " 3
     unattended 1 flash-gate repeat
     contains output "refused: another session uses the unit"
+    release_write
 }
 
 case_marker_reaches_the_disk_before_the_write() {
@@ -992,6 +1033,9 @@ case_repeat_needs_the_current_permission() {
     cp -f kept attestation
     attest dependency_hash "$(hash_of unit/m-flasher)"
     repeat_refuses "the dependency hash is not attested"
+    cp -f kept attestation
+    attest features other
+    repeat_refuses "the feature recovery-test is not attested"
     rm -f attestation
     repeat_refuses "the attestation is missing"
 }
@@ -1057,6 +1101,9 @@ case_repeat_of_an_unreadable_run() {
     contains output "refused: the earlier run cannot be read"
     fake ssh-cat good
     printf '\n' >>"$(sed -n 's/^run = //p' "${marker}")/write/expected"
+    repeat_refuses "the earlier run cannot be read"
+    sed -i '/^$/d' "$(sed -n 's/^run = //p' "${marker}")/write/expected"
+    sed -i 's/^features = .*/features = Other/' "$(sed -n 's/^run = //p' "${marker}")/write/expected"
     repeat_refuses "the earlier run cannot be read"
     printf 'kind = other\n' >"$(sed -n 's/^run = //p' "${marker}")/write/expected"
     repeat_refuses "the earlier run cannot be read"
@@ -1261,6 +1308,48 @@ case_hash_of_the_dependencies() {
     refuses_before_contact "the dependency hash is not attested"
 }
 
+case_features_that_are_not_attested() {
+    fake features "features = flash-store,recovery-test"
+    refuses_before_contact "the feature flash-store is not attested"
+    fake features "features = flash-store"
+    refuses_before_contact "the feature flash-store is not attested" vave-firmware
+}
+
+case_second_feature_that_is_not_attested() {
+    fake features "features = flash-store,recovery-test"
+    attest features flash-store
+    refuses_before_contact "the feature recovery-test is not attested"
+}
+
+case_features_with_an_underscore() {
+    fake features "features = flash_store,recovery-test"
+    attest features flash_store,recovery-test
+    unattended 0 flash-gate flash vave-firmware-test
+}
+
+case_features_that_are_attested() {
+    fake features "features = flash-store,recovery-test"
+    attest features recovery-test,flash-store
+    unattended 0 flash-gate flash vave-firmware-test
+}
+
+case_features_of_the_other_kind() {
+    fake features "features = recovery-test"
+    refuses_before_contact "the features are not those of vave-firmware" vave-firmware
+    fake features "features = none"
+    refuses_before_contact "the features are not those of vave-firmware-test"
+}
+
+case_an_attestation_without_features() {
+    forget features
+    attestation_refuses "the attested value features is missing"
+}
+
+case_an_attestation_with_damaged_features() {
+    attest features recovery-test,
+    attestation_refuses "the attested value features has the wrong form"
+}
+
 case_hashes_that_cannot_be_computed() {
     fake recovery-hashes broken
     refuses_before_contact "the recovery hashes cannot be computed"
@@ -1304,7 +1393,49 @@ case_worktree_that_git_cannot_read() {
 
 case_toolchain_that_is_not_installed() {
     rm -r repository/.toolchain
-    refuses_before_contact "the pinned toolchain is not installed"
+    refuses_before_contact "the pinned toolchain cannot be used"
+    contains output "is not installed, run: just toolchain-install"
+}
+
+case_toolchain_with_settings_for_cargo() {
+    local name
+    for name in config config.toml; do
+        printf '[profile.firmware]\n' >"repository/.toolchain/cargo/${name}"
+        refuses_before_contact "the pinned toolchain cannot be used"
+        contains output "/.toolchain/cargo/${name}, because no build may depend on it"
+        rm "repository/.toolchain/cargo/${name}"
+    done
+}
+
+builds_only_from_the_commit() {
+    same "$(grep --count '^device-build ' fake/commands)" "$1"
+    same "$(count ' from the commit')" "$1"
+}
+
+# What an interrupted build leaves, and a change that git status does not show.
+leave_another_build() {
+    mkdir -p repository/target/device
+    printf 'another build\n' | tee repository/target/device/{cargo,vave-recovery-core.bin} \
+        repository/target/device/vave-firmware{,-test}.{elf,bin,record} >/dev/null
+    git -C repository update-index --assume-unchanged tone
+    printf 'a hidden change\n' >repository/tone
+}
+
+case_build_that_was_interrupted_is_not_used() {
+    leave_another_build
+    unattended 0 flash-gate flash vave-firmware-test
+    builds_only_from_the_commit 2
+    in_order "check-build-record record of vave-firmware-test raw vave-firmware-test" "check-flash-code linked vave-firmware-test"
+    lacks fake/commands "another build"
+    same "$(<repository/target/device/vave-firmware.elf)" "another build"
+    same "$(find repository/target/flash -mindepth 1)" ""
+}
+
+case_commit_that_cannot_be_exported() {
+    local object
+    object="$(git -C repository rev-parse HEAD:tone)"
+    rm -f "repository/.git/objects/${object:0:2}/${object:2}"
+    refuses_before_contact "the commit cannot be exported"
 }
 
 check_refuses() {
@@ -1326,6 +1457,9 @@ case_check_package_text() { check_refuses package-range "0x04000..?" "the packag
 case_check_package_of_the_other_build() { check_refuses package-product FM-1_901 "the package names another build"; }
 case_check_package_start() { check_refuses package-range 0x00000..0x10000 "the package writes outside 0x04000..0xDC000"; }
 case_check_flash_code() { check_refuses check-flash-code broken "the image holds flash code"; }
+case_check_crates() { check_refuses check-crates broken "a crate is not the pinned one"; }
+case_check_build_record() { check_refuses check-build-record broken "the recovery hashes do not cover the build"; }
+case_check_unreadable_features() { check_refuses features nothing "the features of the build cannot be read"; }
 case_check_clock_code() { check_refuses check-clock-code broken "the clock check failed"; }
 case_check_silence() { check_refuses check-silence "frame 7 is not silent" "the analogue output is not silent"; }
 case_check_silence_otherwise() { check_refuses check-silence "the image reset the chip" "the emulator check silence failed"; }
@@ -1345,6 +1479,12 @@ case_check_contacts_nobody() {
     contains output "every check of this computer passed for the audible build"
     same "$(count 'ssh ')" 0
     nothing_written
+}
+
+case_check_alone_needs_a_covered_build() {
+    fake check-build-record broken
+    unattended 1 flash-gate check vave-firmware-test
+    contains output "refused: the recovery hashes do not cover the build"
 }
 
 case_images_for_the_emulator() {
@@ -1467,7 +1607,8 @@ prove() {
     printf 'download\n' >fake/unit
     for name in watchdog failed-starts usb-recovery keep-alive rec; do
         printf '%s = %s\n' commit "$(git -C repository rev-parse HEAD)" core_hash "$(printf 'core\n' | sha256sum | cut -d ' ' -f 1)" \
-            dependency_hash "$(printf 'dependencies\n' | sha256sum | cut -d ' ' -f 1)" date 2026-02-01 >"${FAKE_DIRECTORY}/proof-${name}"
+            dependency_hash "$(printf 'dependencies\n' | sha256sum | cut -d ' ' -f 1)" \
+            features recovery-test date 2026-02-01 >"${FAKE_DIRECTORY}/proof-${name}"
     done
 }
 
@@ -1482,6 +1623,17 @@ case_attest_writes_both_parts() {
     same "$(stat --format=%a attestation)" 444
     printf 'running\n' >fake/unit
     unattended 0 flash-gate flash vave-firmware-test
+}
+
+case_attest_takes_the_features_from_the_proofs() {
+    prove
+    sed -i 's/^features = .*/features = flash_store,recovery-test/' "${FAKE_DIRECTORY}"/proof-*
+    leave_another_build
+    rm -f attestation
+    attended 0 "${attest_answers[@]}" yes yes -- flash-attest
+    contains attestation "features = flash_store,recovery-test"
+    contains attestation "watchdog = 2026-02-01"
+    builds_only_from_the_commit 1
 }
 
 case_attest_writes_the_first_part() {
@@ -1534,6 +1686,15 @@ case_attest_needs_the_unit_once() {
     same "$(count 'm-flasher info')" 1
 }
 
+case_attest_waits_until_m_flasher_finds_the_unit() {
+    printf 'download\n' >fake/unit
+    fake sg-units 0
+    attest_refuses "found 0 units in download mode, expected 1"
+    fake sg-units 1
+    fake sg-late 3
+    attended 0 "${attest_answers[@]}" no yes -- flash-attest
+}
+
 case_attest_needs_a_working_m_flasher() {
     fake info broken
     attest_refuses "M-Flasher cannot read the unit"
@@ -1577,6 +1738,38 @@ case_restart_finds_no_unit() {
     contains output "refused: found 0 units in download mode, expected 1"
 }
 
+case_restart_waits_until_m_flasher_finds_the_unit() {
+    build_unit_tool
+    build_ram_reader
+    printf 'download\n' >fake/unit
+    fake sg-late 3
+    unattended 0 flash-gate restart
+    contains output "boot_record = valid"
+    contains output "the unit answers"
+}
+
+case_restart_finds_a_unit_that_m_flasher_never_finds() {
+    build_unit_tool
+    build_ram_reader
+    printf 'download\n' >fake/unit
+    fake sg-units 0
+    unattended 1 flash-gate restart
+    contains output "refused: found 0 units in download mode, expected 1"
+    same "$(count 'm-flasher run-ram')" 0
+    same "$(count 'm-flasher restart')" 0
+}
+
+case_restart_finds_two_units() {
+    build_unit_tool
+    build_ram_reader
+    printf 'download\n' >fake/unit
+    fake usb-units 2
+    fake sg-late 3
+    unattended 1 flash-gate restart
+    contains output "refused: found 2 units in download mode, expected 1"
+    same "$(count 'sleep 0.5')" 0
+}
+
 restart_fails() {
     build_unit_tool
     build_ram_reader
@@ -1588,6 +1781,13 @@ restart_fails() {
 
 case_restart_into_download_mode() {
     restart_fails after-restart download "the firmware did not start and the unit is in download mode"
+}
+
+case_restart_reads_the_records_of_a_unit_that_comes_back_late() {
+    fake sg-late-after-restart 3
+    restart_fails after-restart download "the firmware did not start and the unit is in download mode"
+    same "$(count 'm-flasher run-ram')" 2
+    lacks output "the records of the unit could not be read"
 }
 
 case_restart_into_other_firmware_after_a_write() {
@@ -1663,6 +1863,37 @@ case_timing_starts_from_a_fresh_download_mode() {
     in_order "m-flasher restart" "vave-unit download-mode" "m-flasher run-ram" "m-flasher restart"
 }
 
+case_timing_waits_until_m_flasher_finds_the_unit() {
+    timing_is_ready
+    fake sg-late 3
+    unattended 0 flash-gate timing s
+    printf 'download\n' >fake/unit
+    fake sg-late 3
+    unattended 0 flash-gate timing s
+}
+
+case_timing_needs_a_unit_that_m_flasher_finds() {
+    timing_is_ready
+    fake sg-units 0
+    timing_fails "refused: found 0 units in download mode, expected 1"
+    same "$(count 'm-flasher run-ram')" 0
+}
+
+case_timing_needs_the_pinned_crates() {
+    timing_is_ready
+    fake check-crates broken
+    timing_fails "refused: a crate is not the pinned one"
+    nothing_ran
+}
+
+case_timing_ignores_another_build() {
+    timing_is_ready
+    mkdir -p repository/target/device
+    printf 'another build\n' >repository/target/device/ram-timing-s.bin
+    unattended 0 flash-gate timing s
+    contains output "timing program $(printf 'timing s\n' | sha256sum | cut -d ' ' -f 1)"
+}
+
 case_timing_needs_a_clean_commit() {
     timing_is_ready
     printf 'changed\n' >repository/new-file
@@ -1729,9 +1960,11 @@ case_timing_leaves_a_failed_unit_alone() {
 case_timing_with_a_second_unit() {
     timing_is_ready
     fake usb-units 2
+    fake sg-late 3
     timing_fails "refused: found 2 units in download mode, expected 1"
     contains output "just unit-restart"
     same "$(count 'm-flasher run-ram')" 0
+    same "$(count 'sleep 0.5')" 0
 }
 
 case_timing_that_hangs() {
@@ -1917,6 +2150,45 @@ case_prove_rec_needs_an_unchanged_or_lost_record() {
     done
 }
 
+prove_each_in_download_mode() {
+    local reason
+    prove_is_ready
+    for reason in failed-starts:2 usb-recovery:1 keep-alive:3 rec:1; do
+        rm -f "${FAKE_DIRECTORY}/proof-${reason%:*}" fake/restarted
+        : >fake/commands
+        fake boot-reason "${reason#*:}"
+        fake sg-late "$1"
+        unattended 0 flash-gate prove "${reason%:*}"
+        contains output "${reason%:*} is proven"
+        same "$(count 'm-flasher run-ram')" "$2"
+        same "$(failures)" ""
+    done
+}
+
+case_prove_waits_until_m_flasher_finds_the_unit() {
+    prove_each_in_download_mode 3 1
+}
+
+case_prove_waits_until_m_flasher_may_open_the_unit() {
+    fake sg-access late
+    prove_each_in_download_mode 3 1
+    prove_each_in_download_mode 0 2
+}
+
+case_prove_needs_a_unit_that_m_flasher_finds() {
+    local name
+    fake sg-units 0
+    for name in failed-starts usb-recovery keep-alive rec; do
+        prove_is_ready
+        rm "${FAKE_DIRECTORY}/proof-${name}"
+        unattended 1 flash-gate prove "${name}"
+        contains output "failed: ${name} is not proven: found 0 units in download mode, expected 1"
+        contains "$(failures)" "name = ${name}"
+        [[ ! -e "${FAKE_DIRECTORY}/proof-${name}" ]] || fail "there is a proof"
+        rm "$(failures)"
+    done
+}
+
 case_prove_rec_counts_a_start_before_rec() {
     prove_is_ready
     rm "${FAKE_DIRECTORY}/proof-rec"
@@ -1997,7 +2269,10 @@ case_prove_counts_an_unclear_end_as_a_failure() {
     prove_is_ready
     fake run-ram good
     fake usb-units 2
+    fake sg-late 3
+    : >fake/commands
     unattended 1 flash-gate prove usb-recovery
+    same "$(count 'sleep 0.5')" 0
     contains output "failed: usb-recovery is not proven: found 2 units in download mode, expected 1"
     contains "$(failures)" "name = usb-recovery"
 }

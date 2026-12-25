@@ -75,6 +75,7 @@ impl Progress {
                 recorder.end_block();
                 digest.add(word);
             }
+            Event::CallEnd(_) => {}
         });
     }
 }

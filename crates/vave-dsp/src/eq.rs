@@ -4,7 +4,10 @@
 //! A shelf changes the level of everything below or above its frequency, and a
 //! peak that of a band around its frequency.
 
-use core::f32::consts::{PI, SQRT_2};
+use core::{
+    f32::consts::{FRAC_1_SQRT_2, PI, SQRT_2},
+    marker::PhantomData,
+};
 
 use crate::{SAMPLE_RATE, TICK_FRAMES, decibels_to_gain, parameter::parameter, ramp::Ramps, tan};
 
@@ -122,7 +125,7 @@ impl Peak {
 pub struct Eq {
     /// What the last change set, which saves the time to compute the same shape again.
     settings: (Shelf, Peak, Peak, Shelf),
-    shape: Ramps<10, TICK_FRAMES>,
+    shape: Ramps<10, TICK_FRAMES, GROUP>,
     /// The inverse of the angle of each band to which `states` belong.
     inverses: [f32; 4],
     states: [[State; 4]; 2],
@@ -161,7 +164,7 @@ impl Eq {
     ///
     /// The function is safe to call in the audio path. It costs four calls each of
     /// [`tan`] and [`decibels_to_gain`]. The change also makes [`process`](Self::process)
-    /// compute the coefficients of the bands four times. A call with the settings that are
+    /// compute the coefficients of the bands three times. A call with the settings that are
     /// already there costs almost nothing.
     pub fn set(&mut self, low: Shelf, first: Peak, second: Peak, high: Shelf) {
         let settings = (low, first, second, high);
@@ -186,8 +189,8 @@ impl Eq {
         if !left.is_empty() {
             let bands = Bands::new(&self.shape.values());
             let [left_states, right_states] = &mut self.states;
-            bands.process(left_states, left);
-            bands.process(right_states, right);
+            bands.process(left_states, left, &[AtRest; 4], 0);
+            bands.process(right_states, right, &[AtRest; 4], 0);
         }
         self.recover();
     }
@@ -195,20 +198,19 @@ impl Eq {
     /// Filters frames in which the bands move.
     #[inline(never)]
     fn process_moving(&mut self, mut left: &mut [f32], mut right: &mut [f32]) {
+        let mut last = Bands::new(&self.shape.group_start());
         while !left.is_empty() && !right.is_empty() {
             let (frames, shape) = self.shape.advance_group(left.len());
             let bands = Bands::new(&shape);
+            let steps = bands.steps_from(&last);
             self.turn(&bands);
             let (left_group, left_rest) = left.split_at_mut(frames);
             let (right_group, right_rest) = right.split_at_mut(frames);
             for (samples, states) in [left_group, right_group].into_iter().zip(&mut self.states) {
-                if let Ok(group) = samples.try_into() {
-                    bands.process_group(states, group);
-                } else {
-                    bands.process(states, samples);
-                }
+                bands.process(states, samples, &steps, self.shape.frames_left_in_group());
             }
             (left, right) = (left_rest, right_rest);
+            last = bands;
         }
     }
 
@@ -246,45 +248,100 @@ impl Eq {
     }
 }
 
-/// The number of frames that share their coefficients while the bands change.
-const GROUP: usize = 8;
+/// The number of frames that share the coefficients of the states while the bands change.
+const GROUP: u16 = 16;
 
-/// A filter of one band and one channel, which remembers two values.
-trait Band {
-    fn advance(&self, state: &mut State, sample: &mut f32);
+/// The change of the output of a filter within a group.
+trait Motion {
+    /// Returns the shares for the first frame of a group from those for its last one.
+    fn start(&self, end: Shares) -> Shares;
 
-    /// Filters a group without a jump, because each one takes as long as four
-    /// multiplications.
-    #[expect(
-        clippy::inline_always,
-        reason = "the group is computed in registers, which a call would save and load"
-    )]
-    #[inline(always)]
-    fn process_group(&self, state: &mut State, group: &mut [f32; GROUP]) {
-        let mut local = *state;
-        let [a, b, c, d, e, f, g, h] = group;
-        self.advance(&mut local, a);
-        self.advance(&mut local, b);
-        self.advance(&mut local, c);
-        self.advance(&mut local, d);
-        self.advance(&mut local, e);
-        self.advance(&mut local, f);
-        self.advance(&mut local, g);
-        self.advance(&mut local, h);
-        *state = local;
+    /// Returns the shares for the next frame.
+    fn next(&self, shares: Shares) -> Shares;
+}
+
+/// The motion of a filter whose band keeps its settings.
+#[derive(Clone, Copy)]
+struct AtRest;
+
+impl Motion for AtRest {
+    #[inline]
+    fn start(&self, end: Shares) -> Shares {
+        end
     }
 
     #[inline]
-    fn process(&self, state: &mut State, samples: &mut [f32]) {
-        let mut local = *state;
-        let (groups, rest) = samples.as_chunks_mut();
-        for group in groups {
-            self.process_group(&mut local, group);
+    fn next(&self, shares: Shares) -> Shares {
+        shares
+    }
+}
+
+/// The parts of a filter that its output adds to its input.
+#[derive(Clone, Copy)]
+struct Shares {
+    /// The share of twice the band-pass, which has the angle as a factor.
+    band: f32,
+    /// The share of what the [`Side`] of the band adds.
+    side: f32,
+}
+
+/// The change of the shares in each frame of a group. The shares move with every frame,
+/// because stairs would add a tone to the change of a gain.
+#[derive(Clone, Copy)]
+struct Steps(Shares);
+
+impl Motion for Steps {
+    #[inline]
+    fn start(&self, end: Shares) -> Shares {
+        Shares {
+            band: end.band - 15.0 * self.0.band,
+            side: end.side - 15.0 * self.0.side,
         }
-        for sample in rest {
-            self.advance(&mut local, sample);
+    }
+
+    #[inline]
+    fn next(&self, shares: Shares) -> Shares {
+        Shares {
+            band: shares.band + self.0.band,
+            side: shares.side + self.0.side,
         }
-        *state = local;
+    }
+}
+
+/// What a band raises beside the frequencies around its own.
+trait Side {
+    /// Returns `sample` with this part, from the state of the low-pass and from the input
+    /// less this state.
+    fn raise(sample: f32, share: f32, low: f32, rise: f32) -> f32;
+}
+
+/// A low shelf also raises the low-pass.
+struct Below;
+
+/// A peak raises nothing else.
+struct Neither;
+
+/// A high shelf also raises the high-pass.
+struct Above;
+
+impl Side for Below {
+    #[inline]
+    fn raise(sample: f32, share: f32, low: f32, _: f32) -> f32 {
+        sample + share * low
+    }
+}
+
+impl Side for Neither {
+    #[inline]
+    fn raise(sample: f32, _: f32, _: f32, _: f32) -> f32 {
+        sample
+    }
+}
+
+impl Side for Above {
+    #[inline]
+    fn raise(sample: f32, share: f32, _: f32, rise: f32) -> f32 {
+        sample + share * rise
     }
 }
 
@@ -300,13 +357,12 @@ trait Band {
 /// The state of the band-pass is stored with the angle as a factor. This saves a
 /// multiplication for each sample, and a new angle has to change the state.
 struct Bands {
-    low: LowShelf,
-    peaks: [PeakBand; 2],
-    high: HighShelf,
+    low: Filter<Below>,
+    peaks: [Filter<Neither>; 2],
+    high: Filter<Above>,
 }
 
-/// What each filter needs to move its states.
-struct Core {
+struct Filter<S> {
     /// The tangent of half the angle that the frequency turns in one sample.
     angle: f32,
     inverse: f32,
@@ -314,23 +370,8 @@ struct Core {
     /// as a factor too.
     kept: f32,
     taken: f32,
-}
-
-struct LowShelf {
-    core: Core,
-    band: f32,
-    low: f32,
-}
-
-struct PeakBand {
-    core: Core,
-    band: f32,
-}
-
-struct HighShelf {
-    core: Core,
-    band: f32,
-    high: f32,
+    shares: Shares,
+    side: PhantomData<S>,
 }
 
 impl Bands {
@@ -349,132 +390,176 @@ impl Bands {
             high_gain,
         ] = *shape;
         Self {
-            low: LowShelf::new(low, low_gain),
+            low: Filter::low_shelf(low, low_gain),
             peaks: [
-                PeakBand::new(first, first_boost, first_cut),
-                PeakBand::new(second, second_boost, second_cut),
+                Filter::peak(first, first_boost, first_cut),
+                Filter::peak(second, second_boost, second_cut),
             ],
-            high: HighShelf::new(high, high_gain),
+            high: Filter::high_shelf(high, high_gain),
         }
     }
 
-    const fn cores(&self) -> [&Core; 4] {
+    const fn angles(&self) -> [f32; 4] {
         let [first, second] = &self.peaks;
-        [&self.low.core, &first.core, &second.core, &self.high.core]
+        [self.low.angle, first.angle, second.angle, self.high.angle]
     }
 
-    fn angles(&self) -> [f32; 4] {
-        self.cores().map(|core| core.angle)
+    const fn inverses(&self) -> [f32; 4] {
+        let [first, second] = &self.peaks;
+        [
+            self.low.inverse,
+            first.inverse,
+            second.inverse,
+            self.high.inverse,
+        ]
     }
 
-    fn inverses(&self) -> [f32; 4] {
-        self.cores().map(|core| core.inverse)
+    /// Returns the steps of a group that begins with the shares of `last`.
+    #[inline]
+    fn steps_from(&self, last: &Self) -> [Steps; 4] {
+        let ([first, second], [last_first, last_second]) = (&self.peaks, &last.peaks);
+        [
+            self.low.steps_from(&last.low),
+            first.steps_from(last_first),
+            second.steps_from(last_second),
+            self.high.steps_from(&last.high),
+        ]
     }
 
-    fn process_group(&self, states: &mut [State; 4], group: &mut [f32; GROUP]) {
-        let [low, first, second, high] = states;
-        self.low.process_group(low, group);
-        self.peaks[0].process_group(first, group);
-        self.peaks[1].process_group(second, group);
-        self.high.process_group(high, group);
-    }
-
-    fn process(&self, [low, peaks @ .., high]: &mut [State; 4], samples: &mut [f32]) {
-        self.low.process(low, samples);
-        for (band, state) in self.peaks.iter().zip(peaks) {
-            band.process(state, samples);
-        }
-        self.high.process(high, samples);
+    /// Filters samples that end `later` frames before the end of their group.
+    fn process<M: Motion>(
+        &self,
+        [low, first, second, high]: &mut [State; 4],
+        samples: &mut [f32],
+        [low_motion, first_motion, second_motion, high_motion]: &[M; 4],
+        later: u16,
+    ) {
+        self.low.process(low, samples, low_motion, later);
+        self.peaks[0].process(first, samples, first_motion, later);
+        self.peaks[1].process(second, samples, second_motion, later);
+        self.high.process(high, samples, high_motion, later);
     }
 }
 
-impl Core {
-    #[inline]
-    fn new(angle: f32, damping: f32) -> Self {
-        let sum = 1.0 + angle * (angle + damping);
-        let scale = 1.0 / (angle * sum);
-        let kept = 2.0 * angle * scale;
-        Self {
-            angle,
-            inverse: sum * scale,
-            kept,
-            taken: angle * angle * kept,
-        }
-    }
-
-    /// Moves the states by one frame. `rise` is the input less the state of the low-pass.
-    /// Returns twice the band-pass, multiplied by the angle.
-    #[inline]
-    fn advance(&self, state: &mut State, rise: f32) -> f32 {
-        let band = self.kept * state.band + self.taken * rise;
-        state.band = band - state.band;
-        state.low += band;
-        band
-    }
-}
-
-impl LowShelf {
+impl Filter<Below> {
     /// `gain` is the root of the gain far below the frequency.
     #[inline]
-    fn new(angle: f32, gain: f32) -> Self {
-        let core = Core::new(angle, SQRT_2);
-        let low = gain * gain - 1.0;
-        Self {
-            band: 0.5 * (SQRT_2 * (gain - 1.0) * core.inverse + low),
-            low,
-            core,
-        }
+    fn low_shelf(angle: f32, gain: f32) -> Self {
+        let side = gain * gain - 1.0;
+        Self::new(angle, SQRT_2, |inverse| Shares {
+            band: FRAC_1_SQRT_2 * (gain - 1.0) * inverse + 0.5 * side,
+            side,
+        })
     }
 }
 
-impl PeakBand {
+impl Filter<Neither> {
     #[inline]
-    fn new(angle: f32, boost: f32, cut: f32) -> Self {
-        let core = Core::new(angle, cut);
-        Self {
-            band: 0.5 * (boost - cut) * core.inverse,
-            core,
-        }
+    fn peak(angle: f32, boost: f32, cut: f32) -> Self {
+        Self::new(angle, cut, |inverse| Shares {
+            band: 0.5 * (boost - cut) * inverse,
+            side: 0.0,
+        })
     }
 }
 
-impl HighShelf {
+impl Filter<Above> {
     /// `gain` is the root of the gain far above the frequency.
     #[inline]
-    fn new(angle: f32, gain: f32) -> Self {
-        let core = Core::new(angle, SQRT_2);
-        let high = gain * gain - 1.0;
+    fn high_shelf(angle: f32, gain: f32) -> Self {
+        let side = gain * gain - 1.0;
+        Self::new(angle, SQRT_2, |inverse| Shares {
+            band: FRAC_1_SQRT_2 * gain * (1.0 - gain) * inverse - 0.5 * side,
+            side,
+        })
+    }
+}
+
+impl<S: Side> Filter<S> {
+    /// `shares` gets the inverse of the angle.
+    #[inline]
+    fn new(angle: f32, damping: f32, shares: impl FnOnce(f32) -> Shares) -> Self {
+        let sum = 1.0 + angle * (angle + damping);
+        let scale = 1.0 / (angle * sum);
+        let (inverse, kept) = (sum * scale, 2.0 * angle * scale);
         Self {
-            band: 0.5 * (SQRT_2 * gain * (1.0 - gain) * core.inverse - high),
-            high,
-            core,
+            angle,
+            inverse,
+            kept,
+            taken: angle * angle * kept,
+            shares: shares(inverse),
+            side: PhantomData,
         }
     }
-}
 
-impl Band for LowShelf {
+    /// Returns the steps from the shares of `last`. Their band-pass had another angle as
+    /// its factor.
     #[inline]
-    fn advance(&self, state: &mut State, sample: &mut f32) {
+    fn steps_from(&self, last: &Self) -> Steps {
+        const SHARE: f32 = 0.0625;
+        let band = last.shares.band * last.angle * self.inverse;
+        Steps(Shares {
+            band: SHARE * (self.shares.band - band),
+            side: SHARE * (self.shares.side - last.shares.side),
+        })
+    }
+
+    #[inline]
+    fn advance(&self, state: &mut State, sample: &mut f32, shares: Shares) {
         let low = state.low;
-        let band = self.core.advance(state, *sample - low);
-        *sample += self.low * low + self.band * band;
+        let rise = *sample - low;
+        let band = self.kept * state.band + self.taken * rise;
+        state.band = band - state.band;
+        state.low = low + band;
+        *sample = S::raise(*sample, shares.side, low, rise) + shares.band * band;
     }
-}
 
-impl Band for PeakBand {
-    #[inline]
-    fn advance(&self, state: &mut State, sample: &mut f32) {
-        let band = self.core.advance(state, *sample - state.low);
-        *sample += self.band * band;
+    /// Filters 8 frames without a jump, because each one takes as long as four
+    /// multiplications. Returns the shares for the next frame.
+    #[expect(
+        clippy::inline_always,
+        reason = "the frames are computed in registers, which a call would save and load"
+    )]
+    #[inline(always)]
+    fn process_eight(
+        &self,
+        state: &mut State,
+        samples: &mut [f32; 8],
+        mut shares: Shares,
+        motion: &impl Motion,
+    ) -> Shares {
+        let mut advance = |sample| {
+            self.advance(state, sample, shares);
+            shares = motion.next(shares);
+        };
+        let [first, second, third, fourth, fifth, sixth, seventh, eighth] = samples;
+        advance(first);
+        advance(second);
+        advance(third);
+        advance(fourth);
+        advance(fifth);
+        advance(sixth);
+        advance(seventh);
+        advance(eighth);
+        shares
     }
-}
 
-impl Band for HighShelf {
     #[inline]
-    fn advance(&self, state: &mut State, sample: &mut f32) {
-        let rise = *sample - state.low;
-        let band = self.core.advance(state, rise);
-        *sample += self.high * rise + self.band * band;
+    fn process(&self, state: &mut State, samples: &mut [f32], motion: &impl Motion, later: u16) {
+        let mut local = *state;
+        let mut shares = motion.start(self.shares);
+        for _ in samples.len() + usize::from(later)..GROUP.into() {
+            shares = motion.next(shares);
+        }
+        let (eights, rest) = samples.as_chunks_mut();
+        for eight in eights {
+            shares = self.process_eight(&mut local, eight, shares, motion);
+        }
+        for sample in rest {
+            self.advance(&mut local, sample, shares);
+            shares = motion.next(shares);
+        }
+        *state = local;
     }
 }
 

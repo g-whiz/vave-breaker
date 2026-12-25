@@ -3,18 +3,18 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-23 |
+| Date | 2026-12-24 |
 | Applies to | Every action that reads, writes, or restarts an FM-1 |
 
 ## Abstract
 
-This document records what published sources say about updating, backing up, and recovering an FM-1, and how units have failed. It also holds the results of this project's first backups, first flash writes, and first programs in RAM. A unit can recover from a broken application as long as it can reach the download mode of its mask ROM. Damage to the boot area or to the unit's own data can be permanent.
+This document records what published sources say about updating, backing up, and recovering an FM-1, and how units have failed. It also holds the results of this project's first backups, first flash writes, first programs in RAM, and first firmware on the unit. A unit can recover from a broken application as long as it can reach the download mode of its mask ROM. Damage to the boot area or to the unit's own data can be permanent.
 
 ## 1. Scope
 
 This document states facts and their sources. `docs/design/device-access.md` states what an agent may do.
 
-This project has backed up one unit (Section 4.5) and installed M-Bootloader on it (Section 4.6). It has started two programs in the RAM of the unit (Sections 4.7 and 4.8). It has flashed no application and recovered no unit. Section 1 of `docs/research/hardware.md` explains the evidence words and the confidence levels.
+This project has backed up one unit (Section 4.5) and installed M-Bootloader on it (Section 4.6). It has started two programs in the RAM of the unit (Sections 4.7 and 4.8), and it has flashed a test build of its own firmware (Section 4.9). It has not had to recover a unit from a broken application. Section 1 of `docs/research/hardware.md` explains the evidence words and the confidence levels.
 
 ## 2. How the Unit Starts
 
@@ -119,7 +119,7 @@ Of these routes, this project has used only M-Flasher with a unit. What each too
 | --- | --- | --- |
 | `fm1_install.py` ([BASE] and [BSP], `tools/`) | Python with mido and python-rtmidi, by the path of Section 4.1. No 64-bit code was seen. On Linux it uses the slower classic protocol. | Needs a running application that answers and a package with Felucca's loader. It writes `0xE0000..0xE5000` and makes no backup. fm1-rust can build such packages and answer the protocol. |
 | `fm1_rescue.py` ([BSP] `tools/`) | Python with pyusb, in download mode. It backs up first and never writes below `0x04000`. | Installs only stock V15 or V16, and only when the boot area matches one of them. It cannot flash other builds. |
-| M-Flasher, patched build [FLASHER-32] | The commands of Section 4.3. It runs on the Raspberry Pi 2. | It has written one test sector and the boot area, and no application yet. Sections 4.5 and 4.6 hold the results. |
+| M-Flasher, patched build [FLASHER-32] | The commands of Section 4.3. It runs on the Raspberry Pi 2. | It has written one test sector, the boot area, and an application of 20 KiB. Sections 4.5, 4.6, and 4.9 hold the results. |
 
 M-Flasher 0.13.0 does not build for 32-bit ARM, because one compile-time check of the size of a MIDI structure fails. Six of its bounds checks can also wrap at 32 bits on a corrupt flash table. The branch of [FLASHER-32] fixes both defects and adds tests for the bounds checks.
 
@@ -173,7 +173,7 @@ The installed version is `3.1-f71b87f`. The file is the one that M-Flasher 0.13.
 9e6dd8b83c0f258e1533bea9a39bf1226a6ff4315bb4b4c730df89f6e3a33393
 ```
 
-M-Bootloader reads REC before it looks at the application, and it enters download mode when REC is held for 1 s ([MBOOT], High). It reads REC before it touches the flash. REC at power-on therefore works with an application that is absent or corrupt, or that hangs (inferred). A run of the release binary in the emulator, with a missing and with a corrupt application, agrees with this. Only the working V15 was tried on this unit.
+M-Bootloader reads REC before it looks at the application, and it enters download mode when REC is held for 1 s ([MBOOT], High). It reads REC before it touches the flash. REC at power-on therefore works with an application that is absent or corrupt, or that hangs (inferred). A run of the release binary in the emulator, with a missing and with a corrupt application, agrees with this. On this unit, REC was tried only with working applications, which were V15 and a test build of this project (Section 4.9).
 
 The way back has these limits:
 
@@ -188,7 +188,7 @@ Two ways lead back to the stock bootloader. Neither has been tried on this unit:
 
 One user reports crashes on one unit with M-Bootloader when both cores ran at 360 MHz. The same unit worked with both stock bootloaders, and with M-Bootloader at 320 MHz. The cause is unknown, and the report does not name the version of M-Bootloader ([FLASHER-55], Low).
 
-No register dump of the state that version 3.1 hands to the application was found. A dump of version 2.3 on another FM-1 matches the V15 bootloader in the clock and flash registers ([MBOOT-STOCK], that project's measurement, Medium).
+No register dump of the state that version 3.1 hands to the application was found. A dump of version 2.3 on another FM-1 matches the V15 bootloader in the clock and flash registers ([MBOOT-STOCK], that project's measurement, Medium). On this unit, the clock registers match too (inferred, Section 2.3 of `docs/research/hardware.md`).
 
 ### 4.7. RAM Reader on This Unit
 
@@ -199,7 +199,7 @@ This project made these measurements on 2026-12-23 on the unit of Section 4.6, w
 - `uhubctl`, run through `sudo`, switched the 5 V off, and bits 0 and 2 of the value from `vcgencmd get_throttled` were clear within 15 s.
 - `vave-unit records` decoded the dump on the Raspberry Pi 2, and `vave-unit status` exited with 8 under V15.
 
-These measurements do not cover a watchdog reset, which has not been tested on this unit.
+These measurements do not cover a watchdog reset. Section 4.9 does.
 
 ### 4.8. Timing Program on This Unit
 
@@ -218,6 +218,53 @@ The second version ran on the same day, built from commit `a9cd1b7`, once at eac
 - TIMER4 was stopped and bits 0 to 2 of `DBG_CON` were clear when the program started.
 
 Section 2.2 of `docs/research/hardware.md` holds the times.
+
+### 4.9. First Bootstrap Session on This Unit
+
+This project made these measurements on 2026-12-24 between about 21:20 and 22:50 UTC, on the unit of Section 4.6 with M-Bootloader 3.1. The owner was present. The tool was the patched M-Flasher build of Section 4.4 on the Raspberry Pi 2, started by the recipes of `docs/design/flash-gate.md`. The image was `vave-firmware-test`, the silent test build with the feature `recovery-test`, at 320 MHz (Section 2.3 of `docs/research/hardware.md`). It was the first firmware of this project on the unit.
+
+The session took two attempts, each with a `just flash-bootstrap` of its own, because the first one ended with a false failure:
+
+| Attempt | Commit | Written at | Over | End |
+| --- | --- | --- | --- | --- |
+| First | `76106efb` | 21:42 UTC | Stock V15 | A false failure of `failed-starts` |
+| Second | `0bd3c531` | About 22:37 UTC | The build of the first attempt | All five functions proven |
+
+The first write installed the 5 sectors of `0x04000..0x09000`. M-Flasher verified it by CRC32, and the firmware answered after the restart that followed each write. The patched M-Flasher therefore writes an application of 20 KiB correctly. A larger one has not been tried.
+
+#### Recovery Functions
+
+`vave-unit prove` measured these times from the trigger, or from the start of the step for `rec`:
+
+| Function | Second attempt | First attempt |
+| --- | --- | --- |
+| `watchdog` | Answered again after 10,746 ms | 10,719 ms |
+| `failed-starts` | In download mode after 33,886 ms, with reason 2 | 33,785 ms, with reason 2 |
+| `usb-recovery` | Left USB after 457 ms, and in download mode after 1,224 ms, with reason 1 | Not run |
+| `keep-alive` | Left USB after 300,104 ms, and in download mode after 300,865 ms, with reason 3 | Not run |
+| `rec` | Switched off after 8.9 s, and in download mode after 13.5 s, with the records lost | Not run |
+
+- The ROM reached download mode after the recovery core had reset the chip at 320 MHz. The core asks for the core reset first and for `PR_PWR` 100 ms later, and the results do not show which of the two acted.
+- After the watchdog resets of `failed-starts`, the core also reached download mode. That step has four watchdog resets, so one takes about 8.5 s with the start that follows it (calculated). This fits the watchdog period of 8 s that other projects give (inferred).
+- The unit stayed in download mode for several minutes, several times. This speaks against a watchdog that still runs there (inferred). Nobody read the watchdog register in download mode.
+- `rec` tested M-Bootloader with a build of this project installed. M-Bootloader reads REC before it starts the application, so the core's own check of REC was not tested (inferred).
+
+#### Boot Record and Reset Causes
+
+- The boot record survived the watchdog reset. Its count was 0 before and 1 after.
+- The records were lost when the unit was switched off for a few seconds in the step `rec`.
+- After the watchdog reset, P33 register `0x12` named the watchdog (`0x04`), and the system reset cause read `0x01`, power-on.
+- After `m-flasher restart`, the first attempt showed power-on (`0x01`) in P33 and a core reset (`0x20`) as the system reset cause. Later starts from download mode showed the core reset too, but P33 still named the watchdog. The cause in P33 can therefore come from an earlier reset (inferred).
+
+#### False Failure in the First Attempt
+
+The step `failed-starts` ended with `found 0 units in download mode, expected 1`. The unit had done what it must do, and its boot record held reason 2.
+
+`lsusb` shows a unit about 1 s before Linux attaches its `/dev/sg` device. The kernel log has the two events at 21:48:11 and 21:48:12. M-Flasher finds a unit only through that device, so this gap is the most likely cause (inferred). The owner cleared the failure with `just flash-forget-failure`. `scripts/flash-unit` has waited for the device since commit `0bd3c531`, and the second attempt passed.
+
+#### Restart With REC Held
+
+After the proof of `rec`, the script restarted the unit about 4 s after it had been switched on. The owner still held REC, as the owner confirmed, so the unit entered download mode again. `just unit-restart` with REC released started the firmware.
 
 ## 5. Recovery
 
@@ -271,7 +318,7 @@ The severities are a judgement made from these sources. Flash wear, pin settings
 | The application hangs before USB starts | High | Yes, with REC at power-on and M-Bootloader, or with a USB key | M-Bootloader installed and REC tested before the first own build (Section 4.6) |
 | Power or cable lost during a write | High | Often, with a USB key at worst | Full charge, direct cable, no restart before the write is verified |
 | Firmware does not know the newer flash chip | High | Yes, in download mode | Read the identifier first, support both chips |
-| Core voltage or clock raised | Medium to high | Instability yes, damage unknown | Set 320 MHz at start-up, given the reports in Section 9 of `docs/research/hardware.md`. The V15 bootloader hands over 360 MHz, and M-Bootloader 3.1 does too according to its source code (Section 4.6). Also, no code that sets the clock was found in fm1-rust. |
+| Core voltage or clock raised | Medium to high | Instability yes, damage unknown | Set 320 MHz at start-up, given the reports in Section 9 of `docs/research/hardware.md`. The V15 bootloader hands over 360 MHz, and M-Bootloader 3.1 does too (inferred, Section 2.3 of the same document). Also, no code that sets the clock was found in fm1-rust. |
 | Wrong pin direction or voltage | Medium to high | Unknown | Use known board settings, probe no unknown registers |
 | Flash wear from repeated writes | Medium | No | Write only changed sectors, spread project saves |
 | Battery charging and heat | Unknown | Unknown | Leave the charger registers alone |
@@ -282,10 +329,10 @@ The severities are a judgement made from these sources. Flash wear, pin settings
 - M-Bootloader catches an application with a bad CRC or one that returns. It does not catch one that starts and then hangs [MBOOT]. A person then has to switch the unit off and on with REC held (Section 4.6).
 - fm1-rust has a watchdog driver and a function that enters download mode ([RUST-BSP], code, High). A code search on 2026-12-22 found no failed-boot counter and no handler for the `7D` message in it (Medium).
 - The watchdog of fm1-rust can be started only after its board set-up has run, because the function belongs to the finished board ([RUST-BSP] `fm1/src/power.rs`, `fm1/src/lib.rs`, code, High). The bootloader leaves the watchdog off ([MBOOT], High).
-- fm1-rust's function for download mode does not stop the watchdog. Whether the watchdog survives that reset is unknown ([RUST-BSP] `fm1/src/lib.rs`, code, High). felucca-bsp resets through `PR_PWR` instead ([BSP] `chip/fm1_sys.h`, code, High).
+- fm1-rust's function for download mode does not stop the watchdog. Whether a running watchdog survives that reset is unknown ([RUST-BSP] `fm1/src/lib.rs`, code, High). felucca-bsp resets through `PR_PWR` instead ([BSP] `chip/fm1_sys.h`, code, High).
 - In fm1-base the USB interrupt only notes the `7D` message, and the main loop acts on it. A stopped main loop therefore blocks the command ([BASE] `device/main_fm1.c`, [BSP] `chip/usb.c`, code, High).
 - fm1-base counts a start as failed until the firmware has run for 30 s ([BASE] `device/main_fm1.c`, code, High). Records left in RAM by another build have sent units to download mode by mistake ([BASE] `device/bootguard.h`, [WIKI-BOOT], High).
-- RAM at `0x01C7F000..0x01C7F800` kept every sampled word over a core reset into download mode, on one FM-1 with M-Bootloader 1.2 ([ISA-APP], that project's measurement, Medium). The same project's test application kept its journal, elsewhere in RAM, over a watchdog reset ([ISA-APP2], that project's measurement, Medium). On the unit of this project, with M-Bootloader 3.1, 268 bytes from `0x01C7F000` kept their contents over a restart into V15 and the way back to download mode (Section 4.7). No measurement was found for a unit with the V15 bootloader, or for a reset through `PR_PWR` by itself.
+- RAM at `0x01C7F000..0x01C7F800` kept every sampled word over a core reset into download mode, on one FM-1 with M-Bootloader 1.2 ([ISA-APP], that project's measurement, Medium). The same project's test application kept its journal, elsewhere in RAM, over a watchdog reset ([ISA-APP2], that project's measurement, Medium). On the unit of this project, with M-Bootloader 3.1, 268 bytes from `0x01C7F000` kept their contents over a restart into V15 and the way back to download mode (Section 4.7). The boot record there also survived a watchdog reset (Section 4.9). No measurement was found for a unit with the V15 bootloader, or for a reset through `PR_PWR` by itself.
 - No tested recovery of a hung unit without a person was found. Someone must be able to reach the power switch.
 
 ## 9. Conflicts Between Sources
@@ -307,8 +354,8 @@ The severities are a judgement made from these sources. Flash wear, pin settings
 3. Is the data at `0xE8000..0xEA000` the original data of this unit?
 4. Does a USB key reach download mode on this unit? It is the only known way back from a damaged boot area.
 5. Does a USB key work after a watchdog reset? The answer decides whether recovery without a person is possible.
-6. Why did one unit crash with both cores at 360 MHz under M-Bootloader, and does version 3.1 hand over the same state as the V15 bootloader (Section 4.6)?
-7. Does the watchdog survive the reset into download mode? If it does, it could restart the unit during a flash.
+6. Why did one unit crash with both cores at 360 MHz under M-Bootloader, and does version 3.1 hand over the same state as the V15 bootloader (Section 4.6)? The clock registers match on this unit (inferred). The flash registers have not been compared.
+7. Does a running watchdog survive the reset into download mode? If it does, it could restart the unit during a flash. The recovery core of this project stops the watchdog first, and the unit then stayed in download mode for minutes (Section 4.9).
 8. How do the chip's one-time memory and secure boot behave? No source describes them.
 
 ## 11. References

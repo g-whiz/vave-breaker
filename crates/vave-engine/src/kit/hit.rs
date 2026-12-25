@@ -74,6 +74,8 @@ pub(super) struct Hit {
     entry: u8,
     /// The choke group with which the hit started, or 0 for none.
     group: u8,
+    /// Whether the hit has sounded in more ticks than the one of its start.
+    has_sounded: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -164,6 +166,7 @@ impl Hit {
             note,
             entry,
             group: parameters.choice(number::CHOKE),
+            has_sounded: false,
         }
     }
 
@@ -172,6 +175,7 @@ impl Hit {
     /// The sound keeps its settings while `Sample` names another entry than the one with which
     /// the hit started, because they can belong to another sound.
     pub(super) fn set(&mut self, parameters: &HitParameters<'_>, recordings: &[Recording<'_>]) {
+        self.has_sounded = true;
         let (level, [left, right]) = gains(&self.note, parameters);
         self.level = level;
         self.gain.set(left, right);
@@ -193,11 +197,14 @@ impl Hit {
 
     /// Writes the frames from `start` to the end of a tick over `output`, ahead of the gain,
     /// and silence before them. Returns whether a recording failed.
+    ///
+    /// `memory` may hold anything before and after.
     pub(super) fn render(
         &mut self,
         start: usize,
         recordings: &[Recording<'_>],
         squares: Option<&Squares>,
+        memory: &mut TickBuffer,
         output: &mut TickBuffer,
     ) -> bool {
         let (before, output) = output.split_at_mut(start);
@@ -206,7 +213,9 @@ impl Hit {
         }
         match &mut self.sound {
             Sound::Parts(parts) => {
-                return parts.render(self.entry, recordings, output).is_err();
+                return parts
+                    .render(self.entry, recordings, memory, output)
+                    .is_err();
             }
             Sound::Kick(kick) => kick.render(output),
             Sound::Snare(snare) => snare.render(output),
@@ -230,6 +239,11 @@ impl Hit {
 
     pub(super) const fn gain_mut(&mut self) -> &mut StereoGain {
         &mut self.gain
+    }
+
+    /// Returns whether the hit has sounded in more ticks than the one of its start.
+    pub(super) const fn has_sounded(&self) -> bool {
+        self.has_sounded
     }
 
     pub(super) const fn number(&self) -> u8 {

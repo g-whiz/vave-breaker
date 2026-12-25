@@ -9,13 +9,10 @@ use vave_mod::{
     TrackModulation, VoiceIndex,
 };
 
-use crate::{
-    context::limited,
-    tables::{
-        PITCH, SHARE,
-        kit::{HIT_PARAMETERS, HITS, stored_value},
-        models::{BURST_DECAY, HOLD, METAL_DECAY, SPACING},
-    },
+use crate::tables::{
+    PITCH, SHARE,
+    kit::{HIT_PARAMETERS, HITS, stored_value},
+    models::{BURST_DECAY, HOLD, METAL_DECAY, SPACING},
 };
 
 /// The numbers of the parameters of a hit. A drum model gives most of them another meaning.
@@ -134,48 +131,48 @@ impl HitParameters<'_> {
     }
 
     fn amount(&self, number: u8) -> Amount {
-        limited!(Amount, value, self.value(number))
+        Amount::limited(self.value(number))
     }
 
     fn share(&self, number: u8) -> Amount {
-        limited!(Amount, value, self.through(number, SHARE))
+        Amount::limited(self.through(number, SHARE))
     }
 
     fn fall(&self, number: u8) -> FallTime {
-        limited!(FallTime, seconds, self.value(number))
+        FallTime::limited(self.value(number))
     }
 
     fn metal_fall(&self, number: u8) -> FallTime {
-        limited!(FallTime, seconds, METAL_DECAY * self.value(number))
+        FallTime::limited(METAL_DECAY * self.value(number))
     }
 
     /// Returns the place of a filter that `pitch` moves with everything else.
     fn tone(&self, pitch: f32) -> Shift {
-        limited!(Shift, semitones, self.value(number::SAMPLE_PITCH) + pitch)
+        Shift::limited(self.value(number::SAMPLE_PITCH) + pitch)
     }
 
     fn low_cut(&self, pitch: f32) -> Shift {
         let shift = self.through(number::TONE_FREQUENCY, PITCH);
-        limited!(Shift, semitones, shift + pitch)
+        Shift::limited(shift + pitch)
     }
 
     /// Returns `Tone freq`, moved by `semitones`.
     fn frequency(&self, semitones: f32) -> Frequency {
         let hertz = self.value(number::TONE_FREQUENCY) * exp2(semitones * (1.0 / 12.0));
-        limited!(Frequency, hertz, hertz)
+        Frequency::limited(hertz)
     }
 
     fn ratio(&self) -> Ratio {
-        limited!(Ratio, value, self.value(number::RATIO))
+        Ratio::limited(self.value(number::RATIO))
     }
 
     pub(super) fn kick(&self, pitch: f32) -> kick::Settings {
         kick::Settings {
             level: self.amount(number::TONE_LEVEL),
             frequency: self.frequency(pitch),
-            sweep: limited!(Sweep, semitones, self.value(number::SWEEP)),
+            sweep: Sweep::limited(self.value(number::SWEEP)),
             sweep_time: self.fall(number::SWEEP_TIME),
-            hold: limited!(Hold, seconds, self.through(number::RATIO, HOLD)),
+            hold: Hold::limited(self.through(number::RATIO, HOLD)),
             decay: self.fall(number::DECAY),
             drive: self.amount(number::FEEDBACK),
             click: self.amount(number::SAMPLE_LEVEL),
@@ -191,7 +188,7 @@ impl HitParameters<'_> {
             frequency: self.frequency(pitch),
             ratio: self.ratio(),
             balance: self.share(number::INDEX),
-            sweep: limited!(Sweep, semitones, self.value(number::SWEEP)),
+            sweep: Sweep::limited(self.value(number::SWEEP)),
             sweep_time: self.fall(number::SWEEP_TIME),
             decay: self.fall(number::DECAY),
             drive: self.amount(number::FEEDBACK),
@@ -218,8 +215,8 @@ impl HitParameters<'_> {
 
         clap::Settings {
             level: self.amount(number::TONE_LEVEL),
-            spacing: limited!(Spacing, seconds, self.through(number::SWEEP, SPACING)),
-            decay: limited!(BurstDecay, seconds, BURST_DECAY * self.value(number::DECAY)),
+            spacing: Spacing::limited(self.through(number::SWEEP, SPACING)),
+            decay: BurstDecay::limited(BURST_DECAY * self.value(number::DECAY)),
             tail: self.amount(number::SAMPLE_LEVEL),
             tail_decay: self.fall(number::SAMPLE_DECAY),
             tone: self.tone(pitch),
@@ -237,8 +234,8 @@ impl HitParameters<'_> {
             sweep: self.value(number::SWEEP),
             sweep_time: self.value(number::SWEEP_TIME),
             ratio: self.ratio(),
-            index: limited!(Index, radians, self.value(number::INDEX)),
-            feedback: limited!(Feedback, radians, self.value(number::FEEDBACK)),
+            index: Index::limited(self.value(number::INDEX)),
+            feedback: Feedback::limited(self.value(number::FEEDBACK)),
         }
     }
 }

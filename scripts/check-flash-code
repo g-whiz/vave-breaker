@@ -7,8 +7,10 @@ usage: check-flash-code FILE.elf ...
 
 Checks that no linked file holds the routine of the board support crate that
 erases and programs flash. Its symbol is fm1_storage_ram_transfer, and its code
-lies in the section .fm1_storage_ram. Exits 1 when a file holds the symbol, when
-the section is not empty, or when a file has no symbols to look at.
+lies in the section .fm1_storage_ram. Also looks for direct constants that reach
+the registers of the flash with scripts/flash-constants, which is a further net and
+no proof. Exits 1 when a file holds the symbol or such a constant, when the section
+is not empty, or when a file has no symbols to look at.
 EOT
 }
 
@@ -26,15 +28,23 @@ esac
 # shellcheck source=scripts/device-toolchain.bash
 source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
 use_toolchain
+tools="${toolchain}/llvm/bin"
+work="$(mktemp -d)"
+trap 'rm -rf -- "${work}"' EXIT
 
 for file in "$@"; do
-    symbols="$("${toolchain}/llvm/bin/llvm-nm" --format=just-symbols "${file}")"
+    symbols="$("${tools}/llvm-nm" --format=just-symbols "${file}")"
     [[ -n "${symbols}" ]] || die "${file}: rejected, it has no symbols"
     if grep --quiet --line-regexp fm1_storage_ram_transfer <<<"${symbols}"; then
         die "${file}: rejected, it holds the symbol fm1_storage_ram_transfer"
     fi
-    sections="$("${toolchain}/llvm/bin/llvm-size" --format=sysv "${file}")"
+    sections="$("${tools}/llvm-size" --format=sysv "${file}")"
     size="$(awk '$1 == ".fm1_storage_ram" { total += $2 } END { print total + 0 }' <<<"${sections}")"
     [[ "${size}" -eq 0 ]] || die "${file}: rejected, its section .fm1_storage_ram has ${size} bytes"
-    printf '%s: no code that erases or programs flash\n' "${file}"
+    "${tools}/llvm-objdump" -d "${file}" >"${work}/disassembly"
+    "${tools}/llvm-objdump" -h "${file}" >"${work}/sections"
+    "${tools}/llvm-objcopy" --output-target=binary "${file}" "${work}/image.bin"
+    found="$("${scripts}/flash-constants" "${work}"/{disassembly,sections,image.bin})" \
+        || die "${file}: rejected, ${found:-the search for constants failed}"
+    printf '%s: no storage routine of the board support crate, and no direct constant that reaches the flash\n' "${file}"
 done

@@ -3,7 +3,7 @@ use vave_mod::Place;
 
 use crate::{
     GATE, TickBuffer,
-    context::{ParameterTable, TickContext, limited, table_size},
+    context::{ParameterTable, TickContext, table_size},
 };
 
 type Table = ParameterTable<{ table_size(&GATE) }>;
@@ -43,10 +43,10 @@ impl GateInsert {
 fn read(table: &Table, context: &TickContext<'_>) -> (Threshold, Floor, Attack, Hold, Release) {
     let value = |number| table.track_value(context.modulation(), number);
     (
-        limited!(Threshold, decibels, value(THRESHOLD)),
-        limited!(Floor, value, value(FLOOR)),
-        limited!(Attack, milliseconds, 1000.0 * value(ATTACK)),
-        limited!(Hold, milliseconds, 1000.0 * value(HOLD)),
-        limited!(Release, milliseconds, 1000.0 * value(RELEASE)),
+        Threshold::limited(value(THRESHOLD)),
+        Floor::limited(value(FLOOR)),
+        Attack::limited(1000.0 * value(ATTACK)),
+        Hold::limited(1000.0 * value(HOLD)),
+        Release::limited(1000.0 * value(RELEASE)),
     )
 }

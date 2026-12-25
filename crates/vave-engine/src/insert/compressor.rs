@@ -3,7 +3,7 @@ use vave_mod::Place;
 
 use crate::{
     COMPRESSOR, TickBuffer,
-    context::{ParameterTable, TickContext, limited, table_size},
+    context::{ParameterTable, TickContext, table_size},
 };
 
 type Table = ParameterTable<{ table_size(&COMPRESSOR) }>;
@@ -48,11 +48,11 @@ fn read(
 ) -> (Threshold, Ratio, Knee, Attack, Release, Makeup) {
     let value = |number| table.track_value(context.modulation(), number);
     (
-        limited!(Threshold, decibels, value(THRESHOLD)),
-        limited!(Ratio, value, value(RATIO)),
-        limited!(Knee, decibels, value(KNEE)),
-        limited!(Attack, milliseconds, 1000.0 * value(ATTACK)),
-        limited!(Release, milliseconds, 1000.0 * value(RELEASE)),
-        limited!(Makeup, decibels, value(MAKEUP)),
+        Threshold::limited(value(THRESHOLD)),
+        Ratio::limited(value(RATIO)),
+        Knee::limited(value(KNEE)),
+        Attack::limited(1000.0 * value(ATTACK)),
+        Release::limited(1000.0 * value(RELEASE)),
+        Makeup::limited(value(MAKEUP)),
     )
 }

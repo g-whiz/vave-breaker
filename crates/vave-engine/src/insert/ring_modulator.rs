@@ -6,7 +6,7 @@ use vave_mod::Place;
 
 use crate::{
     RING_MODULATOR, TickBuffer,
-    context::{ParameterTable, TickContext, limited, table_size},
+    context::{ParameterTable, TickContext, table_size},
 };
 
 type Table = ParameterTable<{ table_size(&RING_MODULATOR) }>;
@@ -43,7 +43,7 @@ impl RingModulatorInsert {
 fn read(table: Table, context: &TickContext<'_>) -> (Frequency, Mix) {
     let value = |number| table.track_value(context.modulation(), number);
     (
-        limited!(Frequency, hertz, value(FREQUENCY)),
-        limited!(Mix, value, value(MIX)),
+        Frequency::limited(value(FREQUENCY)),
+        Mix::limited(value(MIX)),
     )
 }

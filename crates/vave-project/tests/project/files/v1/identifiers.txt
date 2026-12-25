@@ -1,0 +1,495 @@
+instrument, module 1
+instrument, module 1: first parameters 0-5
+instrument, module 1, parameter 0 Speed: Track Choices
+instrument, module 1, parameter 0 Speed: entry 0 Keep pitch
+instrument, module 1, parameter 0 Speed: entry 1 Follow tempo
+instrument, module 1, parameter 0 Speed: takes a lane
+instrument, module 1, parameter 1 Pitch: Voice Linear { min: -32.0, max: 32.0 }
+instrument, module 1, parameter 1 Pitch: adds the Engine of a note
+instrument, module 1, parameter 1 Pitch: takes a lane
+instrument, module 1, parameter 1 Pitch: takes a connection
+instrument, module 1, parameter 2 Attack: Track Square { max: 0.1 }
+instrument, module 1, parameter 2 Attack: takes a lane
+instrument, module 1, parameter 2 Attack: takes a connection
+instrument, module 1, parameter 3 Release: Track Square { max: 1.0 }
+instrument, module 1, parameter 3 Release: takes a lane
+instrument, module 1, parameter 3 Release: takes a connection
+instrument, module 1, parameter 4 Level: Voice Decibels { min: -60.0, max: 0.0 }
+instrument, module 1, parameter 4 Level: takes a lane
+instrument, module 1, parameter 4 Level: takes a connection
+instrument, module 1, parameter 5 Pan: Voice Linear { min: -1.0, max: 1.0 }
+instrument, module 1, parameter 5 Pan: takes a lane
+instrument, module 1, parameter 5 Pan: takes a connection
+instrument, module 1 on 1 of 4 tracks
+instrument, module 1 with chops
+instrument, module 3
+instrument, module 3: first parameters 0-23
+instrument, module 3, parameter 0 Osc 1 shape: Track Choices
+instrument, module 3, parameter 0 Osc 1 shape: entry 0 Saw
+instrument, module 3, parameter 0 Osc 1 shape: entry 1 Pulse
+instrument, module 3, parameter 0 Osc 1 shape: takes a lane
+instrument, module 3, parameter 1 Osc 1 width: Voice Linear { min: 0.05, max: 0.95 }
+instrument, module 3, parameter 1 Osc 1 width: takes a lane
+instrument, module 3, parameter 1 Osc 1 width: takes a connection
+instrument, module 3, parameter 2 Osc 2 shape: Track Choices
+instrument, module 3, parameter 2 Osc 2 shape: entry 0 Saw
+instrument, module 3, parameter 2 Osc 2 shape: entry 1 Pulse
+instrument, module 3, parameter 2 Osc 2 shape: takes a lane
+instrument, module 3, parameter 3 Osc 2 width: Voice Linear { min: 0.05, max: 0.95 }
+instrument, module 3, parameter 3 Osc 2 width: takes a lane
+instrument, module 3, parameter 3 Osc 2 width: takes a connection
+instrument, module 3, parameter 4 Interval: Voice Linear { min: -24.0, max: 24.0 }
+instrument, module 3, parameter 4 Interval: takes a lane
+instrument, module 3, parameter 4 Interval: takes a connection
+instrument, module 3, parameter 5 Mix: Voice Linear { min: 0.0, max: 1.0 }
+instrument, module 3, parameter 5 Mix: takes a lane
+instrument, module 3, parameter 5 Mix: takes a connection
+instrument, module 3, parameter 6 Pitch: Voice Linear { min: -32.0, max: 32.0 }
+instrument, module 3, parameter 6 Pitch: takes a lane
+instrument, module 3, parameter 6 Pitch: takes a connection
+instrument, module 3, parameter 7 Filter: Track Choices
+instrument, module 3, parameter 7 Filter: entry 0 Low
+instrument, module 3, parameter 7 Filter: entry 1 Band
+instrument, module 3, parameter 7 Filter: entry 2 High
+instrument, module 3, parameter 7 Filter: takes a lane
+instrument, module 3, parameter 8 Cutoff: Voice Exponential { min: 20.0, octaves: 9.965784 }
+instrument, module 3, parameter 8 Cutoff: adds the Engine of a note
+instrument, module 3, parameter 8 Cutoff: takes a lane
+instrument, module 3, parameter 8 Cutoff: takes a connection
+instrument, module 3, parameter 9 Resonance: Voice Exponential { min: 0.5, octaves: 6.321928 }
+instrument, module 3, parameter 9 Resonance: takes a lane
+instrument, module 3, parameter 9 Resonance: takes a connection
+instrument, module 3, parameter 10 Attack: Track Square { max: 10.0 }
+instrument, module 3, parameter 10 Attack: takes a lane
+instrument, module 3, parameter 10 Attack: takes a connection
+instrument, module 3, parameter 11 Decay: Track Square { max: 10.0 }
+instrument, module 3, parameter 11 Decay: takes a lane
+instrument, module 3, parameter 11 Decay: takes a connection
+instrument, module 3, parameter 12 Sustain: Track Linear { min: 0.0, max: 1.0 }
+instrument, module 3, parameter 12 Sustain: takes a lane
+instrument, module 3, parameter 12 Sustain: takes a connection
+instrument, module 3, parameter 13 Release: Track Square { max: 10.0 }
+instrument, module 3, parameter 13 Release: takes a lane
+instrument, module 3, parameter 13 Release: takes a connection
+instrument, module 3, parameter 14 Voices: Track Choices
+instrument, module 3, parameter 14 Voices: entry 0 1
+instrument, module 3, parameter 14 Voices: entry 1 2
+instrument, module 3, parameter 14 Voices: entry 2 3
+instrument, module 3, parameter 14 Voices: entry 3 4
+instrument, module 3, parameter 14 Voices: takes a lane
+instrument, module 3, parameter 15 Retrigger: Track Choices
+instrument, module 3, parameter 15 Retrigger: entry 0 On
+instrument, module 3, parameter 15 Retrigger: entry 1 Off
+instrument, module 3, parameter 15 Retrigger: takes a lane
+instrument, module 3, parameter 16 Glide time: Track Square { max: 5.0 }
+instrument, module 3, parameter 16 Glide time: takes a lane
+instrument, module 3, parameter 16 Glide time: takes a connection
+instrument, module 3, parameter 17 Glide curve: Track Choices
+instrument, module 3, parameter 17 Glide curve: entry 0 Even
+instrument, module 3, parameter 17 Glide curve: entry 1 Settling
+instrument, module 3, parameter 17 Glide curve: takes a lane
+instrument, module 3, parameter 18 Glide when: Track Choices
+instrument, module 3, parameter 18 Glide when: entry 0 Always
+instrument, module 3, parameter 18 Glide when: entry 1 Connected
+instrument, module 3, parameter 18 Glide when: takes a lane
+instrument, module 3, parameter 19 Level: Voice Decibels { min: -60.0, max: 0.0 }
+instrument, module 3, parameter 19 Level: takes a lane
+instrument, module 3, parameter 19 Level: takes a connection
+instrument, module 3, parameter 20 Pan: Voice Linear { min: -1.0, max: 1.0 }
+instrument, module 3, parameter 20 Pan: takes a lane
+instrument, module 3, parameter 20 Pan: takes a connection
+instrument, module 3, parameter 21 Unison: Track Choices
+instrument, module 3, parameter 21 Unison: entry 0 Off
+instrument, module 3, parameter 21 Unison: entry 1 On
+instrument, module 3, parameter 21 Unison: takes a lane
+instrument, module 3, parameter 22 Detune: Track Square { max: 1.0 }
+instrument, module 3, parameter 22 Detune: takes a lane
+instrument, module 3, parameter 22 Detune: takes a connection
+instrument, module 3, parameter 23 Spread: Track Linear { min: 0.0, max: 1.0 }
+instrument, module 3, parameter 23 Spread: takes a lane
+instrument, module 3, parameter 23 Spread: takes a connection
+instrument, module 3 on 1 of 4 tracks
+instrument, module 3 on 2 of 4 tracks
+instrument, module 3 on 3 of 4 tracks
+instrument, module 3 on 4 of 4 tracks
+insert, module 1
+insert, module 1: first parameters 0-3
+insert, module 1, parameter 0 On: Track Choices
+insert, module 1, parameter 0 On: entry 0 On
+insert, module 1, parameter 0 On: entry 1 Off
+insert, module 1, parameter 0 On: takes a lane
+insert, module 1, parameter 1 Type: Track Choices
+insert, module 1, parameter 1 Type: entry 0 Low
+insert, module 1, parameter 1 Type: entry 1 Band
+insert, module 1, parameter 1 Type: entry 2 High
+insert, module 1, parameter 1 Type: takes a lane
+insert, module 1, parameter 2 Cutoff: Track Exponential { min: 20.0, octaves: 9.965784 }
+insert, module 1, parameter 2 Cutoff: takes a lane
+insert, module 1, parameter 2 Cutoff: takes a connection
+insert, module 1, parameter 3 Resonance: Track Exponential { min: 0.5, octaves: 6.321928 }
+insert, module 1, parameter 3 Resonance: takes a lane
+insert, module 1, parameter 3 Resonance: takes a connection
+insert, module 2
+insert, module 2: first parameters 0-2
+insert, module 2, parameter 0 On: Track Choices
+insert, module 2, parameter 0 On: entry 0 On
+insert, module 2, parameter 0 On: entry 1 Off
+insert, module 2, parameter 0 On: takes a lane
+insert, module 2, parameter 1 Drive: Track Linear { min: 0.0, max: 36.0 }
+insert, module 2, parameter 1 Drive: takes a lane
+insert, module 2, parameter 1 Drive: takes a connection
+insert, module 2, parameter 2 Level: Track Decibels { min: -60.0, max: 0.0 }
+insert, module 2, parameter 2 Level: takes a lane
+insert, module 2, parameter 2 Level: takes a connection
+insert, module 3
+insert, module 3: first parameters 0-10
+insert, module 3, parameter 0 On: Track Choices
+insert, module 3, parameter 0 On: entry 0 On
+insert, module 3, parameter 0 On: entry 1 Off
+insert, module 3, parameter 0 On: takes a lane
+insert, module 3, parameter 1 Low freq: Track Exponential { min: 40.0, octaves: 8.643856 }
+insert, module 3, parameter 1 Low freq: takes a lane
+insert, module 3, parameter 1 Low freq: takes a connection
+insert, module 3, parameter 2 Low gain: Track Linear { min: -18.0, max: 18.0 }
+insert, module 3, parameter 2 Low gain: takes a lane
+insert, module 3, parameter 2 Low gain: takes a connection
+insert, module 3, parameter 3 Mid 1 freq: Track Exponential { min: 40.0, octaves: 8.643856 }
+insert, module 3, parameter 3 Mid 1 freq: takes a lane
+insert, module 3, parameter 3 Mid 1 freq: takes a connection
+insert, module 3, parameter 4 Mid 1 gain: Track Linear { min: -18.0, max: 18.0 }
+insert, module 3, parameter 4 Mid 1 gain: takes a lane
+insert, module 3, parameter 4 Mid 1 gain: takes a connection
+insert, module 3, parameter 5 Mid 1 Q: Track Exponential { min: 0.25, octaves: 4.0 }
+insert, module 3, parameter 5 Mid 1 Q: takes a lane
+insert, module 3, parameter 5 Mid 1 Q: takes a connection
+insert, module 3, parameter 6 Mid 2 freq: Track Exponential { min: 40.0, octaves: 8.643856 }
+insert, module 3, parameter 6 Mid 2 freq: takes a lane
+insert, module 3, parameter 6 Mid 2 freq: takes a connection
+insert, module 3, parameter 7 Mid 2 gain: Track Linear { min: -18.0, max: 18.0 }
+insert, module 3, parameter 7 Mid 2 gain: takes a lane
+insert, module 3, parameter 7 Mid 2 gain: takes a connection
+insert, module 3, parameter 8 Mid 2 Q: Track Exponential { min: 0.25, octaves: 4.0 }
+insert, module 3, parameter 8 Mid 2 Q: takes a lane
+insert, module 3, parameter 8 Mid 2 Q: takes a connection
+insert, module 3, parameter 9 High freq: Track Exponential { min: 40.0, octaves: 8.643856 }
+insert, module 3, parameter 9 High freq: takes a lane
+insert, module 3, parameter 9 High freq: takes a connection
+insert, module 3, parameter 10 High gain: Track Linear { min: -18.0, max: 18.0 }
+insert, module 3, parameter 10 High gain: takes a lane
+insert, module 3, parameter 10 High gain: takes a connection
+insert, module 4
+insert, module 4: first parameters 0-6
+insert, module 4, parameter 0 On: Track Choices
+insert, module 4, parameter 0 On: entry 0 On
+insert, module 4, parameter 0 On: entry 1 Off
+insert, module 4, parameter 0 On: takes a lane
+insert, module 4, parameter 1 Threshold: Track Linear { min: -60.0, max: 0.0 }
+insert, module 4, parameter 1 Threshold: takes a lane
+insert, module 4, parameter 1 Threshold: takes a connection
+insert, module 4, parameter 2 Ratio: Track Exponential { min: 1.0, octaves: 4.321928 }
+insert, module 4, parameter 2 Ratio: takes a lane
+insert, module 4, parameter 2 Ratio: takes a connection
+insert, module 4, parameter 3 Knee: Track Linear { min: 0.0, max: 24.0 }
+insert, module 4, parameter 3 Knee: takes a lane
+insert, module 4, parameter 3 Knee: takes a connection
+insert, module 4, parameter 4 Attack: Track Exponential { min: 0.001, octaves: 7.643856 }
+insert, module 4, parameter 4 Attack: takes a lane
+insert, module 4, parameter 4 Attack: takes a connection
+insert, module 4, parameter 5 Release: Track Exponential { min: 0.01, octaves: 7.643856 }
+insert, module 4, parameter 5 Release: takes a lane
+insert, module 4, parameter 5 Release: takes a connection
+insert, module 4, parameter 6 Makeup: Track Linear { min: 0.0, max: 24.0 }
+insert, module 4, parameter 6 Makeup: takes a lane
+insert, module 4, parameter 6 Makeup: takes a connection
+insert, module 5
+insert, module 5: first parameters 0-5
+insert, module 5, parameter 0 On: Track Choices
+insert, module 5, parameter 0 On: entry 0 On
+insert, module 5, parameter 0 On: entry 1 Off
+insert, module 5, parameter 0 On: takes a lane
+insert, module 5, parameter 1 Threshold: Track Linear { min: -80.0, max: 0.0 }
+insert, module 5, parameter 1 Threshold: takes a lane
+insert, module 5, parameter 1 Threshold: takes a connection
+insert, module 5, parameter 2 Floor: Track Decibels { min: -60.0, max: 0.0 }
+insert, module 5, parameter 2 Floor: takes a lane
+insert, module 5, parameter 2 Floor: takes a connection
+insert, module 5, parameter 3 Attack: Track Exponential { min: 0.001, octaves: 7.643856 }
+insert, module 5, parameter 3 Attack: takes a lane
+insert, module 5, parameter 3 Attack: takes a connection
+insert, module 5, parameter 4 Hold: Track Square { max: 0.5 }
+insert, module 5, parameter 4 Hold: takes a lane
+insert, module 5, parameter 4 Hold: takes a connection
+insert, module 5, parameter 5 Release: Track Exponential { min: 0.01, octaves: 7.643856 }
+insert, module 5, parameter 5 Release: takes a lane
+insert, module 5, parameter 5 Release: takes a connection
+insert, module 6
+insert, module 6: first parameters 0-2
+insert, module 6, parameter 0 On: Track Choices
+insert, module 6, parameter 0 On: entry 0 On
+insert, module 6, parameter 0 On: entry 1 Off
+insert, module 6, parameter 0 On: takes a lane
+insert, module 6, parameter 1 Frequency: Track Exponential { min: 4.0, octaves: 11.0 }
+insert, module 6, parameter 1 Frequency: takes a lane
+insert, module 6, parameter 1 Frequency: takes a connection
+insert, module 6, parameter 2 Mix: Track Linear { min: 0.0, max: 1.0 }
+insert, module 6, parameter 2 Mix: takes a lane
+insert, module 6, parameter 2 Mix: takes a connection
+note effects, module 0
+note effects, module 0: first parameters 0-3
+note effects, module 0, parameter 0 Key: Track Choices
+note effects, module 0, parameter 0 Key: entry 0 Project
+note effects, module 0, parameter 0 Key: entry 1 C
+note effects, module 0, parameter 0 Key: entry 2 C#
+note effects, module 0, parameter 0 Key: entry 3 D
+note effects, module 0, parameter 0 Key: entry 4 D#
+note effects, module 0, parameter 0 Key: entry 5 E
+note effects, module 0, parameter 0 Key: entry 6 F
+note effects, module 0, parameter 0 Key: entry 7 F#
+note effects, module 0, parameter 0 Key: entry 8 G
+note effects, module 0, parameter 0 Key: entry 9 G#
+note effects, module 0, parameter 0 Key: entry 10 A
+note effects, module 0, parameter 0 Key: entry 11 A#
+note effects, module 0, parameter 0 Key: entry 12 B
+note effects, module 0, parameter 0 Key: takes a lane
+note effects, module 0, parameter 1 Mode: Track Choices
+note effects, module 0, parameter 1 Mode: entry 0 Project
+note effects, module 0, parameter 1 Mode: entry 1 Chromatic
+note effects, module 0, parameter 1 Mode: entry 2 Major
+note effects, module 0, parameter 1 Mode: entry 3 Natural minor
+note effects, module 0, parameter 1 Mode: entry 4 Harmonic minor
+note effects, module 0, parameter 1 Mode: entry 5 Melodic minor
+note effects, module 0, parameter 1 Mode: entry 6 Dorian
+note effects, module 0, parameter 1 Mode: entry 7 Phrygian
+note effects, module 0, parameter 1 Mode: entry 8 Lydian
+note effects, module 0, parameter 1 Mode: entry 9 Mixolydian
+note effects, module 0, parameter 1 Mode: entry 10 Locrian
+note effects, module 0, parameter 1 Mode: entry 11 Major pentatonic
+note effects, module 0, parameter 1 Mode: entry 12 Minor pentatonic
+note effects, module 0, parameter 1 Mode: entry 13 Blues
+note effects, module 0, parameter 1 Mode: entry 14 Rast
+note effects, module 0, parameter 1 Mode: entry 15 Bayati
+note effects, module 0, parameter 1 Mode: entry 16 Sikah
+note effects, module 0, parameter 1 Mode: entry 17 Huzam
+note effects, module 0, parameter 1 Mode: entry 18 Saba
+note effects, module 0, parameter 1 Mode: takes a lane
+note effects, module 0, parameter 2 Out of mode: Track Choices
+note effects, module 0, parameter 2 Out of mode: entry 0 Nearest
+note effects, module 0, parameter 2 Out of mode: entry 1 Up
+note effects, module 0, parameter 2 Out of mode: entry 2 Drop
+note effects, module 0, parameter 2 Out of mode: takes a lane
+note effects, module 0, parameter 3 Tuning: Track Choices
+note effects, module 0, parameter 3 Tuning: entry 0 Off
+note effects, module 0, parameter 3 Tuning: entry 1 Rast
+note effects, module 0, parameter 3 Tuning: entry 2 Bayati
+note effects, module 0, parameter 3 Tuning: entry 3 Sikah
+note effects, module 0, parameter 3 Tuning: entry 4 Huzam
+note effects, module 0, parameter 3 Tuning: entry 5 Saba
+note effects, module 0, parameter 3 Tuning: entry 6 User 1
+note effects, module 0, parameter 3 Tuning: entry 7 User 2
+note effects, module 0, parameter 3 Tuning: entry 8 User 3
+note effects, module 0, parameter 3 Tuning: entry 9 User 4
+note effects, module 0, parameter 3 Tuning: takes a lane
+channel, module 0
+channel, module 0: first parameters 0-7
+channel, module 0, parameter 0 Macro 1: Track Linear { min: 0.0, max: 1.0 }
+channel, module 0, parameter 0 Macro 1: takes a lane
+channel, module 0, parameter 1 Macro 2: Track Linear { min: 0.0, max: 1.0 }
+channel, module 0, parameter 1 Macro 2: takes a lane
+channel, module 0, parameter 2 Macro 3: Track Linear { min: 0.0, max: 1.0 }
+channel, module 0, parameter 2 Macro 3: takes a lane
+channel, module 0, parameter 3 Macro 4: Track Linear { min: 0.0, max: 1.0 }
+channel, module 0, parameter 3 Macro 4: takes a lane
+channel, module 0, parameter 4 Level: Track Decibels { min: -60.0, max: 0.0 }
+channel, module 0, parameter 4 Level: takes a lane
+channel, module 0, parameter 4 Level: takes a connection
+channel, module 0, parameter 5 Pan: Track Linear { min: -1.0, max: 1.0 }
+channel, module 0, parameter 5 Pan: takes a lane
+channel, module 0, parameter 5 Pan: takes a connection
+channel, module 0, parameter 6 Delay send: Track Decibels { min: -60.0, max: 0.0 }
+channel, module 0, parameter 6 Delay send: takes a lane
+channel, module 0, parameter 6 Delay send: takes a connection
+channel, module 0, parameter 7 Reverb send: Track Decibels { min: -60.0, max: 0.0 }
+channel, module 0, parameter 7 Reverb send: takes a lane
+channel, module 0, parameter 7 Reverb send: takes a connection
+slot, module 0
+slot, module 0: first parameters 0-6
+slot, module 0, parameter 0 Shape: Track Choices
+slot, module 0, parameter 0 Shape: entry 0 Sine
+slot, module 0, parameter 0 Shape: entry 1 Triangle
+slot, module 0, parameter 0 Shape: entry 2 Saw
+slot, module 0, parameter 0 Shape: entry 3 Square
+slot, module 0, parameter 0 Shape: takes a lane
+slot, module 0, parameter 1 Rate: Track Exponential { min: 0.01, octaves: 11.965784 }
+slot, module 0, parameter 1 Rate: takes a lane
+slot, module 0, parameter 1 Rate: takes a connection
+slot, module 0, parameter 2 Division: Track Choices
+slot, module 0, parameter 2 Division: entry 0 Free
+slot, module 0, parameter 2 Division: entry 1 1/32
+slot, module 0, parameter 2 Division: entry 2 1/16T
+slot, module 0, parameter 2 Division: entry 3 1/16
+slot, module 0, parameter 2 Division: entry 4 1/8T
+slot, module 0, parameter 2 Division: entry 5 1/8
+slot, module 0, parameter 2 Division: entry 6 1/4T
+slot, module 0, parameter 2 Division: entry 7 1/4
+slot, module 0, parameter 2 Division: entry 8 1/2T
+slot, module 0, parameter 2 Division: entry 9 1/2
+slot, module 0, parameter 2 Division: entry 10 1/1
+slot, module 0, parameter 2 Division: entry 11 2/1
+slot, module 0, parameter 2 Division: entry 12 4/1
+slot, module 0, parameter 2 Division: takes a lane
+slot, module 0, parameter 3 Phase: Track Linear { min: 0.0, max: 1.0 }
+slot, module 0, parameter 3 Phase: takes a lane
+slot, module 0, parameter 3 Phase: takes a connection
+slot, module 0, parameter 4 Skew: Track Linear { min: 0.01, max: 0.99 }
+slot, module 0, parameter 4 Skew: takes a lane
+slot, module 0, parameter 4 Skew: takes a connection
+slot, module 0, parameter 5 Fade-in: Track Square { max: 10.0 }
+slot, module 0, parameter 5 Fade-in: takes a lane
+slot, module 0, parameter 5 Fade-in: takes a connection
+slot, module 0, parameter 6 Restart: Track Choices
+slot, module 0, parameter 6 Restart: entry 0 Note
+slot, module 0, parameter 6 Restart: entry 1 Clip
+slot, module 0, parameter 6 Restart: entry 2 Never
+slot, module 1
+slot, module 1: first parameters 0-5
+slot, module 1, parameter 0 Attack: Track Square { max: 10.0 }
+slot, module 1, parameter 0 Attack: takes a lane
+slot, module 1, parameter 0 Attack: takes a connection
+slot, module 1, parameter 1 Hold: Track Square { max: 10.0 }
+slot, module 1, parameter 1 Hold: takes a lane
+slot, module 1, parameter 1 Hold: takes a connection
+slot, module 1, parameter 2 Decay: Track Square { max: 10.0 }
+slot, module 1, parameter 2 Decay: takes a lane
+slot, module 1, parameter 2 Decay: takes a connection
+slot, module 1, parameter 3 Sustain: Track Linear { min: 0.0, max: 1.0 }
+slot, module 1, parameter 3 Sustain: takes a lane
+slot, module 1, parameter 3 Sustain: takes a connection
+slot, module 1, parameter 4 Release: Track Square { max: 10.0 }
+slot, module 1, parameter 4 Release: takes a lane
+slot, module 1, parameter 4 Release: takes a connection
+slot, module 1, parameter 5 Bend: Track Exponential { min: 0.0625, octaves: 8.0 }
+slot, module 1, parameter 5 Bend: takes a lane
+slot, module 1, parameter 5 Bend: takes a connection
+slot, module 2
+slot, module 2: first parameters 0-4
+slot, module 2, parameter 0 Length: Track Choices
+slot, module 2, parameter 0 Length: entry 0 1
+slot, module 2, parameter 0 Length: entry 1 2
+slot, module 2, parameter 0 Length: entry 2 3
+slot, module 2, parameter 0 Length: entry 3 4
+slot, module 2, parameter 0 Length: entry 4 5
+slot, module 2, parameter 0 Length: entry 5 6
+slot, module 2, parameter 0 Length: entry 6 7
+slot, module 2, parameter 0 Length: entry 7 8
+slot, module 2, parameter 0 Length: entry 8 9
+slot, module 2, parameter 0 Length: entry 9 10
+slot, module 2, parameter 0 Length: entry 10 11
+slot, module 2, parameter 0 Length: entry 11 12
+slot, module 2, parameter 0 Length: entry 12 13
+slot, module 2, parameter 0 Length: entry 13 14
+slot, module 2, parameter 0 Length: entry 14 15
+slot, module 2, parameter 0 Length: entry 15 16
+slot, module 2, parameter 0 Length: takes a lane
+slot, module 2, parameter 1 Rate: Track Exponential { min: 0.01, octaves: 11.965784 }
+slot, module 2, parameter 1 Rate: takes a lane
+slot, module 2, parameter 1 Rate: takes a connection
+slot, module 2, parameter 2 Division: Track Choices
+slot, module 2, parameter 2 Division: entry 0 Free
+slot, module 2, parameter 2 Division: entry 1 1/32
+slot, module 2, parameter 2 Division: entry 2 1/16T
+slot, module 2, parameter 2 Division: entry 3 1/16
+slot, module 2, parameter 2 Division: entry 4 1/8T
+slot, module 2, parameter 2 Division: entry 5 1/8
+slot, module 2, parameter 2 Division: entry 6 1/4T
+slot, module 2, parameter 2 Division: entry 7 1/4
+slot, module 2, parameter 2 Division: entry 8 1/2T
+slot, module 2, parameter 2 Division: entry 9 1/2
+slot, module 2, parameter 2 Division: entry 10 1/1
+slot, module 2, parameter 2 Division: entry 11 2/1
+slot, module 2, parameter 2 Division: entry 12 4/1
+slot, module 2, parameter 2 Division: takes a lane
+slot, module 2, parameter 3 Slew: Track Linear { min: 0.0, max: 1.0 }
+slot, module 2, parameter 3 Slew: takes a lane
+slot, module 2, parameter 3 Slew: takes a connection
+slot, module 2, parameter 4 Restart: Track Choices
+slot, module 2, parameter 4 Restart: entry 0 Note
+slot, module 2, parameter 4 Restart: entry 1 Clip
+slot, module 2, parameter 4 Restart: entry 2 Never
+slot, module 3
+slot, module 3: first parameters 0-4
+slot, module 3, parameter 0 Rate: Track Exponential { min: 0.01, octaves: 11.965784 }
+slot, module 3, parameter 0 Rate: takes a lane
+slot, module 3, parameter 0 Rate: takes a connection
+slot, module 3, parameter 1 Division: Track Choices
+slot, module 3, parameter 1 Division: entry 0 Free
+slot, module 3, parameter 1 Division: entry 1 1/32
+slot, module 3, parameter 1 Division: entry 2 1/16T
+slot, module 3, parameter 1 Division: entry 3 1/16
+slot, module 3, parameter 1 Division: entry 4 1/8T
+slot, module 3, parameter 1 Division: entry 5 1/8
+slot, module 3, parameter 1 Division: entry 6 1/4T
+slot, module 3, parameter 1 Division: entry 7 1/4
+slot, module 3, parameter 1 Division: entry 8 1/2T
+slot, module 3, parameter 1 Division: entry 9 1/2
+slot, module 3, parameter 1 Division: entry 10 1/1
+slot, module 3, parameter 1 Division: entry 11 2/1
+slot, module 3, parameter 1 Division: entry 12 4/1
+slot, module 3, parameter 1 Division: takes a lane
+slot, module 3, parameter 2 Slew: Track Linear { min: 0.0, max: 1.0 }
+slot, module 3, parameter 2 Slew: takes a lane
+slot, module 3, parameter 2 Slew: takes a connection
+slot, module 3, parameter 3 Repeat: Track Choices
+slot, module 3, parameter 3 Repeat: entry 0 Off
+slot, module 3, parameter 3 Repeat: entry 1 1
+slot, module 3, parameter 3 Repeat: entry 2 2
+slot, module 3, parameter 3 Repeat: entry 3 3
+slot, module 3, parameter 3 Repeat: entry 4 4
+slot, module 3, parameter 3 Repeat: entry 5 5
+slot, module 3, parameter 3 Repeat: entry 6 6
+slot, module 3, parameter 3 Repeat: entry 7 7
+slot, module 3, parameter 3 Repeat: entry 8 8
+slot, module 3, parameter 3 Repeat: entry 9 9
+slot, module 3, parameter 3 Repeat: entry 10 10
+slot, module 3, parameter 3 Repeat: entry 11 11
+slot, module 3, parameter 3 Repeat: entry 12 12
+slot, module 3, parameter 3 Repeat: entry 13 13
+slot, module 3, parameter 3 Repeat: entry 14 14
+slot, module 3, parameter 3 Repeat: entry 15 15
+slot, module 3, parameter 3 Repeat: entry 16 16
+slot, module 3, parameter 3 Repeat: takes a lane
+slot, module 3, parameter 4 Restart: Track Choices
+slot, module 3, parameter 4 Restart: entry 0 Note
+slot, module 3, parameter 4 Restart: entry 1 Clip
+slot, module 3, parameter 4 Restart: entry 2 Never
+shared place 0, module 0
+shared place 0, module 0: first parameters 0-6, 8-11
+shared place 0, module 0, parameter 0 Delay note: Track Choices
+shared place 0, module 0, parameter 0 Delay note: entry 0 Free
+shared place 0, module 0, parameter 0 Delay note: entry 1 1/32
+shared place 0, module 0, parameter 0 Delay note: entry 2 1/16T
+shared place 0, module 0, parameter 0 Delay note: entry 3 1/16
+shared place 0, module 0, parameter 0 Delay note: entry 4 1/8T
+shared place 0, module 0, parameter 0 Delay note: entry 5 1/16.
+shared place 0, module 0, parameter 0 Delay note: entry 6 1/8
+shared place 0, module 0, parameter 0 Delay note: entry 7 1/4T
+shared place 0, module 0, parameter 0 Delay note: entry 8 1/8.
+shared place 0, module 0, parameter 0 Delay note: entry 9 1/4
+shared place 0, module 0, parameter 0 Delay note: entry 10 1/2
+shared place 0, module 0, parameter 1 Delay time: Track Exponential { min: 0.002, octaves: 8.965784 }
+shared place 0, module 0, parameter 2 Feedback: Track Linear { min: 0.0, max: 0.95 }
+shared place 0, module 0, parameter 3 Delay level: Track Decibels { min: -60.0, max: 0.0 }
+shared place 0, module 0, parameter 4 Decay: Track Exponential { min: 0.2, octaves: 6.643856 }
+shared place 0, module 0, parameter 5 Reverb level: Track Decibels { min: -60.0, max: 0.0 }
+shared place 0, module 0, parameter 6 Master level: Track Decibels { min: -60.0, max: 0.0 }
+shared place 0, module 0, parameter 8 Mute 1: Track Choices
+shared place 0, module 0, parameter 8 Mute 1: entry 0 Off
+shared place 0, module 0, parameter 8 Mute 1: entry 1 On
+shared place 0, module 0, parameter 9 Mute 2: Track Choices
+shared place 0, module 0, parameter 9 Mute 2: entry 0 Off
+shared place 0, module 0, parameter 9 Mute 2: entry 1 On
+shared place 0, module 0, parameter 10 Mute 3: Track Choices
+shared place 0, module 0, parameter 10 Mute 3: entry 0 Off
+shared place 0, module 0, parameter 10 Mute 3: entry 1 On
+shared place 0, module 0, parameter 11 Mute 4: Track Choices
+shared place 0, module 0, parameter 11 Mute 4: entry 0 Off
+shared place 0, module 0, parameter 11 Mute 4: entry 1 On
