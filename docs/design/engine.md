@@ -645,7 +645,7 @@ With it, a takeover by a quieter note gives at most -45.0 dB, the value of the s
 
 A voice that started in the same tick cannot be taken over, and a note that finds no other voice is dropped. A voice then stores at most three frames per tick: the end of the old note, the start of the new one, and its end.
 
-`Retrigger` decides whether the amplitude envelope starts again. When it is off, a note whose glide says `PreviousNote::Connected` keeps the envelope going in a takeover (legato). The modulators of `vave-mod` restart with every note in both cases.
+`Retrigger` decides whether the amplitude envelope starts again. When it is off, a note whose glide says `PreviousNote::Connected` keeps the envelope going in a takeover (legato). A repeat of a sequenced note ends the repeat before it on the frame on which it starts, and it has no glide, so it starts the envelope again in both cases. The decay to a lower sustain level can therefore make a gap between repeats (OD-123). The modulators of `vave-mod` restart with every note in both cases.
 
 ### 5.5. Glide
 

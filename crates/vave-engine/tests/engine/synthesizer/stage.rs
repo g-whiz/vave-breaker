@@ -1,8 +1,9 @@
 use vave_engine::{SYNTHESIZER, TrackReport, context::TickContext, synthesizer::Synthesizer};
 use vave_mod::{Norm, Patch, PatchChange, Place, TICK_FRAMES, TrackModulation};
 use vave_seq::{
-    BLOCK_FRAMES, Balance, BlockOutput, Event, Frames, Level, LiveNote, MELODIC_EFFECTS,
-    NoteNumber, NoteSource, Pitch, Sequencer, Song, TRACKS, TickIndex, TrackIndex,
+    BLOCK_FRAMES, Balance, BlockOutput, ClipId, ClipIndex, Command, Edit, Event, Frames, Launch,
+    Level, LiveNote, MELODIC_EFFECTS, Note, NoteNumber, NoteSource, Pitch, Sequencer, Song, TRACKS,
+    TickIndex, TrackIndex,
 };
 
 use crate::clicks::SAMPLE_RATE;
@@ -150,6 +151,16 @@ impl Stage {
         let patch = self.modulation.patch();
         let parameter = patch.parameter(Place::Instrument, number).unwrap();
         self.apply(PatchChange::Base(parameter, value));
+    }
+
+    /// Lets the next block start the song with a clip that holds `note`.
+    pub(super) fn start_clip_with(&mut self, note: Note) {
+        let (track, clip) = (TrackIndex::new(0).unwrap(), ClipIndex::new(0).unwrap());
+        let edit = Edit::Note(ClipId::new(track, clip), note);
+        self.song.apply(&edit).unwrap();
+        self.sequencer
+            .command(Command::Launch(track, Launch::Start(clip)));
+        self.sequencer.command(Command::Start);
     }
 
     pub(super) fn press(&mut self, presses: &[Press]) {
