@@ -278,19 +278,17 @@ impl Decoder {
         }
         let mut position = (self.ahead << FRACTION_BITS) | self.fraction;
         'parts: loop {
-            while position < PART_END {
-                let Some(sample) = frames.next() else {
-                    break 'parts;
-                };
-                *sample = reader.interpolate(position);
-                position += self.step;
-            }
             while position >= PART_END {
                 if !reader.advance() {
                     break 'parts;
                 }
                 position -= PART_END;
             }
+            let Some(sample) = frames.next() else {
+                break;
+            };
+            *sample = reader.interpolate(position);
+            position += self.step;
         }
         self.ahead = position >> FRACTION_BITS;
         self.fraction = position & (ONE - 1);

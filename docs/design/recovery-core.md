@@ -3,12 +3,12 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-23 |
+| Date | 2026-12-24 |
 | Applies to | The crates `vave-recovery` and `vave-recovery-core`, their glue in `vave-firmware`, and their emulator tests |
 
 ## Abstract
 
-The recovery core brings the unit back to download mode when a build hangs, fails to start, or loses its host. This document specifies its three parts, its start sequence, the watchdog, the boot record, the messages, the entry into download mode, and the emulator tests. It leaves out the switch to 320 MHz. Nothing described here has run on the unit, and the emulator cannot show that the unit reaches download mode.
+The recovery core brings the unit back to download mode when a build hangs, fails to start, or loses its host. This document specifies its three parts, its start sequence, the watchdog, the boot record, the messages, the entry into download mode, and the emulator tests. It leaves out the switch to 320 MHz. The emulator cannot show that the unit reaches download mode, so a bootstrap session on the unit proves that.
 
 ## 1. Introduction
 
@@ -102,7 +102,7 @@ M-Bootloader, which is installed on the unit, makes the same check before it sta
 
 The core uses the register sequence of `arm_watchdog` in `fm1` [BSP-POWER]: write 0 to P33 register `0x80`, clear bit 6 of register `0x17` so that expiry resets the chip, write the period code with the clear bit, and set the enable bit.
 
-The period code is `0x0D`. `fm1` and the emulator both take it as 8 s [BSP-POWER] [EMU-P33]. No source that was read has measured it. The test firmware of felucca-bsp and the firmware of evenkeel use the same code on other units [BSP-HWTEST] [EVENKEEL].
+The period code is `0x0D`. `fm1` and the emulator both take it as 8 s [BSP-POWER] [EMU-P33]. No source that was read has measured it. The times of the first bootstrap session fit 8 s (inferred, Section 4.9 of `docs/research/device-safety.md`). The test firmware of felucca-bsp and the firmware of evenkeel use the same code on other units [BSP-HWTEST] [EVENKEEL].
 
 Before each attempt the core waits until the bridge is ready, for a bounded number of polls, and ends any open transfer. After it, the core reads both registers back. Register `0x80` must hold the enable bit and the period code, and bit 6 of `0x17` must be 0.
 
@@ -140,7 +140,7 @@ A hang resets the chip after about 10 s: 2 s until feeding stops, and 8 s until 
 
 The boot record starts at `0x01C7F000`, above the RAM that the linker assigns, which ends at `0x01C7C000` [BSP-LD]. It holds, as 32-bit words, a marker unique to this project, a layout version, the count, the reason for the last recovery action, and a check word over the other four.
 
-Section 8 of `docs/research/device-safety.md` holds the evidence that this RAM keeps its contents over a reset. On this unit, with M-Bootloader 3.1, the RAM kept its contents at this address over a restart into V15 and a second entry into download mode (Section 4.7 of that document). The effect of a watchdog reset has been measured only on another unit and at another address.
+Section 8 of `docs/research/device-safety.md` holds the evidence that this RAM keeps its contents over a reset. On this unit, with M-Bootloader 3.1, the RAM kept its contents at this address over a restart into V15 and a second entry into download mode (Section 4.7 of that document). The boot record also survived a watchdog reset there (Section 4.9 of that document).
 
 - Any mismatch, or a count above 3, makes the record invalid. Power-on leaves random contents, and another firmware may leave its own record. The start then counts from 0.
 - If the record is invalid and the reset cause names the watchdog, the core enters download mode at once. The RAM has then lost the record, so failed starts cannot be counted. An unwanted entry into download mode is acceptable, because the unit stays reachable.
@@ -216,7 +216,7 @@ In an image that never starts CPU1, the hold bit is expected to be set already, 
 
 If the hold does not read back after three attempts of 10 us each, the core still writes the request and resets the chip, with CPU1 possibly running. CPU1 could then overwrite the record or the request. `fm1` waits for good in that case [BSP-CPU1], which would keep the core from asking for download mode at all. The watchdog runs until step 8 and covers a hang in the hold itself. The exception is an entry with the reason `Watchdog`, 6, where the watchdog could not be started, so nothing covers a hang there.
 
-The core reset comes first because the measurements that were found are for this reset. On another unit, RAM at the address of the boot record kept its contents over this reset (Section 8 of `docs/research/device-safety.md`). The specification of M-Bootloader reports that it reaches download mode and that the ROM checks the text whatever wrote it [MBOOT-SPEC]. For `PR_PWR` the evidence is the boot guard of felucca-bsp's test firmware, which put units into download mode [WIKI-DEBUG] and resets through `PR_PWR` in the version that was read [BSP-SYS].
+The core reset comes first because the measurements that were found are for this reset. On another unit, RAM at the address of the boot record kept its contents over this reset (Section 8 of `docs/research/device-safety.md`). The specification of M-Bootloader reports that it reaches download mode and that the ROM checks the text whatever wrote it [MBOOT-SPEC]. For `PR_PWR` the evidence is the boot guard of felucca-bsp's test firmware, which put units into download mode [WIKI-DEBUG] and resets through `PR_PWR` in the version that was read [BSP-SYS]. On the unit, these steps reached download mode, but the results do not show which of the two resets acted (Section 4.9 of `docs/research/device-safety.md`).
 
 None of the existing functions for these resets stops the watchdog. In `fm1`, `enter_download_mode()` uses the core reset [BSP-LIB] and `Power::reboot()` uses `PR_PWR` [BSP-POWER]. The function of felucca-bsp uses `PR_PWR` and does not stop the audio either [BSP-SYS].
 
@@ -306,7 +306,7 @@ Five more checks apply to every scenario, because the emulator itself accepts th
 - The write limit and other debug registers accept a write only while the access key is open.
 - The writes of a CPU1 hold come in the order of `fm1`: the bus faults are masked, the hold bit is set, the run bit is cleared, and after at least 10 us the bus faults are cleared. The enabled faults and the access key then have the values from before. The runner enables some faults and closes the access when it starts CPU1. No write to the control register of CPU1 is allowed while it is held, and no other bit of it may change.
 
-The runner supplies register `0x100C0`: `0x01` after power-on, and `0x20` after every reset. The setting of the exception source in `0x01EEF100` reads as 0. After download mode the runner does not judge the P33 reset cause, because the emulator reports `PR_PWR` there and the chip may not.
+The runner supplies register `0x100C0`: `0x01` after power-on, and `0x20` after every reset. The unit differs here, because it showed `0x01` after a watchdog reset (Section 4.9 of `docs/research/device-safety.md`). The setting of the exception source in `0x01EEF100` reads as 0. After download mode the runner does not judge the P33 reset cause, because the emulator reports `PR_PWR` there and the chip may not.
 
 No image starts CPU1, so the runner puts a short program into RAM and runs it on the second processor of the emulator, in turns of at most 128 instructions of CPU0. The hold bit stops the program. The run bit always reads 0 and bit 24 always 1, as in every read of a chip that this project found.
 
@@ -345,7 +345,7 @@ The allow-list routine comes with the store. The flash routine of `fm1` checks n
 - Which faults raise an exception on the chip, and whether one is taken inside the service interrupt. The runner raises one exception while the main loop runs.
 - The effect of the CPU clock.
 
-These need a test on the unit.
+These need a test on the unit. Section 4.9 of `docs/research/device-safety.md` holds what the first bootstrap session showed about download mode, the reset causes, and the boot record.
 
 ## 12. Registers
 
@@ -372,9 +372,9 @@ The access key register toggles, so the core writes `0xE7` only while bit 0 read
 
 ## 13. Open Questions
 
-1. Is the write limit off when the application starts? M-Bootloader 3.1 leaves the first 268 bytes from `0x01C7F000` alone, which is inferred from equal contents before and after it ran (Section 4.7 of `docs/research/device-safety.md`). The answer message of the first bootstrap session shows whether the record was written.
-2. Does the RAM keep its contents over a watchdog reset and over `PR_PWR` on this unit? Section 5.2 of `docs/design/device-access.md` puts one watchdog reset first in the bootstrap session to find out.
-3. Does the watchdog bit of P33 register `0x12` stay set over a core reset? It very probably does. On another unit, the register still showed power-on after a core reset, which `0x100C0` did show [RIG], and P33 keeps its voltage settings over such a reset [MBOOT-SPEC]. The first bootstrap session records both causes. If the bit stays set, a start with no valid record would enter download mode although no hang came before it.
+1. Is the write limit off when the application starts? M-Bootloader 3.1 leaves the first 268 bytes from `0x01C7F000` alone, which is inferred from equal contents before and after it ran (Section 4.7 of `docs/research/device-safety.md`). The core releases the limit before it writes, and the record was written and kept in the first bootstrap session (Section 4.9 of the same document). That does not show the state of the limit before the release.
+2. Does the RAM keep its contents over a reset through `PR_PWR` on this unit? The boot record survived a watchdog reset (Section 4.9 of `docs/research/device-safety.md`).
+3. Does the watchdog bit of P33 register `0x12` stay set over a core reset? It very probably does. On this unit, the register still named the watchdog at later starts for which `0x100C0` showed a core reset (Section 4.9 of `docs/research/device-safety.md`). On another unit, the register still showed power-on after a core reset, which `0x100C0` did show [RIG], and P33 keeps its voltage settings over such a reset [MBOOT-SPEC]. If the bit stays set, a start with no valid record would enter download mode although no hang came before it.
 4. Does the owner accept the limits of 2 s, 5 s, and 1 s, and the message format? Section 11 of `docs/design/device-access.md` asks about the other limits.
 
 ## 14. Security Considerations
@@ -387,7 +387,7 @@ The threat is a faulty build and not an attacker. Any host on the USB cable can 
 - Faulty firmware can still overwrite the state of the core in RAM or stop the watchdog through P33. A build that hangs only after the count is cleared also never reaches the limit of 3 failed starts. It resets again and again, and the `7D` message works between the resets.
 - The core is written from register facts and copies no code. `fm1`, felucca-bsp, M-Bootloader, and fm1-emu have licences that OD-3 allows. evenkeel is under the AGPL and is studied only.
 
-The remaining risk is a hang before `main`, or a fault in the core itself. M-Bootloader is expected to cover it, with a person who switches the unit off and on with REC held. This is inferred, and on the unit only a working V15 was tried (Section 4.6 of `docs/research/device-safety.md`). If a build erases the boot area, only the recovery dongle helps, so the check of Section 11.3 matters for every build.
+The remaining risk is a hang before `main`, or a fault in the core itself. M-Bootloader is expected to cover it, with a person who switches the unit off and on with REC held. This is inferred, and on the unit only working applications were tried (Sections 4.6 and 4.9 of `docs/research/device-safety.md`). If a build erases the boot area, only the recovery dongle helps, so the check of Section 11.3 matters for every build.
 
 ## 15. Operational Considerations
 
@@ -402,7 +402,7 @@ The two recovery crates have no Cargo features. The glue has one, `recovery-test
 
 ## 16. References
 
-All pages were read on 2026-12-22. The fm1-rust files are at d498a7d, <https://github.com/fm1-rust/fm1-rust>. The felucca-bsp files are at c72d40e, <https://github.com/hugelton/felucca-bsp>. No statement cited here was tested on the unit.
+All pages were read on 2026-12-22. The fm1-rust files are at d498a7d, <https://github.com/fm1-rust/fm1-rust>. The felucca-bsp files are at c72d40e, <https://github.com/hugelton/felucca-bsp>. No source describes the unit itself. Section 4.9 of `docs/research/device-safety.md` holds what this project measured there.
 
 - [BSP-ACCESS] felucca-bsp, `chip/fm1_flash_access.h` and `tests/flash_test.c`.
 - [BSP-AUDIO] fm1-rust, `fm1/src/audio.rs` and `wl82-hal/src/alnk.rs`.

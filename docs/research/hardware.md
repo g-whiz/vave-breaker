@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-23 |
+| Date | 2026-12-24 |
 | Applies to | The M-VAVE FM-1, for the design of the firmware and of the hardware crates |
 
 ## Abstract
@@ -14,7 +14,7 @@ The FM-1 is built on a JieLi AC791N system on chip with two 32-bit cores, 578 KB
 
 This document covers the hardware. `docs/research/device-safety.md` covers flashing and recovery, and `docs/research/feasibility.md` covers what the hardware can carry.
 
-This project has read the flash of one unit (Section 4.2) and timed instructions on it (Section 2.2). Every other figure in this document comes from a source, and "measured" means that the source says it measured. The research was done on 2026-12-22, and Section 2.1 on 2026-12-23. It has two parts. The first read web pages, mostly through a tool that summarizes them. The second read the repositories of the main projects, and its result is used wherever the two disagree.
+This project has read the flash of one unit (Section 4.2), timed instructions on it (Section 2.2), measured the clock of its own firmware (Section 2.3), and read the battery count (Section 8). Every other figure in this document comes from a source, and "measured" means that the source says it measured. The research was done on 2026-12-22, and Section 2.1 on 2026-12-23. It has two parts. The first read web pages, mostly through a tool that summarizes them. The second read the repositories of the main projects, and its result is used wherever the two disagree.
 
 The Evidence column uses these words:
 
@@ -33,7 +33,7 @@ A table without an Evidence column rests on web reading. Section 3.4 of `docs/wr
 | Exact part | Probably AC7911B8 | Section 10 | Inferred | Medium |
 | Cores | 2, pi32v2 instruction set, 32-bit | [DS11] [JLSDK] | Datasheet, Web | High |
 | Clock under the V15 bootloader | 360 MHz | [BSP] `chip/fm1_clock.h` [WIKI-BOOT] | Code | High |
-| Clock under M-Bootloader 3.1, which this unit has | 360 MHz by its source code and specification. No register dump of 3.1 was found. | [MBOOT] Section 3.2 | Code | High |
+| Clock under M-Bootloader 3.1, which this unit has | 360 MHz by its source code and specification. The clock registers on this unit agree (inferred, Section 2.3). | [MBOOT] Section 3.2 | Code | High |
 | Clock under the V16 bootloader | 320 MHz | [WIKI-BOOT] [EVENKEEL] | Code | High |
 | Clock in download mode | 48 MHz, measured by this project (Section 2.2) | [MBOOT] Section 10.4 | Code | High |
 | Rated clock | Up to 320 MHz. The vendor warns of an extreme risk above 396 MHz. | [DS11] [JL-CLOCK] | Datasheet, Web | High |
@@ -222,6 +222,16 @@ These limits apply, besides those of the first version:
 - One core rendered each load alone, from RAM, without a cache and at 48 MHz. The figures are therefore no proof that a load fits at 320 MHz.
 - The kernels are those of commit `a9cd1b7`. Since then, the busy load has got 2 drum hits that replace others, a ring-down has taken the place of the fade of the replaced hits, and the break track plays one slice that replaces another.
 
+### 2.3. Clock of the Firmware on This Unit
+
+This project measured the clock on 2026-12-24, in the session of Section 4.9 of `docs/research/device-safety.md`, which names the unit, the build, and the commits. The firmware measures it at each start by timing 32,768 additions with TIMER4 (Section 3.4 of `docs/design/clock-and-status.md`).
+
+- The result was "the firmware switched the clock to 320 MHz", so the switch from 360 to 320 MHz works on this unit.
+- The clock was 319.9 to 320.2 MHz, if an addition takes one cycle. The records in RAM after two proofs held 2,457 and 2,458 ticks of the 24 MHz crystal, which are 320.1 and 319.9 MHz (calculated). The status answers after restarts gave 319.9 and 320.2 MHz, and the latter means 2,456 ticks (calculated).
+- The firmware switches only if it finds the clock registers as the V15 bootloader leaves them, apart from reserved bits. M-Bootloader 3.1 therefore hands over that state, which means 360 MHz (inferred). The speed before the switch was not measured.
+
+One unit was measured, with the test build.
+
 ## 3. FFT and Other DSP Units
 
 The chip has a fixed-point unit that computes FFTs and vector operations. Community projects have driven it on an FM-1 [EMU-102] [DOCK].
@@ -367,6 +377,8 @@ With no debugger, all feedback comes through USB, the screen, the LEDs, and the 
 
 Firmware reads the battery as a raw ADC count on PB1. fm1-rust samples it about ten times per second and gives no voltage for it ([RUST-BSP] `fm1/src/panel/controls.rs`, code, High). What a count means in volts is open [WIKI-PWR].
 
+On this unit, the count was 620 at the start of the session of Section 4.9 of `docs/research/device-safety.md` and 617 about 65 minutes later (measured by this project on 2026-12-24). The unit charged during some pauses in that time, so the two counts do not show how long the battery lasts.
+
 No source confirms a signal that shows charging:
 
 - fm1-rust reads whether 5 V is present and the flags of the charger inside the chip. It warns that a separate charger on the board may work independently of these flags ([RUST-BSP] `fm1/src/power.rs`, code, High).
@@ -408,7 +420,7 @@ No source confirms a signal that shows charging:
 
 Questions 1 to 9 and 12 need the unit. The first five shape the design.
 
-1. Which clock does M-Bootloader 3.1 set on this unit, and which panel revision does the unit have? Section 2 gives the clock from its specification.
+1. Which panel revision does this unit have? The clock that M-Bootloader 3.1 sets, which was also part of this question, is in Section 2.3.
 2. Does its CPU1 misread shared RAM in a long two-core memory test?
 3. How fast can code stream samples from flash while code also runs from flash?
 4. What do the FFT unit and the hardware EQ cost from Rust, and what does `f32` code cost at 320 MHz from flash, on each core? Section 2.2 answers the last part for CPU0 at 48 MHz in RAM only.
@@ -416,7 +428,7 @@ Questions 1 to 9 and 12 need the unit. The first five shape the design.
 6. Can CPU1 use the FFT unit, and does the unit need aligned buffers?
 7. What is the interrupt latency while both cores and DMA use SRAM?
 8. How loud is the speaker at full scale, and what does the headphone amplifier deliver?
-9. Does the slide switch cut the chip's power?
+9. Does the slide switch cut the chip's power? The RAM lost its records while the unit was off for a few seconds (Section 4.9 of `docs/research/device-safety.md`), which suggests that it does (inferred).
 10. Are the two addresses given for Hortator the same project?
 11. Is a blank `key_mac` normal on an FM-1, or did this unit lose its content (Section 4.2)? Backups of other units would show it.
 12. Which signal shows that the battery is charging (Section 8)? A comparison of the readings with the 5 V of the USB port on and off would show it.

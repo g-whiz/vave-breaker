@@ -75,3 +75,7 @@ mod_module_files = "warn"
 alloc_instead_of_core = "warn"
 std_instead_of_alloc = "warn"
 std_instead_of_core = "warn"
+
+# The tests run all kernels and boot whole images many times.
+[profile.dev.package."*"]
+opt-level = 2

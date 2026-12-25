@@ -352,7 +352,30 @@ fn cost(image: &[u8]) -> Result<String, String> {
         }
     }
     lines.extend(decoders(&costs));
+    lines.extend(store_calls(&costs));
     Ok(lines.join("\n"))
+}
+
+/// Describes what the functions of the project store take in each of its kernels.
+fn store_calls(costs: &ImageCost) -> Vec<String> {
+    let title =
+        "estimated cycles and stack of the project store, with the stack in bytes below the caller";
+    let header = format!(
+        "\n{title}\n{:<26} {:>6} {:>12} {:>12} {:>12} {:>6}",
+        "kernel and function", "calls", "slowest low", "calibrated", "all calls", "stack"
+    );
+    let lines = costs.calls().iter().map(|call| {
+        let [low, _] = call.slowest().cycles();
+        format!(
+            "{:<26} {:>6} {low:>12} {:>12} {:>12} {:>6}",
+            format!("{} {:?}", call.kernel(), call.function()),
+            call.calls(),
+            call.slowest().calibrated_cycles(),
+            call.total().calibrated_cycles(),
+            call.stack()
+        )
+    });
+    [header].into_iter().chain(lines).collect()
 }
 
 /// Describes what a decoder takes for each frame of a median block, in which it does not

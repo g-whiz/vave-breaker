@@ -1,7 +1,7 @@
 //! A state-variable filter, which computes a low-pass, a band-pass, and a
 //! high-pass output of the second order at once.
 
-use core::{f32::consts::PI, mem};
+use core::{f32::consts::PI, mem, ops::Range};
 
 use crate::{
     SAMPLE_RATE, TICK_FRAMES,
@@ -122,30 +122,25 @@ impl Filter {
         self.run(samples.len(), [samples]);
     }
 
-    /// Filters one channel like a band-pass, whatever the output of the filter is. `put`
-    /// gets each frame of `output` with the input and the band-pass, which saves a loop
-    /// of its own.
+    /// Filters `frames` frames of one channel like a band-pass, whatever the output of the
+    /// filter is. `run` gets each range of frames with the band-pass that filters them, which
+    /// saves a loop of its own.
     #[inline]
-    pub(crate) fn process_band_into(
+    pub(crate) fn for_band_groups(
         &mut self,
-        input: &[f32],
-        output: &mut [f32],
-        mut put: impl FnMut(&mut f32, f32, f32),
+        frames: usize,
+        mut run: impl FnMut(Range<usize>, &mut Band),
     ) {
-        let (mut input, mut output) = (input, output);
-        while !input.is_empty() && !output.is_empty() {
-            let wanted = input.len().min(output.len());
-            let (count, values) = self.shape.advance_group(wanted);
-            let (group, later_input) = input.split_at(count);
-            let (target, later_output) = output.split_at_mut(count);
-            let coefficients = Coefficients::new(values);
-            let mut states = self.states[0];
-            for (output, sample) in target.iter_mut().zip(group) {
-                let [_, band] = coefficients.step(*sample, &mut states);
-                put(output, *sample, band);
-            }
-            self.states[0] = states;
-            (input, output) = (later_input, later_output);
+        let mut done = 0;
+        while done < frames {
+            let (count, shape) = self.shape.advance_group(frames - done);
+            let mut band = Band {
+                coefficients: Coefficients::new(shape),
+                states: self.states[0],
+            };
+            run(done..done + count, &mut band);
+            self.states[0] = band.states;
+            done += count;
         }
     }
 
@@ -250,6 +245,20 @@ impl OutputFade {
             self.points += 1;
         }
         self.old_share.moving_frames(limit)
+    }
+}
+
+/// A band-pass whose cutoff and resonance rest.
+pub(crate) struct Band {
+    coefficients: Coefficients,
+    states: [f32; 2],
+}
+
+impl Band {
+    #[inline]
+    pub(crate) fn advance(&mut self, sample: f32) -> f32 {
+        let [_, band] = self.coefficients.step(sample, &mut self.states);
+        band
     }
 }
 

@@ -1,10 +1,18 @@
 //! Bass drums, toms, and congas: a sine whose pitch falls, with a click.
 
+use core::mem;
+
 use super::{
-    Amount, Drive, END, Fall, FallTime, Hold, Line, PER_FRAME, Segment, Shift, Sweep, WORD, bend,
-    cut_off, factor, limited_increment, segment_factor, shifted, smoothing, sweep_distance,
+    Amount, Changes, Drive, END, Fall, FallTime, Hold, Line, PER_FRAME, Segment, Shift, Sweep,
+    WORD, bend, cut_off, factor, limited_increment, ratio, segment_factor, shifted, smoothing,
+    sweep_rise,
 };
-use crate::{Frequency, TICK_FRAMES, noise::Random, sine};
+use crate::{
+    Frequency, TICK_FRAMES,
+    noise::Random,
+    sine,
+    unrolled::{each, each_in_pairs},
+};
 
 /// The machine and the sound that the constants of a [`Kick`] belong to.
 #[non_exhaustive]
@@ -49,6 +57,12 @@ pub struct Settings {
     /// The decay of the noise in the click.
     pub click_decay: FallTime,
 }
+
+const SWEEP: u8 = 1 << 0;
+const SWEEP_TIME: u8 = 1 << 1;
+const DECAY: u8 = 1 << 2;
+const CLICK_DECAY: u8 = 1 << 3;
+const CLICK_TONE: u8 = 1 << 4;
 
 /// What the settings leave out, because it is the same for all sounds of a circuit.
 #[derive(Clone, Copy, Debug)]
@@ -102,7 +116,7 @@ impl Kind {
 /// compute.
 #[derive(Clone, Copy, Debug)]
 struct Rates {
-    /// The highest distance to the end of the sweep, in hertz.
+    /// The highest distance to the end of the sweep, as a multiple of the frequency.
     sweep: f32,
     /// The factors per segment of the fast and the slow part of the sweep.
     sweeps: [f32; 2],
@@ -114,16 +128,43 @@ struct Rates {
 
 impl Rates {
     fn new(constants: &Constants, settings: &Settings) -> Self {
-        let time = settings.sweep_time.seconds();
         Self {
-            sweep: sweep_distance(settings.frequency.hertz(), settings.sweep),
-            sweeps: [time, 4.0 * time].map(segment_factor),
+            sweep: sweep_rise(settings.sweep),
+            sweeps: sweep_factors(settings.sweep_time),
             fall: segment_factor(settings.decay.seconds()),
             noise_fall: segment_factor(settings.click_decay.seconds()),
-            smoothing: [constants.pulse[2], constants.noise[1]]
-                .map(|hertz| smoothing(shifted(hertz, settings.click_tone).hertz())),
+            smoothing: click_smoothing(constants, settings.click_tone),
         }
     }
+
+    /// Moves to new settings, and computes only what has changed.
+    fn follow(&mut self, changes: Changes, constants: &Constants, settings: &Settings) {
+        if changes.contains(SWEEP) {
+            self.sweep = sweep_rise(settings.sweep);
+        }
+        if changes.contains(SWEEP_TIME) {
+            self.sweeps = sweep_factors(settings.sweep_time);
+        }
+        if changes.contains(DECAY) {
+            self.fall = segment_factor(settings.decay.seconds());
+        }
+        if changes.contains(CLICK_DECAY) {
+            self.noise_fall = segment_factor(settings.click_decay.seconds());
+        }
+        if changes.contains(CLICK_TONE) {
+            self.smoothing = click_smoothing(constants, settings.click_tone);
+        }
+    }
+}
+
+fn sweep_factors(time: FallTime) -> [f32; 2] {
+    let time = time.seconds();
+    [time, 4.0 * time].map(segment_factor)
+}
+
+fn click_smoothing(constants: &Constants, tone: Shift) -> [f32; 2] {
+    let ratio = ratio(tone.semitones());
+    [constants.pulse[2], constants.noise[1]].map(|hertz| smoothing(shifted(hertz, ratio).hertz()))
 }
 
 /// One hit of a bass drum, a tom, or a conga.
@@ -165,8 +206,7 @@ impl Rates {
 pub struct Kick {
     constants: &'static Constants,
     settings: Settings,
-    /// Whether `rates` still belong to earlier settings.
-    has_changed: bool,
+    changes: Changes,
     rates: Rates,
     segment: Segment,
     phase: u32,
@@ -196,6 +236,7 @@ impl Kick {
     ///
     /// `seed` selects the noise of the click. The function is safe to call in the audio
     /// path.
+    #[inline]
     #[must_use]
     pub fn new(kind: Kind, seed: u32, settings: Settings) -> Self {
         let constants = kind.constants();
@@ -203,14 +244,15 @@ impl Kick {
         let drive = Drive::new(settings.drive);
         let [before, after] = drive.gains;
         let [pulse, noise] = click_levels(constants, &settings);
+        let rates = Rates::new(constants, &settings);
         Self {
             constants,
             settings,
-            has_changed: false,
-            rates: Rates::new(constants, &settings),
+            changes: Changes::NONE,
+            rates,
             segment: Segment::NEW,
             phase: constants.phase,
-            increment: limited_increment(hertz + sweep_distance(hertz, settings.sweep)),
+            increment: limited_increment(hertz + hertz * rates.sweep),
             increment_step: 0,
             sweeps: [1.0 - constants.slow, constants.slow],
             held: settings.hold.seconds(),
@@ -234,8 +276,14 @@ impl Kick {
     ///
     /// A new [`hold`](Settings::hold) has no effect on a hit that has started. The
     /// function is safe to call in the audio path.
+    #[inline]
     pub fn set(&mut self, settings: Settings) {
-        self.has_changed |= settings != self.settings;
+        let old = &self.settings;
+        self.changes.0 |= Changes::of(SWEEP, settings.sweep != old.sweep)
+            | Changes::of(SWEEP_TIME, settings.sweep_time != old.sweep_time)
+            | Changes::of(DECAY, settings.decay != old.decay)
+            | Changes::of(CLICK_DECAY, settings.click_decay != old.click_decay)
+            | Changes::of(CLICK_TONE, settings.click_tone != old.click_tone);
         self.settings = settings;
     }
 
@@ -283,15 +331,14 @@ impl Kick {
     }
 
     fn start_segment(&mut self) {
-        if self.has_changed {
-            self.has_changed = false;
-            self.rates = Rates::new(self.constants, &self.settings);
-        }
-        let (settings, rates) = (&self.settings, &self.rates);
+        let (settings, rates) = (&self.settings, &mut self.rates);
+        let changes = mem::replace(&mut self.changes, Changes::NONE);
+        rates.follow(changes, self.constants, settings);
         self.sweeps[0] *= rates.sweeps[0];
         self.sweeps[1] *= rates.sweeps[1];
         let left = self.sweeps[0] + self.sweeps[1];
-        let target = limited_increment(settings.frequency.hertz() + left * rates.sweep);
+        let end = settings.frequency.hertz();
+        let target = limited_increment(end + left * (end * rates.sweep));
         self.increment_step =
             target.wrapping_sub(self.increment).cast_signed() / i32::from(TICK_FRAMES);
 
@@ -318,14 +365,18 @@ impl Kick {
             || lows.iter().any(|low| low.abs() > END);
     }
 
+    /// Each of the first two loops holds all its values in registers, which one loop for both
+    /// could not.
     fn render_sine(&mut self, output: &mut [f32]) {
         let [mut before, mut after] = self.levels;
         let (mut phase, mut increment) = (self.phase, self.increment);
-        for output in &mut *output {
-            *output = after.advance() * bend(before.advance() * sine(phase));
+        let step = self.increment_step;
+        each_in_pairs(output, |output| {
+            *output = before.advance() * sine(phase);
             phase = phase.wrapping_add(increment);
-            increment = increment.wrapping_add_signed(self.increment_step);
-        }
+            increment = increment.wrapping_add_signed(step);
+        });
+        each(output, |output| *output = after.advance() * bend(*output));
         (self.phase, self.increment) = (phase, increment);
         self.levels = [before, after];
         if self.risen < 1.0 {
@@ -337,20 +388,29 @@ impl Kick {
     }
 
     fn add_click(&mut self, output: &mut [f32]) {
-        let [pulse_smoothing, noise_smoothing] = self.rates.smoothing;
-        let (mut pulse_level, mut noise_level) = (self.pulse_level, self.noise_level);
-        let (mut fall, mut low, [mut first, mut second]) =
-            (self.pulse_fall, self.pulse_low, self.noise_lows);
-        let mut random = self.random;
-        for output in output {
-            low += pulse_smoothing * (pulse_level.advance() * fall - low);
-            fall *= self.pulse_factor;
-            first += noise_smoothing * (noise_level.advance() * random.advance() - first);
-            second += noise_smoothing * (first - second);
-            *output += low + second;
+        let [smoothing, noise_smoothing] = self.rates.smoothing;
+        let (factor, mut level) = (self.pulse_factor, self.pulse_level);
+        let (mut fall, mut low, mut random) = (self.pulse_fall, self.pulse_low, self.random);
+        let mut pulse = || {
+            low += smoothing * (level.advance() * fall - low);
+            fall *= factor;
+            low
+        };
+        let (mut noise_level, [mut first, mut second]) = (self.noise_level, self.noise_lows);
+        if noise_level.is_silent() && first == 0.0 && second == 0.0 {
+            each(output, |output| {
+                random.skip();
+                *output += pulse();
+            });
+        } else {
+            each(output, |output| {
+                first += noise_smoothing * (noise_level.advance() * random.advance() - first);
+                second += noise_smoothing * (first - second);
+                *output += pulse() + second;
+            });
+            (self.noise_level, self.noise_lows) = (noise_level, [first, second]);
         }
-        (self.pulse_level, self.noise_level) = (pulse_level, noise_level);
-        (self.pulse_fall, self.pulse_low, self.noise_lows) = (fall, low, [first, second]);
+        (self.pulse_level, self.pulse_fall, self.pulse_low) = (level, fall, low);
         self.random = random;
     }
 }

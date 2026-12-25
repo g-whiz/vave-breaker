@@ -125,6 +125,8 @@ Three rows are weaker than the requirement for now. A test build is silent and t
 
 The age limit of 10 minutes is a choice of this project.
 
+The row "One unit" includes a wait. If `lsusb` shows exactly one unit, `flash-unit` waits up to about 15 s until M-Flasher lists it, and only then counts. M-Flasher finds a unit through a device that Linux makes about 1 s after the unit appears on USB (Section 4.9 of `docs/research/device-safety.md`). Two units refuse at once. The check directly before the write does not wait, because a unit that vanished after the plan may have started again.
+
 The unit charges between sessions with the 5 V of the USB ports on, and that always logs undervoltage on this Raspberry Pi 2 (measured by this project on 2026-12-22). `flash-unit` therefore switches the 5 V off itself, waits 15 s, and counts undervoltage events only after that (step 1 of Section 8.2).
 
 The kernel log of that computer reports the start of an event as `Undervoltage detected!` and its end as `Voltage normalised`. The account that runs `flash-unit` reads this log without `sudo`.
@@ -170,7 +172,7 @@ These programs of the gate are on no hash, so a change to one of them needs no n
 - `check-clock-code`, `device-package`, and `check-package`.
 - What runs on the Raspberry Pi 2, and `flash-confirm`, `flash-attest`, and `flash-forget-failure`.
 
-`build-record`, `expand-crate`, `check-build-record`, `check-crates`, `device-build`, `recovery-hashes`, and `recovery-build-inputs` are on the dependency list themselves. A change to one of them after a bootstrap session makes a new session necessary. Changes of these programs that are known to be needed therefore have to be on `main` before the first session.
+`build-record`, `expand-crate`, `check-build-record`, `check-crates`, `device-build`, `recovery-hashes`, and `recovery-build-inputs` are on the dependency list themselves. A change to one of them after a bootstrap session makes a new session necessary. Changes of these programs that are known to be needed therefore have to be on `main` before a session.
 
 ## 6. Files Outside the Repository
 
@@ -202,7 +204,7 @@ The gate accepts the first part alone or both parts. It refuses an incomplete pa
 The owner writes the file by running `just flash-attest`, which collects every value that a program can supply:
 
 - The SHA-256 of the backups comes from the Raspberry Pi 2, which compares the two files first.
-- The flash chip and the version of M-Bootloader come from the output of `m-flasher info`, so nobody types them. If one unit is in download mode, the recipe switches the 5 V off, runs that command, and stores its output in `host_directory`. Otherwise it uses the stored output, and it refuses if there is none.
+- The flash chip and the version of M-Bootloader come from the output of `m-flasher info`, so nobody types them. If one unit is in download mode, the recipe waits until M-Flasher lists it (Section 5), switches the 5 V off, runs that command, and stores its output in `host_directory`. Otherwise it uses the stored output, and it refuses if there is none.
 - The owner types the date `rec_at_power_on`. If the current attestation names the same chip and the same M-Bootloader, its date is used.
 - The two hashes, the features, and the five dates of the second part come from the proofs of Section 7.2. The recipe refuses if a proof is missing, if a function has failed with these hashes, or if the proofs differ in their commit or their hashes. It also needs a clean worktree, builds the current commit, and refuses with `the current commit has another recovery core than the bootstrap session` if the hashes differ.
 
@@ -244,12 +246,13 @@ The script discards what was typed before a question appears. No option or envir
 | `rec` | A person switches the unit off, holds REC, and switches it on, once the count is 0 | The unit leaves USB within 240 s and is in download mode within 60 s after it left. The boot record is lost, or it is unchanged, with the same reason as before and the count 0. |
 
 - The limits are choices of this project. The 240 s for `rec` are below the 300 s after which the keep-alive timer would also lead to download mode, and the program sends a keep-alive message at the start.
+- The limits are those of `vave-unit` and end when the unit appears on USB. The wait for M-Flasher (Section 5) comes after them and does not extend them. If the script then cannot read the records, it tries once more after 1 s.
 - The steps `watchdog`, `failed-starts`, and `rec` first send keep-alive messages until the count is 0, which takes up to 30 s after a start. A test build clears the count only when 30 s have passed and it has answered such a message (Section 6 of `docs/design/recovery-core.md`). The first answer can therefore show a count that changes right after it, and a comparison with that count would be wrong.
 - REC at power-on reaches download mode through M-Bootloader, which starts no code of this project. The boot record then stays as it was, or the RAM loses it while the unit is off. Any other change of the record in the step `rec` comes from a start of the firmware or from the core, so it is no proof. Four quick starts without REC also lead to download mode, but through the core, which stores reason 2.
 - If the record already holds reason 2, 4, 5, or 6 before the step `rec`, an unchanged record could not show whether the core stored that reason again. `vave-unit` then refuses before the action, and `usb-recovery` or `keep-alive` has to come first. Reasons 1 and 3 need a message or 300 s, so starts without REC cannot give them. In the order of the steps below, the reason is 3.
 - The core still answers while the main loop is stopped. An answer therefore counts as one of a new start only after the unit has left USB, or after its uptime has gone back.
 - The count of 1 after the reset shows that the RAM kept the record. The core enters download mode at once if a watchdog reset leaves no valid record.
-- The output of the watchdog step holds both reset causes and the count, before and after the reset. This is the first measurement of a watchdog reset on the unit.
+- The output of the watchdog step holds both reset causes and the count, before and after the reset. Section 4.9 of `docs/research/device-safety.md` holds the first measurements.
 - `watchdog` comes first, and the other names refuse without its proof.
 - Every name refuses unless the last write was a verified write of a bootstrap session. Any later write ends this as soon as it starts, and a new bootstrap session deletes the proofs of the one before.
 - The recipe switches the 5 V off, ends the `tmux` session that sends keep-alive messages, and refuses while a write is incomplete. It also refuses while `just unit keep-alive` runs elsewhere. If the connection of that command has ended, its program ends by itself within 60 s.
@@ -260,7 +263,7 @@ The script discards what was typed before a question appears. No option or envir
 
 If there is no proof, the recipe distinguishes three cases:
 
-- The function failed. The unit did not reset, did not reach download mode in time, or reported a wrong cause or count. This includes a count that does not return to 0 within 60 s before the trigger of `watchdog`, `failed-starts`, or `rec`, because the core has to clear it after a completed exchange. The watchdog step also fails if it ends in download mode. The message is `NAME is not proven` with the reason, and the session ends.
+- The function failed. The unit did not reset, did not reach download mode in time, or reported a wrong cause or count. This includes a count that does not return to 0 within 60 s before the trigger of `watchdog`, `failed-starts`, or `rec`, because the core has to clear it after a completed exchange. The watchdog step also fails if it ends in download mode. A unit in download mode that M-Flasher does not list within the wait of Section 5, or a second unit, counts as a failure too. The message is `NAME is not proven` with the reason, and the session ends.
 - The check could not be made, because nothing had triggered the function yet. Examples are a unit that was not found, a unit that disappeared before the trigger, a program that did not start, a boot record that could not show whether REC works, and a person who did not switch the unit off. The message is `the check of NAME could not be made, so nothing is stored, and it can be repeated`. If the unit is in download mode, `just unit-restart` comes first.
 - REC was not held. In the step `rec` the unit left USB and started its firmware normally, which means that it stayed on USB for 5 s, or until the 60 s were over. It also counts as such a start if the unit reached download mode but the count in the boot record is not 0. The message is `the unit started normally, so REC was not held`, with the number of the attempt and the attempts that are left. The recipe tells the person to repeat the step, and to keep REC held for about 3 s after switching the unit on. Such a start is counted but not stored as a failure, because it cannot give a false proof, and `flash-attest` refuses without the proof. The third such start in a session counts as a failed function.
 
@@ -295,7 +298,7 @@ The session has these steps. The owner does steps 1 to 4, 9, and 10, and an agen
 8. Run `just unit-prove keep-alive`, which takes 5 minutes. Wait for `keep-alive is proven` and then `the unit answers`.
 9. Run `just unit-prove rec`, or let the agent start it.
    1. Wait for the line that starts with `action`. Then switch the unit off within 240 s.
-   2. Within 60 s after that, hold REC, switch the unit on, and keep REC held for about 3 s.
+   2. Within 60 s after that, hold REC, switch the unit on, and keep REC held for about 3 s. Then release REC. The script soon restarts the unit, and a unit that starts while REC is still held enters download mode again.
    3. Wait for `rec is proven` and then `the unit answers`.
 10. Run `just flash-attest` again in a plain terminal window, and answer its questions in this order. It ends with a line that starts with `flash-attest: wrote`.
     1. Type `yes` when it asks about the second part.
@@ -310,7 +313,8 @@ If a step does not end as described, its message says what to do next:
 | 3 and 4 | Starts with `failed:` or `unknown:` | Leave the unit switched on and connected, and do not restart it. Follow the lines that the recipe prints (Section 8.3). |
 | 5 to 9 | `the check of NAME could not be made` | Nothing is stored, and the proofs of the earlier steps stay. If the message names `just unit-restart`, run it first. If it asks for another proof before `rec`, repeat that step. Then repeat the step that ended. |
 | 5 to 9 | `NAME is not proven` | The session ends. Do no further step, except the ones that the message names for a unit that did not come back in step 9. |
-| 5 to 9 | `NAME is proven, but` | The proof is stored, but the unit did not start again. Do no further step, and leave the unit as it is until the cause is known. |
+| 9 | `rec is proven, but the firmware did not start and the unit is in download mode` | The proof is stored. If REC was still held when the script restarted the unit, release it and run `just unit-restart`. After `the unit answers`, go on with step 10. If REC was not held, or if the restart fails, follow the next row. |
+| 5 to 9 | `NAME is proven, but`, in any other case | The proof is stored, but the unit did not start again. Do no further step, and leave the unit as it is until the cause is known. |
 | 5 to 9 | `the connection ended` | The check goes on alone on the Raspberry Pi 2, and its result counts. Repeat the same command in a few minutes. Until the check has ended, the command refuses with `another session uses the unit`. |
 | 9 | `the unit started normally, so REC was not held` | Repeat step 9, and hold REC before you switch the unit on. The third such start ends the session. |
 
@@ -335,11 +339,11 @@ The polling ends after 20 minutes, which is far longer than a write takes (a cho
 `flash-unit` holds a lock, so that only one session uses the unit, and it refuses if the write marker exists. M-Flasher inherits the lock, so the lock holds while M-Flasher runs, even if the script dies. Its steps are:
 
 1. Check the terminal, `tmux`, and the hashes of the package, of M-Flasher, and of both backups. Switch the 5 V of the USB ports off with `uhubctl`, check that it is off, and wait 15 s. The count of undervoltage events starts at the last line that the kernel log holds at the end of the wait. From then on, any undervoltage event in the kernel log refuses, and so does any of bits 0 to 3 that is set in the value from `vcgencmd get_throttled`. A log that no longer reaches back to that line refuses too.
-2. Check the battery count or the owner's answer. If the unit is already in download mode, the last stored count applies, and the script reads and stores the records first (Section 10). If they cannot be read, it says so and goes on. If the unit is not in download mode, `vave-unit` asks for the count. In both modes, the script then ends the `tmux` session `vave-keep-alive`, and it takes the lock of the keep-alive program or refuses, so that no message for the old build reaches the new one. Only then does `vave-unit` send the `7D` message. The unit has 20 s to arrive in download mode (a choice of this project).
-3. Count the units in download mode.
+2. Check the battery count or the owner's answer. If the unit is already in download mode, the last stored count applies, and the script waits until M-Flasher lists the unit (Section 5) and then reads and stores the records (Section 10). If they cannot be read, it says so and goes on. If the unit is not in download mode, `vave-unit` asks for the count. In both modes, the script then ends the `tmux` session `vave-keep-alive`, and it takes the lock of the keep-alive program or refuses, so that no message for the old build reaches the new one. Only then does `vave-unit` send the `7D` message. The unit has 20 s to appear on USB in download mode (a choice of this project).
+3. Wait until M-Flasher lists the unit (Section 5), in addition to the 20 s. Then count the units in download mode.
 4. Run `m-flasher firmware PACKAGE` without `--yes`, with standard input from `/dev/null` and the output in a file. M-Flasher prints its plan, reads no `yes`, and writes nothing [MF-CLI].
 5. Check the output. The plan itself does not name the flash chip. The chip is in the earlier lines `Flash chip ...` and `flash`, and M-Bootloader is in the line `bootloader`, and all three must equal the attested values. The title names the identity of the requested build, its range is the one from the development computer, every listed sector lies in it, and it lists no resource. The script holds a list of the lines that M-Flasher 0.13.0 prints before the plan and in it, and any other line refuses, also in the error output. The only accepted warning says that the installed firmware keeps its data in other places, which can appear over V15.
-6. Check the hashes, the 5 V, the undervoltage conditions of step 1, and the number of units again, look for the mark of Section 8.1, and create the write marker with the SHA-256 of the package.
+6. Check the hashes, the 5 V, the undervoltage conditions of step 1, and the number of units again, this time without the wait. Look for the mark of Section 8.1, and create the write marker with the SHA-256 of the package.
 7. Run the same command with `--yes` on the terminal of `tmux`. `tmux pipe-pane` copies the text to a file, so the output of M-Flasher itself is neither piped nor redirected. If the last line has not reached the file after 5 s, the write counts as not verified, and the message says so.
 
 ### 8.3. Success and Failure
@@ -354,9 +358,9 @@ The script leaves the 5 V off and says so. `just unit-power on` switches it on a
 
 The exit status of `restart` does not show that the build runs. M-Flasher recognizes a unit by names such as `FM-1` [MF-MIDI], and this firmware is called `vave-breaker`. `m-flasher info` therefore prints `firmware unknown` for it, which is no failure, and `m-flasher restart` waits 60 s and then exits with 0 [MF-CLI].
 
-`vave-unit wait` runs beside `m-flasher restart` and decides. If the unit answers the status request, it has returned. If it is in download mode, the build has failed, and the script reads the records. If neither happens within 60 s, the script stops and says that the owner has to be told.
+`vave-unit wait` runs beside `m-flasher restart` and decides. If the unit answers the status request, it has returned. If it is in download mode, the build has failed, unless REC was held at the restart. The script then waits until M-Flasher lists the unit (Section 5) and reads the records. If neither happens within 60 s, the script stops and says that the owner has to be told.
 
-`just unit-restart` does the same without a write, for a unit in download mode. It switches the 5 V off, prints the records first, and refuses while the marker exists. If the unit runs a build of this project, it changes nothing and says `The unit is already running`. If other firmware such as V15 starts, the recipe fails once a write has begun from the Raspberry Pi 2, because a build of this project is then expected. Before the first write it succeeds and names the other firmware.
+`just unit-restart` does the same without a write, for a unit in download mode. It switches the 5 V off, waits until M-Flasher lists the unit (Section 5), prints the records before the restart, and refuses while the marker exists. If the unit runs a build of this project, it changes nothing and says `The unit is already running`. If other firmware such as V15 starts, the recipe fails once a write has begun from the Raspberry Pi 2, because a build of this project is then expected. Before the first write it succeeds and names the other firmware.
 
 Two cases of `unit-restart` are open:
 
@@ -492,7 +496,7 @@ Host tests of `vave-unit` use a simulated unit and clock. For `prove`, a second 
 
 In a separate trial on 2026-12-23, the code of M-Flasher 0.13.0 installed a package of this project in a simulated flash, over V15 and over an earlier build. It printed the texts that the plan check expects, and it wrote only the listed sectors.
 
-These tests cannot show that the unit itself accepts the package. The first plan on the unit shows part of that without a write.
+These tests cannot show that the unit itself accepts a package. The first bootstrap session showed it for one of 20 KiB (Section 4.9 of `docs/research/device-safety.md`).
 
 ## 12. Open Questions
 
@@ -516,7 +520,7 @@ A write leaves the 5 V off, so the unit does not charge until someone switches i
 
 ## 15. References
 
-All sources were read as code or documentation on 2026-12-22. This project has not run the package command of M-Flasher on the unit.
+All sources were read as code or documentation on 2026-12-22, unless an entry says otherwise.
 
 - [CLI-FWSC], [CLI-HUB], [CLI-RUN] fm1-rust at d498a7d, `fm1-cli/src/package/fwsc.rs`, `fm1-cli/src/package/hub.rs`, and `fm1-cli/src/package.rs`, <https://github.com/fm1-rust/fm1-rust>.
 - [EMU-FWSC] fm1-emu at c782d1e, `crates/fm1-soc/src/fwsc.rs`, <https://github.com/joakimeriksson/fm1-emu>.

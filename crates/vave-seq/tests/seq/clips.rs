@@ -245,6 +245,31 @@ fn shared_notes_of_two_triads_on_a_step_start_once() {
     assert_eq!(stage.sounding_count(), 0);
 }
 
+/// A save sorts the notes, so a loaded song has them in another order.
+#[test]
+fn the_order_in_which_notes_were_added_changes_nothing() {
+    let notes = [67, 60, 72, 64].map(|number| note(0, 1, number));
+    let degree = Pitch::Degree(Degree::new(4).unwrap());
+    let degree = Note::new(notes[0].step(), NoteLength::new(100).unwrap(), degree);
+    let play = |notes: &[Note]| {
+        let mut stage = Stage::new();
+        stage.sequencer.command(Command::Mode(Key::C, Mode::Major));
+        stage.add_notes(0, 0, notes.iter().copied());
+        stage.play(1);
+        let [played, ..] = stage.block();
+        played
+    };
+    let [first, second, third, fourth] = notes;
+    let expected = play(&[second, fourth, first, third, degree]);
+    assert_eq!(expected.numbers(), [60, 64, 72, 67]);
+    for notes in [
+        [degree, first, second, third, fourth],
+        [third, degree, fourth, second, first],
+    ] {
+        assert_eq!(play(&notes), expected);
+    }
+}
+
 #[test]
 fn more_notes_than_a_block_can_start_are_refused_and_steal_none() {
     let mut stage = Stage::new();

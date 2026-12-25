@@ -6,8 +6,8 @@ use crate::{
     counts::{BODY_BYTES, BODY_START, PAGE_BYTES, PLACES, SECTOR_BYTES},
     crc::Crc,
     header::Header,
-    read::{self, Check, Source},
-    write,
+    read::{self, Check, Reading, Source},
+    write::{self, Cursor},
 };
 
 /// How far a [`Save`] or a [`Delete`] has come.
@@ -28,14 +28,18 @@ pub enum Progress {
 /// The project cannot change until the save ends:
 ///
 /// ```compile_fail,E0502
-/// use vave_project::{Project, ProjectFlash, ProjectName, ProjectSlot, SaveError, Store};
+/// use vave_mod::Patch;
+/// use vave_project::{
+///     Catalogue, Project, ProjectFlash, ProjectName, ProjectSlot, SaveError, Store,
+/// };
 ///
 /// fn save(
 ///     store: &mut Store<impl ProjectFlash>,
 ///     slot: ProjectSlot,
+///     (catalogue, scratch): (&Catalogue, &mut Patch),
 ///     project: &mut Project,
 /// ) -> Result<(), SaveError> {
-///     let save = store.save(slot, None, project)?;
+///     let save = store.save(slot, None, project, catalogue, scratch)?;
 ///     project.set_name(ProjectName::EMPTY);
 ///     drop(save);
 ///     Ok(())
@@ -43,7 +47,11 @@ pub enum Progress {
 /// ```
 #[derive(Debug)]
 #[must_use = "a save writes only in its steps"]
-pub struct Save<'a, F>(Writer<'a, F>);
+pub struct Save<'a, F> {
+    writer: Writer<'a, F>,
+    catalogue: &'a Catalogue,
+    scratch: &'a mut Patch,
+}
 
 /// A deletion that goes on with each [`step`](Self::step).
 #[derive(Debug)]
@@ -54,6 +62,10 @@ pub struct Delete<'a, F>(Writer<'a, F>);
 #[expect(
     clippy::exhaustive_enums,
     reason = "a caller has to handle both, and nothing else can follow"
+)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "the crate allocates nothing, and the value goes straight into a match"
 )]
 #[derive(Debug)]
 #[must_use = "a save writes only in its steps"]
@@ -70,7 +82,8 @@ impl<F: ProjectFlash> Store<F> {
     /// Returns [`SaveStart::AlreadySaved`] when the last write of this store saved the
     /// same project in the slot, and the flash still holds it. `replace` is a damaged
     /// copy that the save may overwrite, after the user has agreed to the question of
-    /// [`SaveError::DamagedCopy`].
+    /// [`SaveError::DamagedCopy`]. The save refuses what a load with `catalogue` would
+    /// refuse. `scratch` holds nothing of use afterwards.
     ///
     /// Playback has to be stopped until the save ends, because an erase holds up
     /// the audio.
@@ -78,29 +91,36 @@ impl<F: ProjectFlash> Store<F> {
     /// # Errors
     ///
     /// Returns [`SaveError::TooLarge`] when the project does not fit in a flash
-    /// place. The first step of the save refuses a project that would not load, before
+    /// place. The first steps of the save refuse a project that would not load, before
     /// anything is written.
     pub fn save<'a>(
         &'a mut self,
         slot: ProjectSlot,
         replace: Option<DamagedCopy>,
         project: &'a Project,
+        catalogue: &'a Catalogue,
+        scratch: &'a mut Patch,
     ) -> Result<SaveStart<'a, F>, SaveError> {
         self.rescan();
-        let (length, crc) = write::measure(project);
-        let length = u16::try_from(length).ok();
+        let length = u16::try_from(write::length(project)).ok();
         let length = length.filter(|length| usize::from(*length) <= BODY_BYTES);
         let length = length.ok_or(SaveError::TooLarge)?;
         if self.holds(slot, Some(project)) {
             return Ok(SaveStart::AlreadySaved);
         }
-        Ok(SaveStart::Writing(Save(Writer {
-            store: self,
-            replace,
-            header: Header::new(slot, 0, (length, crc), project.name()),
-            project: Some(project),
-            stage: Stage::Check,
-        })))
+        Ok(SaveStart::Writing(Save {
+            writer: Writer {
+                store: self,
+                replace,
+                header: Header::new(slot, 0, (length, 0), project.name()),
+                project: Some(project),
+                stage: Stage::Check,
+                encoding: Encoding::START,
+                reading: Reading::new(length.into()),
+            },
+            catalogue,
+            scratch,
+        }))
     }
 
     /// Prepares the deletion of the project in a slot, and writes nothing.
@@ -125,16 +145,16 @@ impl<F: ProjectFlash> Store<F> {
             header: Header::new(slot, 0, (0, Crc::of(&[])), &ProjectName::EMPTY),
             project: None,
             stage: Stage::Clean(Cleaning::START),
+            encoding: Encoding::START,
+            reading: Reading::new(0),
         }))
     }
 }
 
 impl<F: ProjectFlash> Save<'_, F> {
-    /// Checks the project or what was written, erases a sector, or programs a page. The
-    /// erase of the first sector of a place programs a page as well, so it is the longest
-    /// write.
-    ///
-    /// `scratch` holds nothing of use afterwards.
+    /// Checks a part of the project or of what was written, erases a sector, or programs a
+    /// page. The erase of the first sector of a place programs a page as well, so it is the
+    /// longest write.
     ///
     /// After the save has ended, the function returns the same result again and
     /// writes nothing.
@@ -142,15 +162,11 @@ impl<F: ProjectFlash> Save<'_, F> {
     /// # Errors
     ///
     /// Returns a [`SaveError`], with which the save has ended.
-    pub fn step(
-        &mut self,
-        catalogue: &Catalogue,
-        scratch: &mut Patch,
-    ) -> Result<Progress, SaveError> {
-        let check = &mut |source: &Source<'_>, length| {
-            read::read_from(source, length, catalogue, &mut Check(scratch))
+    pub fn step(&mut self) -> Result<Progress, SaveError> {
+        let check = &mut |reading: &mut Reading, source: &mut Source<'_>| {
+            reading.go_on(source, self.catalogue, &mut Check(self.scratch), STEP_BYTES)
         };
-        self.0.step(check).map_err(|stop| match stop {
+        self.writer.step(check).map_err(|stop| match stop {
             Stop::Flash => SaveError::Flash,
             Stop::Verify => SaveError::Verify,
             Stop::NoGoodPlace | Stop::NotErased => SaveError::NoGoodPlace,
@@ -172,7 +188,7 @@ impl<F: ProjectFlash> Delete<'_, F> {
     ///
     /// Returns a [`DeleteError`], with which the deletion has ended.
     pub fn step(&mut self) -> Result<Progress, DeleteError> {
-        match self.0.step(&mut |_, _| Ok(())) {
+        match self.0.step(&mut |_, _| Ok(true)) {
             Ok(progress) => Ok(progress),
             Err(Stop::NoGoodPlace | Stop::SequenceExhausted) => {
                 self.0.start_erasing();
@@ -186,8 +202,40 @@ impl<F: ProjectFlash> Delete<'_, F> {
     }
 }
 
-/// Checks a body with this number of bytes.
-type CheckBody<'a> = dyn FnMut(&Source<'_>, usize) -> Result<(), LoadError> + 'a;
+/// The number of bytes of a body that a step checks at least.
+const STEP_BYTES: usize = PAGE_BYTES;
+
+/// Checks more of a body, and returns whether all of it is checked.
+type CheckBody<'a> = dyn FnMut(&mut Reading, &mut Source<'_>) -> Result<bool, LoadError> + 'a;
+
+/// The bytes of the project that is saved.
+#[derive(Clone, Copy, Debug)]
+struct Encoding {
+    cursor: Cursor,
+    crc: Crc,
+    /// The number of bytes that `crc` covers.
+    covered: usize,
+}
+
+impl Encoding {
+    const START: Self = Self {
+        cursor: Cursor::START,
+        crc: Crc::START,
+        covered: 0,
+    };
+
+    /// Copies a part of a body with `length` bytes. The parts together cover the body
+    /// without a gap, and can overlap.
+    fn read(&mut self, project: &Project, length: usize, (start, part): (usize, &mut [u8])) {
+        write::write_part(project, &mut self.cursor, start, part);
+        let end = length.min(start + part.len());
+        let fresh = self.covered.saturating_sub(start)..end.saturating_sub(start);
+        if let Some(fresh) = part.get(fresh) {
+            self.crc.add(fresh);
+            self.covered = end;
+        }
+    }
+}
 
 /// Why a write ends early.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,6 +318,9 @@ struct Writer<'a, F> {
     header: Header,
     project: Option<&'a Project>,
     stage: Stage,
+    encoding: Encoding,
+    /// How far the check has come that goes on.
+    reading: Reading,
 }
 
 impl<F: ProjectFlash> Writer<'_, F> {
@@ -301,10 +352,14 @@ impl<F: ProjectFlash> Writer<'_, F> {
         match self.stage {
             Stage::Check => {
                 if let Some(project) = self.project {
-                    let source = |start: usize, part: &mut [u8]| {
-                        write::write_part(project, start, part);
+                    let source = &mut |start: usize, part: &mut [u8]| {
+                        let length = self.header.length.into();
+                        self.encoding.read(project, length, (start, part));
                     };
-                    check(&source, self.header.length.into()).map_err(Stop::Refused)?;
+                    if !check(&mut self.reading, source).map_err(Stop::Refused)? {
+                        return Ok(Stage::Check);
+                    }
+                    self.header.body_crc = self.encoding.crc.value();
                 }
                 Ok(Stage::Clean(Cleaning::START))
             }
@@ -319,23 +374,34 @@ impl<F: ProjectFlash> Writer<'_, F> {
                 let mut bytes = [0xff; PAGE_BYTES];
                 let before = (usize::from(page.number()) * PAGE_BYTES).saturating_sub(BODY_START);
                 if let Some(project) = self.project {
-                    write::write_part(project, before, &mut bytes);
+                    write::write_part(project, &mut self.encoding.cursor, before, &mut bytes);
                 }
                 if self.store.flash.program(place, page, &bytes).is_err() {
                     return Err(self.fail(place, Stop::Flash));
                 }
                 let next = PageIndex::new(page.number() + 1).ok();
                 let next = next.filter(|next| usize::from(next.number()) * PAGE_BYTES < self.end());
-                Ok(next.map_or(Stage::CheckBody(place), |next| Stage::Body(place, next)))
+                if let Some(next) = next {
+                    return Ok(Stage::Body(place, next));
+                }
+                self.reading = Reading::new(self.header.length.into());
+                Ok(Stage::CheckBody(place))
             }
             Stage::CheckBody(place) => {
                 let body = self.store.flash.bytes(place).get(BODY_START..self.end());
                 let body = body.unwrap_or_default();
-                if Crc::of(body) != self.header.body_crc {
+                if self.reading.is_at_start() && Crc::of(body) != self.header.body_crc {
                     return Err(self.fail(place, Stop::Verify));
                 }
-                check(&read::stored(body), body.len()).map_err(Stop::Refused)?;
-                Ok(Stage::Header(place))
+                let is_checked = check(&mut self.reading, &mut read::stored(body));
+                match is_checked {
+                    Ok(true) => Ok(Stage::Header(place)),
+                    Ok(false) => Ok(Stage::CheckBody(place)),
+                    Err(_) if Crc::of(body) != self.header.body_crc => {
+                        Err(self.fail(place, Stop::Verify))
+                    }
+                    Err(error) => Err(Stop::Refused(error)),
+                }
             }
             Stage::Header(place) => {
                 let page = self.header.page();
@@ -356,6 +422,9 @@ impl<F: ProjectFlash> Writer<'_, F> {
                 let page = self.header.confirmation();
                 self.compare(place, PageIndex::CONFIRMATION, &page)?;
                 self.store.rescan();
+                if !self.store.has_sound_copy(place) {
+                    return Err(self.fail(place, Stop::Verify));
+                }
                 self.store.finished = Some(place);
                 Ok(Stage::Ended(Ok(())))
             }

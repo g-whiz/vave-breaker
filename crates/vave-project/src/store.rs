@@ -113,8 +113,8 @@ impl SlotState {
 /// let name = ProjectName::new("Harbour")?;
 /// let mut project = Project::new();
 /// project.set_name(name);
-/// if let SaveStart::Writing(mut save) = store.save(slot, None, &project)? {
-///     while save.step(&catalogue, &mut scratch)? == Progress::Working {}
+/// if let SaveStart::Writing(mut save) = store.save(slot, None, &project, &catalogue, &mut scratch)? {
+///     while save.step()? == Progress::Working {}
 /// }
 /// assert_eq!(store.slot(slot).content(), SlotContent::Ready(Some(name)));
 ///
@@ -127,14 +127,16 @@ impl SlotState {
 /// While a save goes on, nothing can read the store or write to it:
 ///
 /// ```compile_fail,E0502
-/// use vave_project::{Project, ProjectFlash, ProjectSlot, SaveError, Store};
+/// use vave_mod::Patch;
+/// use vave_project::{Catalogue, Project, ProjectFlash, ProjectSlot, SaveError, Store};
 ///
 /// fn save(
 ///     store: &mut Store<impl ProjectFlash>,
 ///     slot: ProjectSlot,
+///     (catalogue, scratch): (&Catalogue, &mut Patch),
 ///     project: &Project,
 /// ) -> Result<(), SaveError> {
-///     let save = store.save(slot, None, project)?;
+///     let save = store.save(slot, None, project, catalogue, scratch)?;
 ///     let state = store.slot(slot);
 ///     drop((save, state));
 ///     Ok(())
@@ -301,6 +303,12 @@ impl<F: ProjectFlash> Store<F> {
 
     pub(crate) fn has_header(&self, place: FlashPlace) -> bool {
         self.copy(place).is_some()
+    }
+
+    /// Returns whether the copy in a place is intact and confirmed.
+    pub(crate) fn has_sound_copy(&self, place: FlashPlace) -> bool {
+        let copy = self.copy(place);
+        copy.is_some_and(|copy| copy.is_intact && copy.is_confirmed)
     }
 
     /// Returns whether a place holds a copy of a slot.

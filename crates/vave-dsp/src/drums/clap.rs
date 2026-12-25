@@ -1,11 +1,16 @@
 //! Claps: a few short bursts of noise, over a longer and darker noise.
 
-use super::{Amount, END, FallTime, Line, Segment, Shift, WORD, factor, shifted, smoothing};
+use core::mem;
+
+use super::{
+    Amount, Changes, END, FallTime, Line, Segment, Shift, WORD, factor, ratio, shifted, smoothing,
+};
 use crate::{
     SAMPLE_RATE,
     filter::{Filter, Output, Resonance},
     noise::Random,
     parameter::parameter,
+    unrolled::each,
 };
 
 parameter! {
@@ -54,6 +59,11 @@ pub struct Settings {
     /// The place of the high-pass.
     pub low_cut: Shift,
 }
+
+const DECAY: u8 = 1 << 0;
+const TAIL_DECAY: u8 = 1 << 1;
+const TONE: u8 = 1 << 2;
+const LOW_CUT: u8 = 1 << 3;
 
 /// What the settings leave out, because it is the same for all sounds of a circuit.
 #[derive(Clone, Copy, Debug)]
@@ -106,20 +116,46 @@ struct Rates {
 
 impl Rates {
     fn new(constants: &Constants, settings: &Settings) -> Self {
-        let decay = settings.decay.seconds();
+        let [burst, last_burst] = burst_factors(constants, settings.decay);
         Self {
-            factors: [
-                decay,
-                decay * constants.last_decay,
-                settings.tail_decay.seconds(),
-            ]
-            .map(|seconds| factor(seconds, 1.0)),
+            factors: [burst, last_burst, tail_factor(settings.tail_decay)],
             smoothing: [
-                smoothing(shifted(constants.tail_hertz, settings.tone).hertz()),
-                smoothing(shifted(constants.low_cut, settings.low_cut).hertz()),
+                shift_smoothing(constants.tail_hertz, ratio(settings.tone.semitones())),
+                shift_smoothing(constants.low_cut, ratio(settings.low_cut.semitones())),
             ],
         }
     }
+
+    /// Moves to new settings, and computes only what has changed.
+    fn follow(&mut self, changes: Changes, constants: &Constants, settings: &Settings) {
+        let Self {
+            factors: [burst, last_burst, tail],
+            smoothing: [_, low_cut],
+        } = self;
+        if changes.contains(DECAY) {
+            [*burst, *last_burst] = burst_factors(constants, settings.decay);
+        }
+        if changes.contains(TAIL_DECAY) {
+            *tail = tail_factor(settings.tail_decay);
+        }
+        if changes.contains(LOW_CUT) {
+            *low_cut = shift_smoothing(constants.low_cut, ratio(settings.low_cut.semitones()));
+        }
+    }
+}
+
+fn burst_factors(constants: &Constants, decay: BurstDecay) -> [f32; 2] {
+    let decay = decay.seconds();
+    [decay, decay * constants.last_decay].map(|seconds| factor(seconds, 1.0))
+}
+
+fn tail_factor(decay: FallTime) -> f32 {
+    factor(decay.seconds(), 1.0)
+}
+
+/// Returns by how much a filter at `hertz` moves, for the [`ratio`] of its shift.
+fn shift_smoothing(hertz: f32, ratio: f32) -> f32 {
+    smoothing(shifted(hertz, ratio).hertz())
 }
 
 /// One clap.
@@ -154,8 +190,7 @@ impl Rates {
 pub struct Clap {
     constants: &'static Constants,
     settings: Settings,
-    /// Whether `rates` still belong to earlier settings.
-    has_changed: bool,
+    changes: Changes,
     rates: Rates,
     segment: Segment,
     /// The bursts that follow the present one, and the frames to the next.
@@ -175,13 +210,14 @@ impl Clap {
     /// Creates a clap at its start.
     ///
     /// `seed` selects the noise. The function is safe to call in the audio path.
+    #[inline]
     #[must_use]
     pub fn new(kind: Kind, seed: u32, settings: Settings) -> Self {
         let constants = kind.constants();
         Self {
             constants,
             settings,
-            has_changed: false,
+            changes: Changes::NONE,
             rates: Rates::new(constants, &settings),
             segment: Segment::NEW,
             bursts_left: BURSTS - 1,
@@ -193,7 +229,7 @@ impl Clap {
             tail_low: 0.0,
             filter: Filter::new(
                 Output::Band,
-                shifted(constants.hertz, settings.tone),
+                shifted(constants.hertz, ratio(settings.tone.semitones())),
                 resonance(constants),
             ),
             low: 0.0,
@@ -205,8 +241,13 @@ impl Clap {
     /// on.
     ///
     /// The function is safe to call in the audio path.
+    #[inline]
     pub fn set(&mut self, settings: Settings) {
-        self.has_changed |= settings != self.settings;
+        let old = &self.settings;
+        self.changes.0 |= Changes::of(DECAY, settings.decay != old.decay)
+            | Changes::of(TAIL_DECAY, settings.tail_decay != old.tail_decay)
+            | Changes::of(TONE, settings.tone != old.tone)
+            | Changes::of(LOW_CUT, settings.low_cut != old.low_cut);
         self.settings = settings;
     }
 
@@ -223,11 +264,12 @@ impl Clap {
             let (part, later) = rest.split_at_mut(frames);
             self.render_noise(part);
             self.filter.process_mono(part);
-            let [_, smoothing] = self.rates.smoothing;
-            for output in part {
-                self.low += smoothing * (*output - self.low);
-                *output -= self.low;
-            }
+            let ([_, smoothing], mut low) = (self.rates.smoothing, self.low);
+            each(part, |output| {
+                low += smoothing * (*output - low);
+                *output -= low;
+            });
+            self.low = low;
             rest = later;
         }
     }
@@ -257,16 +299,18 @@ impl Clap {
     }
 
     fn start_segment(&mut self) {
-        if self.has_changed {
-            self.has_changed = false;
-            self.rates = Rates::new(self.constants, &self.settings);
+        let (settings, constants, rates) = (&self.settings, self.constants, &mut self.rates);
+        let changes = mem::replace(&mut self.changes, Changes::NONE);
+        rates.follow(changes, constants, settings);
+        if changes.contains(TONE) {
+            let ratio = ratio(settings.tone.semitones());
+            rates.smoothing[0] = shift_smoothing(constants.tail_hertz, ratio);
             self.filter.set(
                 Output::Band,
-                shifted(self.constants.hertz, self.settings.tone),
-                resonance(self.constants),
+                shifted(constants.hertz, ratio),
+                resonance(constants),
             );
         }
-        let (settings, constants) = (&self.settings, self.constants);
         for level in [&mut self.burst, &mut self.tail] {
             if *level < END {
                 *level = 0.0;
@@ -290,13 +334,14 @@ impl Clap {
             let (mut burst, mut tail, mut low) = (self.burst, self.tail, self.tail_low);
             let (mut level, mut tail_level, mut random) =
                 (self.level, self.tail_level, self.random);
-            for output in part {
+            let ([smoothing, _], [.., tail_factor]) = (self.rates.smoothing, self.rates.factors);
+            each(part, |output| {
                 let noise = random.advance();
-                low += self.rates.smoothing[0] * (tail * tail_level.advance() * noise - low);
+                low += smoothing * (tail * tail_level.advance() * noise - low);
                 *output = burst * level.advance() * noise + low;
                 burst *= factor;
-                tail *= self.rates.factors[2];
-            }
+                tail *= tail_factor;
+            });
             (self.burst, self.tail, self.tail_low) = (burst, tail, low);
             (self.level, self.tail_level, self.random) = (level, tail_level, random);
             if self.bursts_left > 0 {

@@ -8,7 +8,7 @@
 
 ## Abstract
 
-The timing program measures on the unit what single instructions and a few kernels of the sound engine cost, before any firmware of this project is flashed. M-Flasher uploads it to RAM in download mode, so it writes no flash. It uses five registers, returns to the ROM after each case, and is gone after a restart. This document states where the program lies, what it may touch, how that is checked, how it runs, and what its numbers show.
+The timing program measures on the unit what single instructions and a few kernels of the sound engine cost, without flashing any firmware. M-Flasher uploads it to RAM in download mode, so it writes no flash. It uses five registers, returns to the ROM after each case, and is gone after a restart. This document states where the program lies, what it may touch, how that is checked, how it runs, and what its numbers show.
 
 ## 1. Introduction
 
@@ -108,7 +108,8 @@ The results hold one more entry for each load, behind the records of all cases. 
 
 | Step | Limit |
 | --- | --- |
-| Reach download mode | 20 s |
+| Appear on USB in download mode | 20 s |
+| Be listed by M-Flasher after that (Section 5 of `docs/design/flash-gate.md`) | About 15 s |
 | Upload the program, run all commands, and read the results | 120 s |
 | Restart the unit until its firmware answers | 60 status requests with 0.5 s between them, so at least 30 s |
 

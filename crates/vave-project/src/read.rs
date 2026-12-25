@@ -93,8 +93,9 @@ impl Target for Transfer<'_> {
     }
 }
 
-/// Copies the bytes from an offset in a body, as far as the body has them.
-pub(crate) type Source<'a> = dyn Fn(usize, &mut [u8]) + 'a;
+/// Copies the bytes from an offset in a body, as far as the body has them. The offset never
+/// lies before that of the last call.
+pub(crate) type Source<'a> = dyn FnMut(usize, &mut [u8]) + 'a;
 
 /// Reads the body of a project from flash into `target`.
 pub(crate) fn read(
@@ -102,11 +103,14 @@ pub(crate) fn read(
     catalogue: &Catalogue,
     target: &mut dyn Target,
 ) -> Result<(), LoadError> {
-    read_from(&stored(body), body.len(), catalogue, target)
+    let mut reading = Reading::new(body.len());
+    let mut source = stored(body);
+    while !reading.go_on(&mut source, catalogue, target, usize::MAX)? {}
+    Ok(())
 }
 
 /// Returns the source of a body that is in memory.
-pub(crate) fn stored(body: &[u8]) -> impl Fn(usize, &mut [u8]) {
+pub(crate) fn stored(body: &[u8]) -> impl FnMut(usize, &mut [u8]) {
     |start, part| {
         let rest = body.get(start..).unwrap_or_default();
         let length = part.len().min(rest.len());
@@ -116,72 +120,12 @@ pub(crate) fn stored(body: &[u8]) -> impl Fn(usize, &mut [u8]) {
     }
 }
 
-/// Reads a body of `length` bytes into `target`.
-///
-/// Every check comes before the use of the value, and each record reaches the
-/// target only after its own checks. The number of steps is bounded by the length
-/// of the body.
-pub(crate) fn read_from(
-    source: &Source<'_>,
-    length: usize,
-    catalogue: &Catalogue,
-    target: &mut dyn Target,
-) -> Result<(), LoadError> {
-    let mut reader = Reader {
-        input: Input::new(source, length),
-        catalogue,
-        target,
-        instruments: [None; TRACKS],
-        used: Used {
-            chunks: 0,
-            pages: 0,
-        },
-    };
-    let (mut last, mut track) = (None, None);
-    while !reader.input.is_at_end() {
-        let [code, reserved, low, high] = reader.input.take::<SECTION_HEADER>()?;
-        reader.input.section = code;
-        let section = Section::from_code(code);
-        let section = section.ok_or_else(|| reader.input.error(LoadFault::UnknownSection))?;
-        if last.is_none() && section != Section::Settings {
-            return Err(reader.input.error(LoadFault::MissingSection));
-        }
-        if last.is_some_and(|last| last >= code) {
-            return Err(reader.input.error(LoadFault::Order));
-        }
-        if reserved != 0 {
-            return Err(reader.input.error(LoadFault::Header));
-        }
-        last = Some(code);
-        if section.track() != track
-            && let Some(next) = section.track()
-        {
-            track = Some(next);
-            reader.target.start_track(next);
-        }
-        reader
-            .input
-            .start_section(u16::from_le_bytes([low, high]))?;
-        reader.section(section)?;
-        reader.input.end_section()?;
-    }
-    if last.is_none() {
-        return Err(LoadError::new(LoadFault::MissingSection));
-    }
-    Ok(())
-}
+/// The number of bytes that the reader fetches at once.
+const WINDOW: usize = 2 * PAGE_BYTES;
 
-/// The number of bytes that the reader fetches at once. The encoder starts again for
-/// each window, so a small one makes the check of a project before a save slow.
-const WINDOW: usize = 4 * PAGE_BYTES;
-
-/// The bytes of a body, of which only those up to the end of the section can be
-/// read.
-struct Input<'a> {
-    source: &'a Source<'a>,
-    /// The bytes from the offset `window_start`.
-    window: [u8; WINDOW],
-    window_start: usize,
+/// Where the reader is in a body.
+#[derive(Clone, Copy, Debug)]
+struct Position {
     /// The offset after the body.
     length: usize,
     /// The offset after the section, or after the body between two sections.
@@ -193,39 +137,150 @@ struct Input<'a> {
     section: u8,
 }
 
-impl<'a> Input<'a> {
-    fn new(source: &'a Source<'a>, length: usize) -> Self {
-        let mut window = [0; WINDOW];
-        source(0, &mut window);
+/// The items that the clips have taken so far.
+#[derive(Clone, Copy, Debug)]
+struct Used {
+    /// The chunks of notes.
+    chunks: usize,
+    /// The pages of values of lanes.
+    pages: usize,
+}
+
+/// The section with the clips of a track, between two pieces.
+#[derive(Clone, Copy, Debug)]
+struct Clips {
+    track: TrackIndex,
+    /// The number of the last clip.
+    last: Option<u8>,
+    /// The clip whose lanes follow.
+    open: Option<OpenClip>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct OpenClip {
+    id: ClipId,
+    /// The number of the last lane.
+    last: Option<u8>,
+    /// The parameters of the lanes so far.
+    automated: [Option<ParameterIndex>; LANES],
+    /// The number of lanes so far, and of all.
+    lanes: (u8, u8),
+}
+
+/// A body that is read in several calls. Between them, the target has to stay as it is.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reading {
+    position: Position,
+    /// The code of the last section.
+    last: Option<u8>,
+    track: Option<TrackIndex>,
+    /// The instruments of the tracks that were read.
+    instruments: [Option<ModuleKind>; TRACKS],
+    used: Used,
+    clips: Option<Clips>,
+}
+
+impl Reading {
+    /// Begins with a body of `length` bytes.
+    pub(crate) const fn new(length: usize) -> Self {
         Self {
-            source,
-            window,
-            window_start: 0,
-            length,
-            end: length,
-            offset: 0,
-            field: 0,
-            section: 0,
+            position: Position {
+                length,
+                end: length,
+                offset: 0,
+                field: 0,
+                section: 0,
+            },
+            last: None,
+            track: None,
+            instruments: [None; TRACKS],
+            used: Used {
+                chunks: 0,
+                pages: 0,
+            },
+            clips: None,
         }
     }
 
+    pub(crate) const fn is_at_start(&self) -> bool {
+        self.position.offset == 0
+    }
+
+    /// Reads at least `bytes` more bytes into `target`, and at most one piece more than
+    /// that, which is a short section, a lane, or a clip with its notes. Returns whether
+    /// the body has ended.
+    ///
+    /// Every check comes before the use of the value, and each record reaches the
+    /// target only after its own checks. The number of steps is bounded by the length
+    /// of the body.
+    pub(crate) fn go_on(
+        &mut self,
+        source: &mut Source<'_>,
+        catalogue: &Catalogue,
+        target: &mut dyn Target,
+        bytes: usize,
+    ) -> Result<bool, LoadError> {
+        let start = usize::from(self.position.offset);
+        let mut window = [0; WINDOW];
+        source(start, &mut window);
+        let mut reader = Reader {
+            input: Input {
+                source,
+                window: &mut window,
+                window_start: start,
+                position: self.position,
+            },
+            catalogue,
+            target,
+            state: self,
+        };
+        let has_ended = loop {
+            if reader.state.clips.is_none() && reader.input.is_at_end() {
+                break true;
+            }
+            if usize::from(reader.input.position.offset) - start >= bytes {
+                break false;
+            }
+            reader.piece()?;
+        };
+        self.position = reader.input.position;
+        if has_ended && self.last.is_none() {
+            return Err(LoadError::new(LoadFault::MissingSection));
+        }
+        Ok(has_ended)
+    }
+}
+
+/// The bytes of a body, of which only those up to the end of the section can be
+/// read.
+struct Input<'a> {
+    source: &'a mut Source<'a>,
+    /// The bytes from the offset `window_start`. They are borrowed, because each move of
+    /// the reader could leave another copy of them on the stack.
+    window: &'a mut [u8; WINDOW],
+    window_start: usize,
+    position: Position,
+}
+
+impl Input<'_> {
     fn is_at_end(&self) -> bool {
-        usize::from(self.offset) >= self.end
+        usize::from(self.position.offset) >= self.position.end
     }
 
     /// Reports a fault in the field that was read last.
     const fn error(&self, fault: LoadFault) -> LoadError {
-        LoadError::at(fault, self.section, self.field)
+        LoadError::at(fault, self.position.section, self.position.field)
     }
 
     fn take<const N: usize>(&mut self) -> Result<[u8; N], LoadError> {
-        self.field = self.offset;
-        let start = usize::from(self.offset);
-        if self.end.saturating_sub(start) < N {
+        self.position.field = self.position.offset;
+        let start = usize::from(self.position.offset);
+        if self.position.end.saturating_sub(start) < N {
             return Err(self.error(LoadFault::Truncated));
         }
         let bytes = self.fetch(start);
-        self.offset = self
+        self.position.offset = self
+            .position
             .offset
             .saturating_add(u16::try_from(N).unwrap_or(u16::MAX));
         Ok(bytes)
@@ -238,7 +293,7 @@ impl<'a> Input<'a> {
             return *bytes;
         }
         self.window_start = start;
-        (self.source)(start, &mut self.window);
+        (self.source)(start, self.window);
         self.window.first_chunk().copied().unwrap_or([0; N])
     }
 
@@ -315,43 +370,74 @@ impl<'a> Input<'a> {
 
     /// Leaves only the section to read.
     fn start_section(&mut self, length: u16) -> Result<(), LoadError> {
-        let end = usize::from(self.offset) + usize::from(length);
-        if end > self.length {
+        let end = usize::from(self.position.offset) + usize::from(length);
+        if end > self.position.length {
             return Err(self.error(LoadFault::Truncated));
         }
-        self.end = end;
+        self.position.end = end;
         Ok(())
     }
 
     fn end_section(&mut self) -> Result<(), LoadError> {
         if !self.is_at_end() {
-            self.field = self.offset;
+            self.position.field = self.position.offset;
             return Err(self.error(LoadFault::TrailingBytes));
         }
-        self.end = self.length;
+        self.position.end = self.position.length;
         Ok(())
     }
-}
-
-/// The items that the clips have taken so far.
-struct Used {
-    /// The chunks of notes.
-    chunks: usize,
-    /// The pages of values of lanes.
-    pages: usize,
 }
 
 struct Reader<'a> {
     input: Input<'a>,
     catalogue: &'a Catalogue,
     target: &'a mut dyn Target,
-    /// The instruments of the tracks that were read.
-    instruments: [Option<ModuleKind>; TRACKS],
-    used: Used,
+    state: &'a mut Reading,
 }
 
 impl Reader<'_> {
-    fn section(&mut self, section: Section) -> Result<(), LoadError> {
+    /// Reads the next piece of a section with clips, or the next section.
+    fn piece(&mut self) -> Result<(), LoadError> {
+        let Some(mut clips) = self.state.clips.take() else {
+            return self.section();
+        };
+        if let Some(mut clip) = clips.open {
+            self.lane(&mut clip)?;
+            let (count, all) = clip.lanes;
+            clips.open = (count < all).then_some(clip);
+        } else if self.input.is_at_end() {
+            return self.input.end_section();
+        } else {
+            let clip = self.clip(&mut clips)?;
+            clips.open = (clip.lanes.1 > 0).then_some(clip);
+        }
+        self.state.clips = Some(clips);
+        Ok(())
+    }
+
+    fn section(&mut self) -> Result<(), LoadError> {
+        let [code, reserved, low, high] = self.input.take::<SECTION_HEADER>()?;
+        self.input.position.section = code;
+        let section = Section::from_code(code);
+        let section = section.ok_or_else(|| self.input.error(LoadFault::UnknownSection))?;
+        let last = self.state.last;
+        if last.is_none() && section != Section::Settings {
+            return Err(self.input.error(LoadFault::MissingSection));
+        }
+        if last.is_some_and(|last| last >= code) {
+            return Err(self.input.error(LoadFault::Order));
+        }
+        if reserved != 0 {
+            return Err(self.input.error(LoadFault::Header));
+        }
+        self.state.last = Some(code);
+        if section.track() != self.state.track
+            && let Some(next) = section.track()
+        {
+            self.state.track = Some(next);
+            self.target.start_track(next);
+        }
+        self.input.start_section(u16::from_le_bytes([low, high]))?;
         match section {
             Section::Settings => self.settings(),
             Section::Shared => self.shared(),
@@ -360,9 +446,17 @@ impl Reader<'_> {
             Section::Modules(track) => self.modules(track),
             Section::Slots(_) => self.slots(),
             Section::Connections(_) => self.connections(),
-            Section::Clips(track) => self.clips(track),
+            Section::Clips(track) => {
+                self.state.clips = Some(Clips {
+                    track,
+                    last: None,
+                    open: None,
+                });
+                return Ok(());
+            }
             Section::Chops(track) => self.chops(track),
-        }
+        }?;
+        self.input.end_section()
     }
 
     fn settings(&mut self) -> Result<(), LoadError> {
@@ -458,12 +552,12 @@ impl Reader<'_> {
     }
 
     fn count_instrument(&mut self, track: TrackIndex, kind: ModuleKind) -> Result<(), LoadError> {
-        let others = self.instruments.iter().flatten();
+        let others = self.state.instruments.iter().flatten();
         let others = others.filter(|other| **other == kind).count();
         if others >= self.catalogue.tracks(kind) {
             return Err(self.input.error(LoadFault::TooManyTracks));
         }
-        if let Some(entry) = self.instruments.get_mut(usize::from(track.number())) {
+        if let Some(entry) = self.state.instruments.get_mut(usize::from(track.number())) {
             *entry = Some(kind);
         }
         Ok(())
@@ -532,27 +626,29 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn clips(&mut self, track: TrackIndex) -> Result<(), LoadError> {
-        let mut last = None;
-        while !self.input.is_at_end() {
-            let input = &mut self.input;
-            let clip = input.number(&mut last, |clip| ClipIndex::new(clip).ok())?;
-            let clip = ClipId::new(track, clip);
-            let steps = input.code(|steps| StepCount::new(steps).ok())?;
-            let length = input.code(code::step_length)?;
-            let notes = input.code(|count| (usize::from(count) <= CLIP_NOTES).then_some(count))?;
-            let lanes = input.code(|count| (usize::from(count) <= LANES).then_some(count))?;
-            let settings = Edit::Settings(clip, ClipSettings::new(steps, length));
-            self.edit(&settings, LoadFault::Range)?;
-            self.notes(clip, notes)?;
-            self.lanes(clip, lanes)?;
-        }
-        Ok(())
+    /// Reads a clip up to its last note.
+    fn clip(&mut self, clips: &mut Clips) -> Result<OpenClip, LoadError> {
+        let input = &mut self.input;
+        let clip = input.number(&mut clips.last, |clip| ClipIndex::new(clip).ok())?;
+        let clip = ClipId::new(clips.track, clip);
+        let steps = input.code(|steps| StepCount::new(steps).ok())?;
+        let length = input.code(code::step_length)?;
+        let notes = input.code(|count| (usize::from(count) <= CLIP_NOTES).then_some(count))?;
+        let lanes = input.code(|count| (usize::from(count) <= LANES).then_some(count))?;
+        let settings = Edit::Settings(clip, ClipSettings::new(steps, length));
+        self.edit(&settings, LoadFault::Range)?;
+        self.notes(clip, notes)?;
+        Ok(OpenClip {
+            id: clip,
+            last: None,
+            automated: [None; LANES],
+            lanes: (0, lanes),
+        })
     }
 
     fn notes(&mut self, clip: ClipId, count: u8) -> Result<(), LoadError> {
-        self.used.chunks += usize::from(count).div_ceil(NOTES_PER_CHUNK);
-        if self.used.chunks > NOTE_CHUNKS {
+        self.state.used.chunks += usize::from(count).div_ceil(NOTES_PER_CHUNK);
+        if self.state.used.chunks > NOTE_CHUNKS {
             return Err(self.input.error(LoadFault::PoolFull));
         }
         let (mut last, mut on_step): (Option<[u8; 2]>, usize) = (None, 0);
@@ -574,28 +670,25 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn lanes(&mut self, clip: ClipId, count: u8) -> Result<(), LoadError> {
-        let mut last = None;
-        let mut automated = [None; LANES];
-        for place in 0..usize::from(count) {
-            let lane = |lane| LaneIndex::new(lane).ok();
-            let lane = self.input.number(&mut last, lane)?;
-            let parameter = self.input.parameter(self.target.patch())?;
-            let descriptor = self.target.patch().descriptor(parameter);
-            let descriptor = descriptor.filter(|entry| entry.access() != Access::Fixed);
-            let (Some(descriptor), false) = (descriptor, automated.contains(&Some(parameter)))
-            else {
-                return Err(self.input.error(LoadFault::RefusedLane));
-            };
-            if let Some(entry) = automated.get_mut(place) {
-                *entry = Some(parameter);
-            }
-            let settings = self.lane_settings(parameter, descriptor.curve())?;
-            let edit = Edit::Lane(clip, lane, Some(settings));
-            self.edit(&edit, LoadFault::RefusedLane)?;
-            self.lane_values(clip, lane, descriptor.curve())?;
+    fn lane(&mut self, clip: &mut OpenClip) -> Result<(), LoadError> {
+        let lane = |lane| LaneIndex::new(lane).ok();
+        let lane = self.input.number(&mut clip.last, lane)?;
+        let parameter = self.input.parameter(self.target.patch())?;
+        let descriptor = self.target.patch().descriptor(parameter);
+        let descriptor = descriptor.filter(|entry| entry.access() != Access::Fixed);
+        let is_free = !clip.automated.contains(&Some(parameter));
+        let (Some(descriptor), true) = (descriptor, is_free) else {
+            return Err(self.input.error(LoadFault::RefusedLane));
+        };
+        let (count, _) = &mut clip.lanes;
+        if let Some(entry) = clip.automated.get_mut(usize::from(*count)) {
+            *entry = Some(parameter);
         }
-        Ok(())
+        *count += 1;
+        let settings = self.lane_settings(parameter, descriptor.curve())?;
+        let edit = Edit::Lane(clip.id, lane, Some(settings));
+        self.edit(&edit, LoadFault::RefusedLane)?;
+        self.lane_values(clip.id, lane, descriptor.curve())
     }
 
     fn lane_settings(
@@ -626,8 +719,8 @@ impl Reader<'_> {
         let steps = u64::from_le_bytes(self.input.take::<{ CLIP_STEPS / 8 }>()?);
         let pages = steps.to_le_bytes();
         let (pages, _) = pages.as_chunks::<{ STEPS_PER_PAGE / 8 }>();
-        self.used.pages += pages.iter().filter(|page| **page != [0; 2]).count();
-        if self.used.pages > LANE_PAGES {
+        self.state.used.pages += pages.iter().filter(|page| **page != [0; 2]).count();
+        if self.state.used.pages > LANE_PAGES {
             return Err(self.input.error(LoadFault::PoolFull));
         }
         for step in ClipStep::all().filter(|step| steps >> step.number() & 1 != 0) {
@@ -640,7 +733,7 @@ impl Reader<'_> {
     }
 
     fn chops(&mut self, track: TrackIndex) -> Result<(), LoadError> {
-        let instrument = self.instruments.get(usize::from(track.number()));
+        let instrument = self.state.instruments.get(usize::from(track.number()));
         let instrument = instrument.copied().flatten();
         if !instrument.is_some_and(|kind| self.catalogue.has_chops(kind)) {
             return Err(self.input.error(LoadFault::RefusedChops));

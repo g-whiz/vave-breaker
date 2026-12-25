@@ -19,8 +19,8 @@ const FAULTS: [Fault; 5] = [
     Fault::WrongBit,
 ];
 
-/// The most steps of a save, with the cleaning and the zeros.
-const STEPS: usize = 90;
+/// More steps than any save takes, with both checks, the cleaning, and the zeros.
+const STEPS: usize = 210;
 
 fn with_name(mut project: Project, name: &str) -> Project {
     project.set_name(ProjectName::new(name).unwrap());

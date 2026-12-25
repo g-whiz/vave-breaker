@@ -3,12 +3,12 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-23 |
+| Date | 2026-12-24 |
 | Applies to | The clock switch and the status message in `vave-firmware`, and their emulator tests |
 
 ## Abstract
 
-The V15 bootloader starts the firmware at 360 MHz. M-Bootloader 3.1, which the unit has, does the same according to its source code. The firmware may run only at 320 MHz. This document specifies how the firmware switches the clock at start-up, how it checks the result, and what it does when the check fails. It also specifies a status message that tells a host the clock, the battery count, the supply flags, and the uptime. Nothing described here has run on the unit.
+The V15 bootloader starts the firmware at 360 MHz. M-Bootloader 3.1, which the unit has, does the same according to its source code. The firmware may run only at 320 MHz. This document specifies how the firmware switches the clock at start-up, how it checks the result, and what it does when the check fails. It also specifies a status message that tells a host the clock, the battery count, the supply flags, and the uptime.
 
 ## 1. Introduction
 
@@ -41,7 +41,7 @@ The main PLL already runs in the V15 state, so the switch starts no PLL and wait
 
 `0x11978` and `0x119DC` also read differently under the two bootloaders, and the source does not explain them [MBOOT-STOCK]. The switch leaves both alone, because no source says what they do.
 
-M-Bootloader 3.1 is a third bootloader that this firmware supports, and the unit has it. According to its source code and specification, it always sets up 360 MHz with the values of the V15 state and keeps the reserved bits [MBOOT-CODE] [MBOOT-SPEC]. It is therefore expected to hand over the V15 state apart from reserved bits. No register dump of 3.1 was found, so the check of Section 3.2 and the measurement of Section 3.4 cover a difference. Section 4.6 of `docs/research/device-safety.md` names a dump of version 2.3. For version 1.2, felucca-bsp reports the V16 state [BSP-CLOCK].
+M-Bootloader 3.1 is a third bootloader that this firmware supports, and the unit has it. According to its source code and specification, it always sets up 360 MHz with the values of the V15 state and keeps the reserved bits [MBOOT-CODE] [MBOOT-SPEC]. It therefore hands over the V15 state apart from reserved bits, and the result of the switch on the unit agrees (inferred, Section 2.3 of `docs/research/hardware.md`). The check of Section 3.2 and the measurement of Section 3.4 cover a difference. Section 4.6 of `docs/research/device-safety.md` names a dump of version 2.3. For version 1.2, felucca-bsp reports the V16 state [BSP-CLOCK].
 
 The switch does not touch voltages. Both bootloaders hand over 1.26 V for the core and 1.40 V for the domain that feeds it [MBOOT-STOCK]. `Board::from_reset()` raises both afterwards [BSP-POWER].
 
@@ -76,7 +76,7 @@ The build stops because SAFE-13 forbids running at another clock, and a build th
 
 ### 3.3. Steps
 
-The steps follow the pattern with which felucca-bsp changes the clock, which was tried on one FM-1 for 396 MHz [BSP-CLOCK] [WIKI-PWR]. No source shows an application that goes from 360 to 320 MHz. The code is written from the register facts and copies no code.
+The steps follow the pattern with which felucca-bsp changes the clock, which was tried on one FM-1 for 396 MHz [BSP-CLOCK] [WIKI-PWR]. No source shows an application that goes from 360 to 320 MHz, but this switch has worked on the unit (Section 2.3 of `docs/research/hardware.md`). The code is written from the register facts and copies no code.
 
 1. Clear bit 8 of `0x1000C`, so that the system clock comes from the crystal. Run `csync`. Wait 20 us.
 2. Set the low byte of `0x10014` to `0x02`, and keep the other bits.
@@ -96,7 +96,7 @@ The named bits of all registers of Section 3.1 must read as the V16 state. The c
 1. Time 1,024 passes of a loop with 16 dependent additions, and 1,024 passes of the same loop with 48. Do both twice, and keep the second results.
 2. Subtract the first time from the second. The loop itself cancels out, and 32,768 additions remain. Both loops start at a multiple of 32 bytes, and their lengths differ by a multiple of 32, so that the fetch of their branches costs the same (inferred).
 
-An addition takes one cycle on an FM-1 [ISA-PROBE]. The expected ticks of TIMER4 are therefore 2,458 at 320 MHz, against 2,185 at 360 MHz (calculated). The code accepts a difference of 4% and otherwise stops. One extra cycle in each pass of only one loop shifts the result by 3.1%, and no measurement on the unit rules it out. At 360 MHz the result is 11% away, so the check still tells the two clocks apart (calculated). It does not use the figures of felucca-bsp for a loop of one instruction, 51.43 passes per us at 360 MHz and 45.71 at 320 MHz [BSP-CLOCK]. They mean 7 cycles for each pass (calculated), but the source does not name the instruction, and pi32v2-isa measured 7.5 to 10 cycles for a taken branch [ISA-LLVM]. A correct clock could therefore miss the tolerance.
+An addition takes one cycle on an FM-1 [ISA-PROBE]. The expected ticks of TIMER4 are therefore 2,458 at 320 MHz, against 2,185 at 360 MHz (calculated). The code accepts a difference of 4% and otherwise stops. One extra cycle in each pass of only one loop would shift the result by 3.1%. The results on the unit, 2,456 to 2,458 ticks, show no such shift (Section 2.3 of `docs/research/hardware.md`). At 360 MHz the result is 11% away, so the check still tells the two clocks apart (calculated). It does not use the figures of felucca-bsp for a loop of one instruction, 51.43 passes per us at 360 MHz and 45.71 at 320 MHz [BSP-CLOCK]. They mean 7 cycles for each pass (calculated), but the source does not name the instruction, and pi32v2-isa measured 7.5 to 10 cycles for a taken branch [ISA-LLVM]. A correct clock could therefore miss the tolerance.
 
 The emulator runs at a fixed rate, whatever the registers say. The expected ticks are therefore one word in the image, at `0x02000310`. The parameters of the recovery core end at `0x0200030C` and the core starts at `0x02000400`, so the word belongs to neither. The names of the features follow at `0x02000320` (Section 5.1 of `docs/design/flash-gate.md`). The code reads it before the switch. These rules keep the check strict on the unit:
 
@@ -108,7 +108,7 @@ The emulator runs at a fixed rate, whatever the registers say. The expected tick
 
 A soft reset keeps the PLL settings [BSP-CLOCK], and P33 keeps its settings too [MBOOT-STOCK]. The bootloader runs after every reset. If it then hands over the V15 state, the firmware switches again. If it hands over the V16 state, there is nothing to switch. A mixture of both stops the build.
 
-The recovery core does not restore 360 MHz before it enters download mode. A unit with the V16 bootloader reached download mode from the running V16 firmware [MBOOT-STOCK]. The clock that this firmware sets for itself is unknown, so this supports a reset at 320 MHz but does not prove it.
+The recovery core does not restore 360 MHz before it enters download mode. A unit with the V16 bootloader reached download mode from the running V16 firmware [MBOOT-STOCK]. The unit also reached it from this firmware at 320 MHz (Section 4.9 of `docs/research/device-safety.md`).
 
 ### 3.6. Clock Record
 
@@ -160,7 +160,7 @@ The request is `F0 7D 56 42 03 F7`, and all builds answer it. The answer has 16 
 | --- | --- |
 | `vv` | Version of the message, 1 |
 | `kk` | 1 if the firmware switched the clock, 2 if it found the V16 state. After any other result the firmware does not run. |
-| `mh`, `ml` | Measured clock in units of 0.1 MHz, high 7 bits first: 7,864,320 divided by the measured ticks, rounded, at most 16,383. The ticks are a whole number, so 320 MHz shows as 3,201 for 2,457 ticks or 3,199 for 2,458, and never as 3,200 (calculated). |
+| `mh`, `ml` | Measured clock in units of 0.1 MHz, high 7 bits first: 7,864,320 divided by the measured ticks, rounded, at most 16,383. The ticks are a whole number, so a clock near 320 MHz shows as 3,202 for 2,456 ticks, 3,201 for 2,457, or 3,199 for 2,458, and never as 3,200 (calculated). |
 | `bh`, `bl` | Last battery count, 0 to 1,023, high 3 bits and then low 7 bits. `7F 7F` means no reading. |
 | `ss` | Bit 0: 5 V present. Bit 1: charger enabled. Bit 2: charge full. Bit 6: the flags were read. If they were not, the byte is 0. |
 | `uh`, `um`, `ul` | Seconds since the main loop started, high 7 bits first, at most 2,097,151 |
@@ -234,11 +234,13 @@ This is the clock and power check of Section 8.1 of `docs/design/device-access.m
 - The highest 7 bits of the uptime, which change only after 16,384 s, about 4.6 hours (calculated).
 - Whether the flash is read without errors at the new clock, and whether the bootloader and the ROM start correctly after a reset at 320 MHz.
 
+The first bootstrap session answered the first point, where the state that M-Bootloader leaves is inferred. It also answered the part of the last point about starts after a reset, for the resets that it made. The boot record survived a watchdog reset, and the clock record was not compared. Section 2.3 of `docs/research/hardware.md` and Section 4.9 of `docs/research/device-safety.md` hold the results.
+
 ## 6. Open Questions
 
-1. Does the ROM reach download mode after a reset at 320 MHz on this unit? The `7D` message in the bootstrap session answers it. If it does not, the owner switches the unit off and on with REC held.
-2. Which state does M-Bootloader leave after a soft reset at 320 MHz? The value `kk` after the first watchdog reset shows it.
-3. What do the battery count and the supply flags show, and does a flag tell that the unit charges? A comparison with the 5 V on and off answers it (question 12 in Section 11 of `docs/research/hardware.md`).
+1. Answered: the ROM reaches download mode after a reset at 320 MHz on this unit (Section 4.9 of `docs/research/device-safety.md`).
+2. Which state does M-Bootloader leave after a soft reset at 320 MHz? The value `kk` after a watchdog reset shows it. The recorded results do not say which kind of reset came before each value.
+3. What do the battery count and the supply flags show, and does a flag tell that the unit charges? Section 8 of `docs/research/hardware.md` has the first counts of this unit. A comparison with the 5 V on and off answers it (question 12 in Section 11 of `docs/research/hardware.md`).
 4. Does the owner accept that a build stops at an unknown clock, the tolerance of 4%, and the message format?
 
 ## 7. Security Considerations
@@ -251,7 +253,7 @@ Neither part has a Cargo feature, and both run on `pi32v2-none`. If the unit ent
 
 ## 9. References
 
-All pages were read on 2026-12-22. The fm1-rust files are at d498a7d, <https://github.com/fm1-rust/fm1-rust>, and the pi32v2-isa files at 705af5e, <https://github.com/jvitkauskas/pi32v2-isa>. No statement cited here was tested on the unit.
+All pages were read on 2026-12-22. The fm1-rust files are at d498a7d, <https://github.com/fm1-rust/fm1-rust>, and the pi32v2-isa files at 705af5e, <https://github.com/jvitkauskas/pi32v2-isa>. No source describes the unit itself. Section 2.3 of `docs/research/hardware.md` holds what this project measured there.
 
 - [BASE] fm1-base, `device/main_fm1.c`, <https://github.com/charlesvestal/fm1-base>.
 - [BSP-AUDIO], [BSP-USB] fm1-rust, `fm1/src/audio.rs`, and `fm1/src/usb_midi/controller.rs`.

@@ -121,8 +121,12 @@ impl<'a> Stage<'a> {
     }
 
     pub(super) fn with_recordings(mut self, recordings: &[Recording<'a>]) -> Self {
-        self.recordings = recordings.to_vec();
+        self.replace_recordings(recordings);
         self
+    }
+
+    pub(super) fn replace_recordings(&mut self, recordings: &[Recording<'a>]) {
+        self.recordings = recordings.to_vec();
     }
 
     pub(super) fn apply(&mut self, change: PatchChange) {

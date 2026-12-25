@@ -13,7 +13,7 @@ use super::{
     settings::{Settings, Values},
     unison::Part,
 };
-use crate::{TickBuffer, context::limited, note::pan_gains, voices::NoteFrames};
+use crate::{TickBuffer, note::pan_gains, voices::NoteFrames};
 
 const TICK: usize = TICK_FRAMES as usize;
 
@@ -303,7 +303,7 @@ fn pitches(glide: &Glide, settings: &Settings, values: &Values, part: Part) -> [
 
 fn frequency(pitch: f32) -> Frequency {
     let octaves = (pitch - 69.0) * (1.0 / 12.0);
-    limited!(Frequency, hertz, 440.0 * exp2(octaves))
+    Frequency::limited(440.0 * exp2(octaves))
 }
 
 fn gain_of(note: NoteStart, part: Part) -> f32 {

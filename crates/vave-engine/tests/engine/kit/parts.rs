@@ -51,6 +51,26 @@ fn a_recording_plays_at_its_rate_and_follows_the_note() {
 }
 
 #[test]
+fn a_hit_follows_the_sample_rate_of_a_new_recording() {
+    for format in FORMATS {
+        let data = constant(format, 16_000, 5);
+        let [first, second] = [44_117.6, 22_058.8]
+            .map(|sample_rate| Recording::new(format, &data, sample_rate, 2525, 1).unwrap());
+        let mut memory = memory();
+        let mut stage = Stage::new(&mut memory).with_recordings(&[first]);
+        sample_only(&mut stage, 1);
+        stage.play(&[hit(0, 0)]);
+        stage.run(1280);
+        stage.replace_recordings(&[second]);
+        stage.run(8000);
+        let last = stage.audio[0].iter().rposition(|sample| *sample != 0.0);
+        let length = last.unwrap() + 1;
+        let expected = 1280 + 2 * (2525 - 1280);
+        assert!(length.abs_diff(expected) < 6, "{length} for {expected}");
+    }
+}
+
+#[test]
 fn recordings_of_both_formats_sound_together() {
     let data = FORMATS.map(|format| (format, constant(format, 16_000, 5)));
     let recordings = data

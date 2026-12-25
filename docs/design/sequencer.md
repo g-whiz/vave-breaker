@@ -53,7 +53,7 @@ The steps of a clip form pairs that count from its start. The swing s is the sha
 - The interval of the swing is the step of the clip, so a clip of sixteenths swings sixteenths, and one of eighths swings eighths. A clip of sixteenths cannot swing eighths, because a note would then come later by up to a whole step, and several steps would have waiting notes at the same time.
 - An arpeggiator will move the steps of its rate in the same way, with the swing of the note that it plays.
 
-Everything else stays straight: the steps, the position in the clip, the keyframes, the segments of the lanes, launches, the song position, modulators, and live notes. Two notes of a step can have different swings, so no single time would be right for the lane of that step. The drawback is that a held value on a second step changes up to half a step before its note, while the note before it can still sound. An early or late note has the same drawback with its micro-timing, and question 5 in Section 12 asks about both.
+Everything else stays straight: the steps, the position in the clip, the keyframes, the segments of the lanes, launches, the song position, modulators, and live notes. Two notes of a step can have different swings, so no single time would be right for the lane of that step. The drawback is that a held value on a second step changes up to half a step before its note, while the note before it can still sound. An early or late note has the same drawback with its micro-timing, and question 6 in Section 12 asks about both.
 
 A new note gets the last swing that the user chose, like its other values, and `Edit::Swing` gives all notes of a clip the same swing. The interface keeps the last value, and the crate does not know it.
 
@@ -96,7 +96,7 @@ For each block, CPU0 fills this output for the job of Section 6.1 of `docs/desig
 
 With counts, a flag, and padding, a track takes 68 + 12 + 320 + 128 + 384 + 8 = 920 bytes, and the output of 4 tracks 4 x 920 + 4 + 12 + 32 = 3,728.
 
-- The notes of a step that lie on the same pulse start in the order of their stored pitch byte, so fixed notes come before degrees and lower ones first. The order in which the user added them has no effect. It could otherwise change which voice a note gets and which notes are stolen, also through a save, which sorts the notes (Section 5.4 of `docs/design/project-format.md`).
+- The notes of a step that lie on the same pulse start in the order of their stored pitch byte, so fixed notes come before degrees and lower ones first. The order in which the user added them has no effect. It could otherwise change which voice a note gets and which notes are stolen, also through a save, which sorts the notes (Section 5.4 of `docs/design/project-format.md`). If a chord has more notes than its track has voices, the order also decides which ones are lost. On a synthesizer or sampler track these are the higher notes, because no note takes the voice of one that starts in the same tick, so a track with one voice plays the lowest note. On a drum kit they are the hits with the lower numbers, because a hit may replace one of the same tick. Question 5 in Section 12 asks the owner whether that is right.
 - Ends and starts have separate lists in the order of their frames. CPU1 merges the two lists of a tick by frame, with ends first in the same frame, so a note shorter than a tick starts before it ends.
 - The number of a note start selects the drum hit or the chop of a sampler. The pitch cannot select it, because a fine offset of 100 cents gives hit 5 the pitch of hit 6. Neither the tuning nor the fine offset changes the number.
 - The note count, which `vave-mod` hashes for its random values, is made from the clip, the pass, the step, the pitch, and the repeat number of a sequenced note. Equal clips in two places of a track therefore get different values. Live notes use a counter of their own, so playing along never changes the random values of a clip.
@@ -534,15 +534,16 @@ The note effects take a large part of this work, because the notes of several st
 
 The stack frame of `status` has 248 bytes. The deepest path of a split takes 690 bytes, and the frame of `next_block` has 748 (read from the code of the same image).
 
-The owner answers the other questions, which concern the undo of Section 6.3. The crate leaves the rules for a gesture and the controls to the interface. If the first undo has to include the knobs of the sound, `record` takes their values, but the code that finds and sends them is still missing:
+The owner answers the other questions. The first three concern the undo of Section 6.3. The crate leaves the rules for a gesture and the controls to the interface. If the first undo has to include the knobs of the sound, `record` takes their values, but the code that finds and sends them is still missing:
 
 2. Is it acceptable that the first undo covers only clips, scenes, tunings, and the seed, or does it have to include the knobs of the sound from the start?
 3. Is one gesture one step, as Section 6.3 describes it, with a pause of 1 s between two turns of the same knob?
 4. Is a redo wanted? It costs no RAM, but it needs a control, as the undo does.
+5. If a chord has more notes than a synthesizer or sampler track has voices, the higher notes are lost, and a track with one voice plays the lowest one (Section 3.5). Is that right, or shall such a track play the highest note, or the one that was added last? The proposal is the highest note, with a setting for it later. The last choice needs the order in which the notes were added, and no project stores it. A drum kit loses the hits with the lower numbers.
 
 The owner decides the next one by ear, once micro-timing and repeats play in the simulation. Section 4.1 describes what the crate does until then:
 
-5. Micro-timing and repeats:
+6. Micro-timing and repeats:
    - Should a value locked on a step reach the instrument together with an early note, and not only at the step? The same question arises for a note that comes later by its swing.
    - Does the level of repeats fall and rise as wanted, now that it ends 24 dB lower (OD-122)?
    - After a launch, should an early note on the first step start with the new clip, or stay silent in the first pass?

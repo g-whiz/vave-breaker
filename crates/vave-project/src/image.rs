@@ -8,7 +8,7 @@ use crate::{
     crc::Crc,
     header::Header,
     read::{self, Check, Transfer},
-    write,
+    write::{self, Cursor},
 };
 
 /// A copy of a project in the bytes of a flash place, for reading.
@@ -184,20 +184,25 @@ pub fn write_copy(
     sequence: NonZeroU32,
     place: &mut [u8; PLACE_BYTES],
 ) -> bool {
-    let (length, crc) = write::measure(project);
-    let Some(length) = u16::try_from(length)
+    let Some(length) = u16::try_from(write::length(project))
         .ok()
         .filter(|length| usize::from(*length) <= BODY_BYTES)
     else {
         return false;
     };
-    let header = Header::new(slot, sequence.get(), (length, crc), project.name());
     place.fill(0xff);
+    let body = place.get_mut(BODY_START..BODY_START + usize::from(length));
+    let body = body.unwrap_or_default();
+    write::write_part(project, &mut { Cursor::START }, 0, body);
+    let header = Header::new(
+        slot,
+        sequence.get(),
+        (length, Crc::of(body)),
+        project.name(),
+    );
     let (pages, _) = place.as_chunks_mut();
     if let [first, second, ..] = pages {
         (*first, *second) = (header.page(), header.confirmation());
     }
-    let body = place.get_mut(BODY_START..).unwrap_or_default();
-    write::write_part(project, 0, body);
     true
 }

@@ -51,18 +51,18 @@ SAFE-1 to SAFE-7 are owner decisions of 2026-12-22, except for the additions tha
 | Rule | Requirement | Reason |
 | --- | --- | --- |
 | SAFE-1 | An agent MUST NOT flash the unit before every condition of Section 5.1 is met. | Without a backup and a way back into download mode, a failed flash can be final. |
-| SAFE-2 | An agent MAY flash the application area without asking once those conditions are met. | The application area is expected to be recoverable with M-Bootloader and a person who holds REC at power-on. Only a working V15 was tried on the unit (Section 4.6 of `docs/research/device-safety.md`). |
+| SAFE-2 | An agent MAY flash the application area without asking once those conditions are met. | The application area is expected to be recoverable with M-Bootloader and a person who holds REC at power-on. REC was tried on the unit only with applications that work (Sections 4.6 and 4.9 of `docs/research/device-safety.md`). |
 | SAFE-3 | An agent MUST get the owner's approval before each write to the boot area or to unit data. | Loss of either can be permanent. The boot area holds M-Bootloader, so damage there also removes REC at power-on. |
 | SAFE-4 | Nobody runs a full-chip erase. | It destroys the boot area and the unit data together. |
 | SAFE-5 | Nothing except the USB host is connected to the unit. No headphones or speakers are connected while test firmware runs. Addition to the owner's decision (proposal): the recovery dongle is the one exception, while the owner tests or uses it. | A bug can produce full-scale noise. The unit has a built-in speaker, so an empty headphone jack does not make it silent (Section 9.4). |
 | SAFE-6 | Backup, recovery, and flashing run from the recovery computer. Addition to the owner's decision (proposal): an agent MUST NOT write flash from the Raspberry Pi 2 unless every condition of Section 5.4 is met. | Undervoltage or a dropped SSH session can interrupt a write. |
-| SAFE-7 | V15 is the factory image for this unit. An agent MUST NOT install V16. | The unit runs V15, and going back from V16 corrupts presets and pitch. |
+| SAFE-7 | V15 is the factory image for this unit. An agent MUST NOT install V16. | The unit ran V15 before the firmware of this project, and going back from V16 corrupts presets and pitch. |
 | SAFE-8 | An agent MUST get approval before it writes flash outside the application area, which includes `0xDC000..0xE8000` and `0xEA000..0xFF000`. | Stock V15 stages updates in the first range and keeps patches and resources in the second. A blank sector there is not free, because V15 may still use it. |
 | SAFE-9 | An agent MUST NOT write the chip key, one-time memory, charger registers, or registers that no source describes. | The effect is unknown and may be permanent. |
 | SAFE-10 | An agent MUST stop and tell the owner when the unit does not return after a flash, as Section 5.3 defines it. | A second attempt can remove evidence or make the state worse. |
 | SAFE-11 | One agent uses the unit at a time. | Two sessions can interrupt a write. |
 | SAFE-12 | A command that reads or writes flash MUST stop unless exactly one unit is in download mode. | Every FM-1 shows the same USB identifier in download mode, so the identifier does not say which unit it is. |
-| SAFE-13 | Firmware of this project MUST set the CPU clock to 320 MHz at start-up. A higher clock, or core voltages above those that fm1-rust sets at start-up, need approval. | The V15 bootloader hands over 360 MHz. M-Bootloader 3.1 does too according to its source code and specification, but no register dump confirms it. A build that leaves the clock alone would then exceed the limit. If the state differs, the guard and the speed check of `docs/design/clock-and-status.md` cover it. Units have crashed at higher clocks. |
+| SAFE-13 | Firmware of this project MUST set the CPU clock to 320 MHz at start-up. A higher clock, or core voltages above those that fm1-rust sets at start-up, need approval. | The V15 bootloader hands over 360 MHz. M-Bootloader 3.1 does too (inferred, Section 2.3 of `docs/research/hardware.md`). A build that leaves the clock alone would then exceed the limit. If the state ever differs, the guard and the speed check of `docs/design/clock-and-status.md` cover it. Units have crashed at higher clocks. |
 | SAFE-14 | An agent MUST NOT send the SysEx message `F0 22 24 35 7F F7` or run an installer that sends it. Only the owner can lift this rule, by approving writes to `0xE0000..0xE5000`. | The message alone erases that range, even when no host answers afterwards. |
 | SAFE-15 | While the unit is in download mode with an incomplete write, an agent MUST NOT restart it or switch it off (Section 5.3). | The stock bootloader may start half an application, which can leave no USB at all. M-Bootloader checks the application first, but this has not been tried on the unit. |
 | SAFE-16 | The first flash of a build of this project, and the first flash after a change to the recovery core or to a listed file that it depends on, takes place only in a bootstrap session (Section 5.2). An agent MUST NOT give the owner's confirmation in their place. | The emulator cannot prove that the recovery core reaches download mode. |
@@ -85,7 +85,7 @@ Approval means a message from the owner in the current session that names the wr
 
 Conditions 1 and 2 are met once, but condition 2 has to be met again after any change to the boot area. Conditions 3 and 4 apply to every build.
 
-On 2026-12-22 the owner approved M-Bootloader in place of the recovery dongle. M-Bootloader is expected to cover an application that is absent or corrupt, or that hangs. This is inferred from its source code, and on the unit only a working V15 was tried. It does not cover a damaged boot area, for which only a dongle helps. Section 4.6 of `docs/research/device-safety.md` holds the evidence, the test, and the limits.
+On 2026-12-22 the owner approved M-Bootloader in place of the recovery dongle. M-Bootloader is expected to cover an application that is absent or corrupt, or that hangs. This is inferred from its source code, and on the unit only working applications were tried. It does not cover a damaged boot area, for which only a dongle helps. Section 4.6 of `docs/research/device-safety.md` holds the evidence, the test, and the limits, and Section 4.9 the test with a build of this project.
 
 ### 5.2. Bootstrap Rule
 
@@ -275,7 +275,7 @@ On the Raspberry Pi 2, the agent checks the kernel log after each backup, and ma
    m-flasher find
    ```
 
-   The check passes when `lsusb` prints exactly one line and `m-flasher find` prints exactly one line that starts with `/dev/sg`. If `lsusb` prints a line and `m-flasher find` reports that the `sg` driver is missing, load the module as in Section 7.1 and repeat the check.
+   The check passes when `lsusb` prints exactly one line and `m-flasher find` prints exactly one line that starts with `/dev/sg`. If `lsusb` prints a line and `m-flasher find` reports that the `sg` driver is missing, load the module as in Section 7.1 and repeat the check. If `lsusb` prints a line and `m-flasher find` lists no unit, repeat the check after a few seconds, because M-Flasher finds a unit about 1 s later than `lsusb` (Section 4.9 of `docs/research/device-safety.md`).
 
    Stop if the check still fails. Do not try other MIDI ports by guessing.
 
@@ -522,7 +522,7 @@ The list also refuses the erase that the `7F` message causes, so the firmware le
 
 The firmware runs only at a CPU clock of 320 MHz, which it sets at start-up (SAFE-13). No call that sets the clock was found in fm1-rust, so this project has its own. Section 3 of `docs/design/clock-and-status.md` specifies it.
 
-The code is not part of the recovery core. It runs directly after the core has started, so that the watchdog and the failed-boot counter catch a clock switch that hangs. It switches only from the state that the V15 bootloader leaves, which M-Bootloader 3.1 is expected to leave too, keeps the state of the V16 bootloader, and measures the clock in both cases. If the state is unknown or the check fails, the build stops, and after three such starts the unit enters download mode. A record in RAM then names the failed step. Its file is on the dependency list, so a change to it changes the dependency hash and needs a new bootstrap session. SAFE-13 applies to every flashed build, so a bootstrap session never uses a build without this code.
+The code is not part of the recovery core. It runs directly after the core has started, so that the watchdog and the failed-boot counter catch a clock switch that hangs. It switches only from the state that the V15 bootloader leaves, which M-Bootloader 3.1 leaves too (inferred, Section 2.3 of `docs/research/hardware.md`), keeps the state of the V16 bootloader, and measures the clock in both cases. If the state is unknown or the check fails, the build stops, and after three such starts the unit enters download mode. A record in RAM then names the failed step. Its file is on the dependency list, so a change to it changes the dependency hash and needs a new bootstrap session. SAFE-13 applies to every flashed build, so a bootstrap session never uses a build without this code.
 
 ### 9.4. Analogue Output of Test Builds
 
@@ -550,11 +550,11 @@ USB audio lets an agent judge sound with nothing connected to the jack. While bu
 
 ## 11. Open Questions
 
-1. Does the patched M-Flasher build write a whole application correctly? Writing one test sector and the boot area worked (Section 4.6 of `docs/research/device-safety.md`), and the first bootstrap session tests the rest. Section 8.1 of `docs/design/flash-gate.md` proposes how a package gets to the Raspberry Pi 2.
+1. Does the patched M-Flasher build write a large application correctly? It has written one of 20 KiB correctly (Section 4.9 of `docs/research/device-safety.md`).
 2. Does the USB key work after a watchdog reset? If it does, a dongle that stays connected could remove the need for a person.
 3. Does the owner lift SAFE-14 by approving writes to `0xE0000..0xE5000`? The gate would then also have to check the `VM` record and the loader mark of the package.
-4. Does the watchdog survive the reset into download mode, and what does the ROM do with it? Does the ROM also reach download mode after a reset at 320 MHz (Section 3.5 of `docs/design/clock-and-status.md`)?
-5. How long does the battery last with the 5 V off? The answer decides how long a session may be, and how often the unit has to charge while builds are tested.
+4. Does a running watchdog survive the reset into download mode, and what does the ROM do with it? The unit stayed in download mode for minutes after the recovery core had stopped the watchdog, which speaks against one that still runs (inferred). The other part of this question is answered: the ROM reaches download mode after a reset at 320 MHz. Section 4.9 of `docs/research/device-safety.md` holds both results.
+5. How long does the battery last with the 5 V off? The two counts in Section 8 of `docs/research/hardware.md` do not show it. The answer decides how long a session may be, and how often the unit has to charge while builds are tested.
 6. Does the slide switch reset the chip while USB is connected?
 7. Does the owner accept the dongle exception in SAFE-5, the addition to SAFE-6 with the conditions of Section 5.4, the rule there on the 5 V, SAFE-8 to SAFE-21, and with them the limits of 5 minutes, 30 s, and 3 failed starts? Section 13 of `docs/design/recovery-core.md` asks about the limits inside the core, and Section 6 of `docs/design/clock-and-status.md` about the stop at an unknown clock.
 8. Does the owner accept that a new compiler version, or any other change to the toolchain pins or the compiler flags, needs a new bootstrap session? This project proposes it, because a new compiler can change the machine code of the glue while its source stays the same. The dependency hash already covers the pins and the flags (Section 9.1).

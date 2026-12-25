@@ -68,9 +68,9 @@ The timing program has answered parts of these questions before M4, on CPU0, in 
 | 8 | The modulation of a full load, and one track with 8 voices | The cost of each modulator, connection, and target |
 | 3 to 7, and 9 | Nothing | Everything |
 
-`docs/design/benchmark.md` proposes how each question is measured, and which result leads to which decision. The first bootstrap session does not wait for the benchmark, which needs a second one (proposal).
+`docs/design/benchmark.md` proposes how each question is measured, and which result leads to which decision. The first bootstrap session did not wait for the benchmark, which needs a session of its own (proposal).
 
-Question 9 is a point for the first session on the unit. The first image has neither the interface nor the sequencer, so its answer is only an upper limit, and M5 has to repeat the measurement. No image measures it yet.
+Question 9 is a point for a later session on the unit, because no image measures it yet. An image without the interface and the sequencer gives only an upper limit, so M5 has to repeat the measurement.
 
 If the answers show that the plan does not fit, sound design depth comes first (OD-5). The first step is then a control tick of 64 frames (OD-51), which removes no feature, the second is one drum track instead of two (OD-52), and the third is fewer voices. Section 5.3 of `docs/design/benchmark.md` gives the whole order.
 
@@ -140,7 +140,7 @@ No design for the tool exists, and its place in the order is open. Changing samp
 ## 8. Open Questions
 
 1. Does the owner still want a recovery dongle, for a damaged boot area? No milestone waits for it.
-2. Does writing a whole application from the Raspberry Pi 2 work with the unit (question 1 in Section 11 of `docs/design/device-access.md`)? If it does not, the x86-64 fallback computer takes over.
+2. Does writing a large application from the Raspberry Pi 2 work with the unit? One of 20 KiB did (question 1 in Section 11 of `docs/design/device-access.md`). If a large one does not, the x86-64 fallback computer takes over.
 3. What does the owner want next after the note effects?
 
 ## 9. Security Considerations

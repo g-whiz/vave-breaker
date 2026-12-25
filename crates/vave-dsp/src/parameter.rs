@@ -41,6 +41,18 @@ macro_rules! parameter {
                 }
             }
 
+            /// Returns the parameter for `value`, limited to the range of the type.
+            /// Something that is not a number gives [`MIN`](Self::MIN).
+            #[inline]
+            #[must_use]
+            pub const fn limited(value: f32) -> Self {
+                if value >= $min {
+                    Self(if value < $max { value } else { $max })
+                } else {
+                    Self($min)
+                }
+            }
+
             /// Returns the value in the unit of the type.
             #[inline]
             #[must_use]
