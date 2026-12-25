@@ -339,8 +339,11 @@ The chip reads MASTER through an ADC on pin PB6, so its position changes the vol
 | --- | --- | --- | --- |
 | Keys | 27, from F3 to G5, each with an LED | [MAN] [OPEN] | High |
 | Key velocity | No dedicated sensor. Community code derives velocity from the ADC on all keys, and pressure on the lower 20. | [WIKI-CTRL] | Medium |
+| White and black keys | 16 white and 11 black | [RUST-BSP] `fm1/src/panel/state.rs`, code | High |
 | Buttons | 14, each with an LED | [MAN] | High |
+| Names of the buttons | OCT-, OCT+, FX, SEL, ENV, LFO, EDIT, GLO, HOME, SAVE, ARP, SEQ, PLAY/STOP, and REC. This is the order of the button numbers in the code, not the layout of the panel. | [RUST-BSP] `fm1/src/panel/controls.rs`, code | High |
 | Encoders | 7, endless, with no push switch | [MAN] [WIKI-CTRL] | High |
+| Names of the encoders | SELECT, PRESETS, ALGORITHM, and 1 to 4 | [RUST-BSP] `fm1/src/panel/controls.rs`, code | High |
 | MASTER | Potentiometer, 10-bit | [OPEN] [BSP] | High |
 | Screen | 1.54 inch, 240 x 240 pixels, RGB565, ST7789 class | [MAN] [OPEN] | High |
 | Screen bus | Write-only SPI with DMA. A full frame takes about 77 ms at 12 MHz. | [BSP] [EMU] | High |

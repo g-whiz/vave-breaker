@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-24 |
+| Date | 2026-12-25 |
 | Applies to | The order of the work, from the repository to the full feature set |
 
 ## Abstract
@@ -37,7 +37,13 @@ Section 2 of `docs/design/architecture.md` defines the musical and technical ter
 
 M3 does not depend on M2, so the two can run side by side.
 
-The owner and the agents plan the screens and controls together after the first flash of this project's firmware, which is the bootstrap session of M4 (OD-48). This work runs beside the rest of M4 and M5, because M6 needs its result. Settling the interface modes (OD-34) in the same work is a proposal. The planning also takes up the idea of tetrapod blocks and a breakwater on the screen (OD-54).
+The owner and the agents plan the screens and controls together (OD-48), and `docs/design/interface.md` records the results. This work waits for no milestone and runs beside M3 to M5, because M6 needs its result. Settling the interface modes (OD-34) in the same work is a proposal. The planning also takes up the idea of tetrapod blocks and a breakwater on the screen (OD-54).
+
+The owner judges the interface on the unit and not on the published page (OD-133). The project therefore proposes to build a firmware with the interface for the unit before further work on the page. It takes the drivers for the screen and the controls from M5, and waits for neither the rest of M4 nor the rest of M5.
+
+This firmware needs a new bootstrap session (Section 5.2 of `docs/design/device-access.md`). The owner has to approve the session and be present. A build with sound is an audible build, so the owner has to approve each one in the current session and be present (SAFE-20 in Section 4 of the same document).
+
+The page still has to show filled chops in the sampler (OD-134), and it may use the real recordings for them (OD-137). Section 1 of `docs/design/interface.md` says what has to change before that.
 
 The recovery core, the switch to 320 MHz, and the build gate are built after M2 and tested in the emulator before M4 flashes anything. The clock switch is a separate change that follows the recovery core. The flash allow-list stays empty until the firmware saves something. Sections 8 and 9 of `docs/design/device-access.md` state the requirements, `docs/design/recovery-core.md` specifies the recovery core, `docs/design/clock-and-status.md` the clock switch, and `docs/design/flash-gate.md` the build gate.
 
@@ -80,13 +86,15 @@ The owner chose a thin slice of everything:
 
 - 4 tracks (OD-4), with the sampler, the drum kit, and the virtual analogue synthesizer.
 - A step sequencer with one looping clip per track (OD-36, OD-46) and values per step.
+- Step recording, which is the main way to enter a melody (OD-76). Having it already in this version is a proposal.
+- A chance for each note, which `vave-seq` already plays (proposal).
 - A few modulators.
 - Glide for the synthesizer, with two curves (OD-47).
 - The clean filter and distortion as inserts.
 - Shared delay and reverb.
 - A basic mixer.
-- Saving when stopped, and only on request (OD-59).
-- Several projects (OD-58) and the choice of one at power-on (OD-60). The owner decided on both features, and having them already in this version is a proposal.
+- Saving when stopped, on request and by default when the user opens another project (OD-59).
+- Several projects (OD-58) and the choice of one at power-on, or an empty project if none is saved (OD-60). The owner decided on both features, and having them already in this version is a proposal.
 
 `docs/design/engine.md` proposes the design of the instruments, inserts, sends, and mixer for this version.
 
@@ -98,10 +106,11 @@ Swing, live recording, and the external clock come right after the first playabl
 
 | Group | Content |
 | --- | --- |
-| Timing and recording | Swing, live recording, and the external clock, right after M6. Micro-timing, step recording, continue, and jumps come with them (proposal). |
+| Timing and recording | Swing, live recording, and the external clock, right after M6. Micro-timing, continue, and jumps come with them (proposal). |
 | Note effects | The core effects of OD-25, with the tunings of OD-30 and OD-31, for the synthesizer. The rhythm effects of OD-33 for the drum kit and the sampler. Bouncing repeats come later than the core effects (OD-26). The proposed order of the core effects is the one in which OD-25 lists them. |
 | Arrangement | 4 clips per track (OD-37) and 4 scenes (OD-56). Key and mode per scene need the scenes, so they arrive here and not with the note effects (OD-32). A scene has no tuning, because tuning is only a note effect of each track (OD-45). |
 | Insert effects | Compressor, gate, multiband EQ, and ring modulation |
+| Sends | One free effect for each of the two sends, with delay and reverb at the start (OD-113). The free effects replace the fixed delay and the fixed reverb of the engine and the stored format. The format should change before its version 1 is fixed (proposal, Section 8 of `docs/design/project-format.md`). |
 | Filters | Acid or dirty, then comb, formant, and phaser (owner's order) |
 | Synthesizer engines | FM, then wavetable (owner's order), and physical modelling as the fourth engine (OD-57) |
 | Glide | An adjustable glide curve (OD-47) |
@@ -109,10 +118,25 @@ Swing, live recording, and the external clock come right after the first playabl
 | Modulation | More modulator types, first the envelope follower (OD-44) |
 | Sidechain | For the compressor, the gate, and the envelope follower |
 | USB audio | 4 stereo tracks beside the master |
-| Storage | Saving during playback. Several projects (OD-58) and the choice at power-on (OD-60) also belong here if the owner refuses the proposal of Section 5. |
+| Storage | Saving during playback. Switching projects without stopping the music, for which memory is already reserved (OD-118, and Section 7.1 of `docs/design/architecture.md`). Several projects (OD-58) and the choice at power-on (OD-60) also belong here if the owner refuses the proposal of Section 5. |
 | Experiments | Spectrum display on the FFT unit, then time-stretch |
 
-The owner suggested effects for a performance mode on 2026-12-22. They are a possible later feature, and the details are open (question 14 in Section 10 of `docs/design/architecture.md`).
+On 2026-12-24 the owner confirmed live recording for melodies: "Definitely do keep live recording in the roadmap that also is an essential feature for recording melodies so that should come later." The owner may also want live recording for drums, and for breaks with the sampler: "just add this to the roadmap and then we will consider how to do it later." How that works is open.
+
+The owner suggested effects for a performance mode on 2026-12-22. They are a possible later feature. The owner has put off choosing them, so the details are open (question 14 in Section 10 of `docs/design/architecture.md`).
+
+A time signature for each project is a possible later feature. The owner said on 2026-12-24: "ideally we could let be set for project [...] it could instead just be a roadmap thing to consider as far as feasibility goes later on."
+
+`vave-seq` can already play music in other time signatures, because a clip has 1 to 64 steps of several lengths. Only the bar is fixed at 4 quarter notes (Section 4 of `docs/design/sequencer.md`). The launch quantization and the length of a new clip use it. A time signature would take about 2 bytes in the project format (estimated). Reserving them before the first project is saved would avoid a later change of the format (proposal).
+
+On 2026-12-24 the owner named two uses for computing power that is left. The measurement on the unit (M4) shows whether any is. Neither use is decided:
+
+- A fourth effect slot for each track: "whether we can add a fourth effect slot to each track as that would suit the theme of four very nicely."
+- Animations: "Alternatively, we may also want to consider whether we want to use some of the compute budget for the purposes of adding animations or other kinds of graphical sugar to the UI."
+
+The stored format should reserve the fourth effect slot before its version 1 is fixed (proposal, Section 8 of `docs/design/project-format.md`). Adding the slot later would then need no change of the format.
+
+On 2026-12-25 the owner wished for note effects that differ between the instruments of a drum kit: "ideally, we can have different note fx per drum instrument". This is not decided, and its cost is not known. The present design has one chain of note effects for each track (Section 6.5 of `docs/design/architecture.md`).
 
 On 2026-12-23 the owner offered to develop some presets once the interface is in good shape. A preset saved separately from a project is a proposal, and no design for it exists.
 
@@ -123,8 +147,13 @@ A web tool is a later feature. The owner named the first four of its features on
 - Edit presets.
 - Change the samples that are loaded on the unit.
 - Match a drum sound to a recording. The user drops a drum sample into the tool, and an optimizer on the computer finds the closest settings of the drum engine. The user can then put these settings on the unit, which receives only the parameter values. An agent proposed this feature, and the owner agreed on 2026-12-24.
+- Follow a tutorial in the browser beside the unit. The web tool would keep the state of the tutorial through USB communication. The owner named this on 2026-12-24 as an idea for later, while brainstorming, and has not decided on it.
 
 No design for the tool exists, and its place in the order is open. Changing samples depends on question 5 in Section 10 of `docs/design/architecture.md`, which asks how samples get onto the unit. Matching a drum sound depends on the optimizer that fits the project's own 808 and 909 sounds, and how close the matches come is an open question.
+
+The demo project of OD-60 depends on the export of projects in a format that can be put back onto the unit. The owner makes it once this export exists.
+
+For the tutorial, the firmware would have to report over USB which screen is open and which controls are used. No message for this is designed.
 
 ## 7. Risks
 

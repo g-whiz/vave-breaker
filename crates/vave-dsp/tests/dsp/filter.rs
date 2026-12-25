@@ -304,18 +304,18 @@ fn a_filter_recovers_after_an_extreme_input() {
 }
 
 /// Returns the energy of the difference between a [`FixedFilter`] and a [`Filter`], relative
-/// to the sound, in decibels. Both get noise, and the cutoff moves from the first value to
-/// the second one and back in every other tick if they differ.
-fn difference<const HIGH: bool>(cutoffs: [f32; 2], resonance: f32) -> f64 {
+/// to the sound, in decibels. Both get noise, and the cutoff and the resonance move from the
+/// first value to the second one and back in every other tick if they differ.
+fn difference<const HIGH: bool>(cutoffs: [f32; 2], resonances: [f32; 2]) -> f64 {
     let output = if HIGH { Output::High } else { Output::Band };
     let cutoffs = cutoffs.map(|cutoff| Cutoff::new(cutoff).unwrap());
-    let resonance = Resonance::new(resonance).unwrap();
-    let mut exact = Filter::new(output, cutoffs[0], resonance);
-    let mut fixed = FixedFilter::<HIGH>::new(cutoffs[0], resonance);
+    let resonances = resonances.map(|resonance| Resonance::new(resonance).unwrap());
+    let mut exact = Filter::new(output, cutoffs[0], resonances[0]);
+    let mut fixed = FixedFilter::<HIGH>::new(cutoffs[0], resonances[0]);
     let mut random = Random::new(17);
     let (mut error, mut energy) = (0.0, 0.0);
     for tick in 0..2000 {
-        let cutoff = cutoffs[tick / 2 % 2];
+        let (cutoff, resonance) = (cutoffs[tick / 2 % 2], resonances[tick / 2 % 2]);
         exact.set(output, cutoff, resonance);
         fixed.set(cutoff, resonance);
         let mut expected = [0.0; TICK];
@@ -333,23 +333,25 @@ fn difference<const HIGH: bool>(cutoffs: [f32; 2], resonance: f32) -> f64 {
 
 #[test]
 fn a_fixed_filter_differs_from_the_filter_only_by_rounding() {
-    for (cutoffs, resonance, limit) in [
-        ([55.0; 2], 15.4, -38.0),
-        ([874.0; 2], 15.4, -76.0),
-        ([20.0; 2], 0.707, -60.0),
-        ([200.0; 2], 0.707, -95.0),
-        ([1000.0; 2], 4.0, -92.0),
-        ([5000.0; 2], 0.707, -130.0),
-        ([12_000.0; 2], 4.0, -125.0),
-        ([200.0, 220.0], 0.707, -88.0),
-        ([1000.0, 5000.0], 4.0, -104.0),
-        ([5000.0, 12_000.0], 0.707, -130.0),
+    for (cutoffs, resonances, limit) in [
+        ([55.0; 2], [15.4; 2], -38.0),
+        ([874.0; 2], [15.4; 2], -76.0),
+        ([20.0; 2], [0.707; 2], -60.0),
+        ([200.0; 2], [0.707; 2], -95.0),
+        ([1000.0; 2], [4.0; 2], -92.0),
+        ([5000.0; 2], [0.707; 2], -130.0),
+        ([12_000.0; 2], [4.0; 2], -125.0),
+        ([200.0, 220.0], [0.707; 2], -88.0),
+        ([1000.0, 5000.0], [4.0; 2], -104.0),
+        ([5000.0, 12_000.0], [0.707; 2], -130.0),
+        ([1000.0; 2], [0.707, 15.4], -90.0),
+        ([5000.0; 2], [15.4, 0.707], -100.0),
     ] {
-        let band = difference::<false>(cutoffs, resonance);
-        let high = difference::<true>(cutoffs, resonance);
+        let band = difference::<false>(cutoffs, resonances);
+        let high = difference::<true>(cutoffs, resonances);
         assert!(
             band < limit && high < limit,
-            "{cutoffs:?} Hz, {resonance}: {band} and {high} dB"
+            "{cutoffs:?} Hz, {resonances:?}: {band} and {high} dB"
         );
     }
 }
@@ -369,5 +371,62 @@ fn splitting_a_block_changes_nothing_in_a_fixed_filter() {
             band.process(left);
             high.process(right);
         }
+    });
+}
+
+/// Returns a filter for the left channel and one for the right.
+fn fixed_filters(cutoff: f32, resonance: f32) -> (BandPass, HighPass) {
+    let cutoff = Cutoff::new(cutoff).unwrap();
+    let resonance = Resonance::new(resonance).unwrap();
+    (
+        BandPass::new(cutoff, resonance),
+        HighPass::new(cutoff, resonance),
+    )
+}
+
+#[test]
+fn a_fixed_filter_with_jumping_parameters_stays_finite_and_then_falls_silent() {
+    let (mut band, mut high) = fixed_filters(1000.0, 2.0);
+    assert_stays_finite(|random, left, right| {
+        let cutoff = Cutoff::new(random.between(20.0, 20_000.0)).unwrap();
+        let resonance = Resonance::new(random.between(0.5, 40.0)).unwrap();
+        band.set(cutoff, resonance);
+        high.set(cutoff, resonance);
+        band.process(left);
+        high.process(right);
+    });
+    assert_falls_to(1e-6, 20, |left, right| {
+        band.process(left);
+        high.process(right);
+    });
+}
+
+#[test]
+fn a_fixed_filter_at_the_ends_of_its_range_stays_finite_and_then_falls_silent() {
+    for cutoff in [20.0, 20_000.0] {
+        for resonance in [0.5, 40.0] {
+            let (mut band, mut high) = fixed_filters(cutoff, resonance);
+            assert_stays_finite(|_, left, right| {
+                band.process(left);
+                high.process(right);
+            });
+            assert_falls_to(1e-6, 20, |left, right| {
+                band.process(left);
+                high.process(right);
+            });
+        }
+    }
+}
+
+#[test]
+fn a_fixed_filter_recovers_after_an_extreme_input() {
+    let (mut band, mut high) = fixed_filters(1000.0, 40.0);
+    let (mut left, mut right) = ([1e30; 128], [-1e30; 128]);
+    band.process(&mut left);
+    high.process(&mut right);
+    assert!(left.iter().chain(&right).all(|sample| sample.is_finite()));
+    assert_falls_to(1e-6, 20, |left, right| {
+        band.process(left);
+        high.process(right);
     });
 }

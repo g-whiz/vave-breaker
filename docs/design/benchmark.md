@@ -43,7 +43,7 @@ All kernels are written from the cited descriptions, and no code is copied. The 
 | Delay | 16-bit line at half the rate, with a half-band filter, interpolation from 8 points, and feedback | 128 bytes | Stereo, plus `line: &mut [i16]` |
 | Reverb | Four all-pass diffusers into a recirculating tank [PLATE], 16-bit at half the rate | 256 bytes, and at most 32 KiB lent | As the delay |
 | Decoder | 4-bit mono IMA ADPCM [IMA] in 256-byte blocks of 505 samples [RIFF], with linear interpolation | 32 bytes | `render(&mut self, data: &[u8], output: &mut [f32]) -> Result<(), DecodeError>` |
-| FM pair | Phase modulation of one sine by another, with feedback, on `sine` of `vave-dsp` [FM] | 48 bytes | `render(&mut self, output: &mut [f32])` |
+| FM pair | Phase modulation of one sine by another, with feedback, on a sine of its own with a polynomial of degree 5 [FM] | 48 bytes | `render(&mut self, output: &mut [f32])` |
 | Noise | Linear congruential generator into the band-pass output of the filter, with a gain that keeps the level (Section 4.3 of `docs/design/engine.md`) | 96 bytes | `render(&mut self, output: &mut [f32])` |
 | Drum models | `Kick`, `Snare`, `Metal`, and `Clap`, and the loops and oscillators of `Metal` (Section 4.3.1 of `docs/design/engine.md`) | 328 bytes, 12 for the oscillators, and 14,784 bytes lent for the loops | `render(&mut self, output: &mut [f32])`. `Metal` also takes the square waves. |
 | Ring-down | Two critically damped decays for each channel, which start from the last 64 samples of a voice (Section 5.6 of `docs/design/engine.md`) | 48 bytes | `stop(&mut self, last: [&[f32; 32]; 2], gain: &StereoGain)`, and `add(&mut self, left: &mut [f32], right: &mut [f32])` |
@@ -53,7 +53,15 @@ All kernels are written from the cited descriptions, and no code is copied. The 
 
 The filter computes its coefficients for groups of 8 frames, and only while a parameter moves. An output that does not change has a loop of its own, which leaves out the mix of the three outputs. `process_mono` filters one channel, so a voice pays for one channel only.
 
-The FM pair rounds its phase shift to 1/2,097,152 of a turn, which moves the phase by at most 0.0000015 radians (calculated). The error of `sine` stays below 0.000001. At an index of 10, the pair is within 0.00002 of its equation without feedback, and within 0.00006 at a feedback of 0.5. At a feedback of 1, the modulator amplifies its own rounding. The root mean square of the error is then at most -85 dB relative to the tone for modulators from 20 Hz up, and single samples reach -68 dB. For modulators down to 2.5 Hz it is at most -80 dB (measured on the host, with a feedback of 1 and an index of 10).
+The FM pair rounds its phase shift to 1/2,097,152 of a turn, which moves the phase by at most 0.0000015 radians (calculated). Its sine has an error of at most 0.00007, where `sine` stays below 0.000001. The modulation multiplies this error, so the largest one comes at an index of 10. The table gives it relative to the tone, for modulators from 20 Hz up (measured on the host over 10 s for each pitch):
+
+| Feedback | Root mean square | Largest sample | Limit of the test |
+| --- | --- | --- | --- |
+| 0 | -65 dB | 0.0007 | 0.0009 |
+| 0.5 | -64 dB | 0.0013 | 0.0017 |
+| 1 | -62 dB | 0.0081 | 0.0085 |
+
+At a feedback of 1, the modulator also amplifies its own error. For modulators from 2.5 to 10 Hz, the root mean square is then -60 dB, and single samples are off by up to 0.018, which no test covers. Section 4.3.5 of `docs/design/engine.md` gives the reason for the shorter sine.
 
 [PLATE] gives its delay lengths for 29,761 Hz. At 22.05 kHz they take 32.5 KiB (Section 4 of `docs/research/feasibility.md`), so the reverb shortens them by 2% to fit the 32 KiB of the architecture. It gives each delay and each output a loss for its length instead of four decay factors, because a short decay would otherwise not lower the first 150 ms.
 
@@ -418,7 +426,7 @@ The tables show the slowest block of each load in thousands of cycles, with the 
 
 | Case at 3 | Both cores | CPU1 | CPU0 | Left on CPU1 | Other core, on CPU1 | Left on CPU0 | Other core, on CPU0 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Slowest load | 939 | 619 | 326 | 105 | 35 | 35 | 17 |
+| Slowest load | 941 | 620 | 327 | 104 | 34 | 35 | 17 |
 | The same with 2 synthesizer tracks on CPU0 | 960 | 618 | 349 | 107 | 35 | 12 | 18 |
 | With a control tick of 64 frames (OD-51) | 844 | 565 | 283 | 161 | 32 | 80 | 15 |
 | The same with 2 synthesizer tracks on CPU0 | 858 | 565 | 297 | 161 | 32 | 65 | 15 |
@@ -426,7 +434,7 @@ The tables show the slowest block of each load in thousands of cycles, with the 
 | The same with 2 synthesizer tracks on CPU0 | 914 | 571 | 349 | 154 | 32 | 12 | 18 |
 | With both | 797 | 517 | 283 | 209 | 29 | 80 | 15 |
 | The same with 2 synthesizer tracks on CPU0 | 812 | 517 | 297 | 209 | 29 | 65 | 15 |
-| Busy load | 861 | 571 | 297 | 154 | 32 | 65 | 15 |
+| Busy load | 862 | 572 | 298 | 154 | 31 | 65 | 15 |
 
 The first and the last row of both tables come from the present image. The other rows come from earlier builds, less what the shorter sine of the FM pair now saves in their drum hits. That is 10 at `"s"` and 16 at 3 with two drum tracks, and half of it with one (calculated).
 
@@ -437,17 +445,17 @@ These cases keep no cycles on CPU0, by the calibrated value plus 3% and the work
 - At `"s"`: the slowest load and OD-52 alone, which are over the limit. The slowest load is also over the limit of CPU1 with the 3%.
 - At 3: the slowest load and OD-52 alone, if CPU0 renders 2 synthesizer tracks. What is left there is about 6 thousand less than the work of the other core takes. With the break track, 18 thousand are left.
 
-All other cases keep cycles on both cores. CPU0 is the tight one: 9 thousand are left with OD-51 and 11 in the busy load at `"s"`, and 50 and 49 at 3. At 3, 68 to 103 cache misses use this up at 720 or 480 cycles each (calculated). A block of the busy load runs 587 lines on CPU1 at 3, and the cache holds 512.
+All other cases keep cycles on both cores. CPU0 is the tight one: 9 thousand are left with OD-51 and 11 in the busy load at `"s"`, and 50 and 49 at 3. At 3, 68 to 103 cache misses use this up at 720 or 480 cycles each (calculated). A block of the busy load runs 584 lines on CPU1 at 3, and the cache holds 512.
 
 The rows with OD-51 and OD-52 are calculated from the parts and not from a build, and so are their instructions. A longer control tick halves the modulation, which saves 110 at `"s"` and 94 at 3. It also sets the parameters of the voices and effects half as often, which the rows do not count. The other track saves 53 and 54.
 
 Step 3 of Section 5.3 follows after step 2. Half of the voices of the 2 synthesizers that are then left save 70 at `"s"` and 62 at 3, and also their part of the modulation (calculated).
 
-The low and the high value of the slowest load are 1,093 to 1,245 at `"s"` and 945 to 1,075 at 3. Those of the busy load are 1,006 to 1,149 and 864 to 984. A block of the slowest load in which no note starts takes at least 1,006 at `"s"` and 878 at 3 by the calibrated value.
+The low and the high value of the slowest load are 1,093 to 1,245 at `"s"` and 946 to 1,076 at 3. Those of the busy load are 1,006 to 1,149 and 865 to 985. A block of the slowest load in which no note starts takes at least 1,006 at `"s"` and 879 at 3 by the calibrated value.
 
 These figures also move when only the code around the loads changes. While `vave-engine` grew up to the mixer, the slowest load took between 1,089 and 1,094 at `"s"`, and it computed the same bits. Most of the difference lies in the drum hits. The cause is probably that the compiler inlines other functions once they have a second caller (inferred). A difference of up to 0.5% between two versions therefore says nothing about a kernel.
 
-A stage can cost more in another block than in the slowest one. If each stage took its largest value at once, the slowest load would take 1,083 at `"s"`, and the busy load 1,006 instead of 996. The part of CPU0 in the busy load would take 342 instead of 333. At 3, the busy load would take 870 instead of 861 and its part of CPU0 304 instead of 297. No block of the loads takes that much, because the stages need the most in different blocks.
+A stage can cost more in another block than in the slowest one. If each stage took its largest value at once, the slowest load would take 1,083 at `"s"`, and the busy load 1,006 instead of 996. The part of CPU0 in the busy load would take 342 instead of 333. At 3, the busy load would take 871 instead of 862 and its part of CPU0 304 instead of 298. No block of the loads takes that much, because the stages need the most in different blocks.
 
 One track costs this much, with its modulation, its three inserts, and its level and pan:
 
@@ -552,7 +560,7 @@ The estimate leaves out these costs, which come on top:
 
 | Cost | Size |
 | --- | --- |
-| Instruction cache | A block of either load runs code from 493 to 494 lines of 64 bytes at `"s"` and 595 to 597 at 3, which is about 32 and 38 KB. If none of it is cached, the misses add 237 to 356 thousand cycles at `"s"` and 286 to 430 at 3 (calculated). This takes 480 cycles for a line, as measured for sequential code, or the 720 that the model of [MATRYOSHKA-EMU] fitted. |
+| Instruction cache | A block of either load runs code from 493 to 494 lines of 64 bytes at `"s"` and 591 to 593 at 3, which is about 32 and 38 KB. If none of it is cached, the misses add 237 to 356 thousand cycles at `"s"` and 284 to 427 at 3 (calculated). This takes 480 cycles for a line, as measured for sequential code, or the 720 that the model of [MATRYOSHKA-EMU] fitted. |
 | Flash reads of samples | Unknown. The estimate charges a load from flash like one from RAM. |
 | Both cores at work | The model of [MATRYOSHKA-EMU] charges 0.1 cycle more for each instruction. For the slowest load, that is 51 to 52 thousand cycles for both cores together, which is about 5% (calculated). |
 | Sequencer | 29,600 instructions in the median block while 4 clips play, and 287,000 in the most expensive block known (Section 12 of `docs/design/sequencer.md`). Its cost in cycles is not estimated. |
@@ -563,7 +571,7 @@ The estimate leaves out these costs, which come on top:
 | Safety limiter | 34 cycles per frame at `"s"`, or 4,300 per block, by the calibrated value. The low and the high value are 35 and 43. A NaN in every frame raises the calibrated value to 68. |
 | Note effects | Unknown |
 
-The instruction cache has 512 lines (32 KB). If both cores share it, the lines of both count, and the code of a block fits at `"s"` and not at 3, where some of it is read from flash again in each block. If each core has a cache of its own, CPU0 needs 347 lines and CPU1 587 at 3. How much stays in the cache also depends on the number of ways, on which the sources disagree (Section 10 of `docs/research/hardware.md`), and on the other code that runs.
+The instruction cache has 512 lines (32 KB). If both cores share it, the lines of both count, and the code of a block fits at `"s"` and not at 3, where some of it is read from flash again in each block. If each core has a cache of its own, CPU0 needs 349 lines and CPU1 584 at 3. How much stays in the cache also depends on the number of ways, on which the sources disagree (Section 10 of `docs/research/hardware.md`), and on the other code that runs.
 
 At `"s"`, jumps and the registers that they save take 22% of the slowest load, and a block makes 2,700 calls. With `opt-level = 3`, a block makes 1,100 calls, jumps fall to 18%, and the load falls by 13%. The results stay the same bit for bit. With the same setting for `vave-kernels`, which here stands in for the engine, the low estimate falls by another 3%, and the code of `vave-dsp-check` grows by another 25 KB.
 
@@ -594,9 +602,9 @@ The profile of the firmware sets `opt-level = 3` for `vave-dsp`, `vave-mod`, and
 
 | Item | All at `"s"` | Engine at 3 |
 | --- | --- | --- |
-| Slowest load | 1,081 | 939 |
-| Kernel `synthesizer`, stage of the synthesizer | 142 | 115 |
-| `vave-dsp-check` | 564,600 bytes | 632,268 bytes |
+| Slowest load | 1,081 | 941 |
+| Kernel `synthesizer`, stage of the synthesizer | 142 | 116 |
+| `vave-dsp-check` | 564,600 bytes | 689,364 bytes |
 | `vave-firmware`, which holds only the test tone | 18,588 bytes | 18,588 bytes |
 | Program of `docs/design/ram-timing.md` | 274,764 bytes | 307,764 bytes |
 

@@ -3,16 +3,16 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-24 |
+| Date | 2026-12-25 |
 | Applies to | The portable crate `vave-project`: the stored project, its versions, its validation, and the project store |
 
 ## Abstract
 
-A project is stored as a header of fixed layout and a body of tagged sections, each with its length. The body of the largest project takes 14,256 bytes, so 4 projects and one free place fit in 80 KiB. The firmware saves only when the user asks for it. A save writes to a free place, then programs the header, and then confirms it on a page of its own, so a power cut leaves the old project or the new one. A load checks every byte before it changes the open project, and refuses a project as a whole.
+A project is stored as a header of fixed layout and a body of tagged sections, each with its length. The body of the largest project takes 14,256 bytes, so 4 projects and one free place fit in 80 KiB. The firmware saves when the user asks for it and, by default, before another project opens. A save writes to a free place, then programs the header, and then confirms it on a page of its own, so a power cut leaves the old project or the new one. A load checks every byte before it changes the open project, and refuses a project as a whole.
 
 ## 1. Introduction
 
-The owner decided on a project format that runs on the host (OD-2), 4 projects (OD-58), saving only on request and while playback is stopped (OD-18, OD-59), a list of projects at power-on (OD-60), and names for projects only (OD-61). The owner also decided what a project holds: 4 tracks (OD-4), 4 clips per track (OD-37), 4 scenes (OD-32, OD-56), notes with three values (OD-16), lanes with a phantom step (OD-15, OD-41), 4 modulators (OD-55), 32 connections, and 4 macros per track (OD-43), 3 inserts and shared sends (OD-6), a mixer and a master chain (OD-9), user tunings (OD-30) that each track selects (OD-45), and one random seed, frozen by default (OD-40), and 16 chops for a sampler (OD-91).
+The owner decided on a project format that runs on the host (OD-2), 4 projects (OD-58), saving only while playback is stopped (OD-18), on request and by default before another project opens (OD-59), a list of projects at power-on if any is saved (OD-60), and names for projects only (OD-61). The owner also decided what a project holds: 4 tracks (OD-4), 4 clips per track (OD-37), 4 scenes (OD-32, OD-56), notes with three values (OD-16), lanes with a phantom step (OD-15, OD-41), 4 modulators (OD-55), 32 connections, and 4 macros per track (OD-43), 3 inserts and shared sends (OD-6), a mixer and a master chain (OD-9), user tunings (OD-30) that each track selects (OD-45), one random seed, frozen by default (OD-40), and 16 chops for a sampler (OD-91).
 
 Everything else here is a proposal. Section 3 of `docs/design/architecture.md` holds the decisions, and its Section 5 the proposals cited as PROP.
 
@@ -385,7 +385,7 @@ If two copies have the same sequence number, the one in the lower place counts a
 
 ### 7.2. Order of a Save
 
-The firmware saves only when the user asks for it. Stopping playback never saves (OD-59), so changes that were not saved are lost when the unit is switched off.
+The firmware saves when the user asks for it and, by default, before another project opens. Stopping playback never saves (OD-59), so changes that were not saved are lost when the unit is switched off.
 
 A save runs only while playback is stopped and the output is muted, because a plain erase of a sector keeps interrupts off for 17 to 18 ms (Section 4.2 of `docs/research/hardware.md`). The crate cannot check this.
 
@@ -646,7 +646,7 @@ Encoding, checking, and calculating the CRCs take additional time, an estimated 
 
 ### 7.8. List of Projects
 
-At power-on, the user chooses the project from a list, and no project opens by itself (OD-60). The content of the list is a proposal. The planning of the screens (OD-48) decides its layout.
+At power-on, the user chooses the project from a list, and no saved project opens by itself. If no project is saved, the list does not appear, and an empty project opens (OD-60). It takes the first project slot, and a slot with a damaged or refused project counts as saved, so that the list shows it (proposal). The content of the list is a proposal. The planning of the screens (OD-48) decides its layout.
 
 The list always has 4 entries, in the order of the project slots. Before it appears, the firmware calls `Store::scan`, and `Store::check` for each project slot that has an intact copy. `Store::check` is the first pass of a load, so the list already knows which projects a load would refuse.
 
@@ -660,16 +660,16 @@ The list always has 4 entries, in the order of the project slots. Before it appe
 | Damaged | Number, name, and "damaged" | Offers to delete the project, or to leave it and try again after a restart |
 | Empty | Number and "new", and after an interrupted save also that it did not finish | Opens an empty project |
 
-- An empty project that is opened writes nothing until the user saves it for the first time.
-- Until the user has chosen, the open project is empty, and no notes play.
+- An empty project that is opened writes nothing until its first save, which the user asks for or which comes before another project opens.
+- If the list appears at power-on, the open project is empty and no notes play until the user has chosen.
 - The project slot of the chosen entry is the target of later saves. The user can also save to another project slot, which makes a copy.
 - A refused or damaged project is only deleted or replaced after the user has confirmed it.
 - The list does not offer to delete an empty slot.
-- The same list opens another project later. If the open project has changes that were not saved, the firmware asks first.
+- The same list opens another project later. If the open project has changes that were not saved, the firmware saves them before it opens the other one, or asks first if a setting of the unit says so (OD-59).
 
 ### 7.9. Switching Projects During Playback
 
-This is a proposal for a later version, and the owner has not decided on it (question 11 in Section 12). Until then, a load comes only while playback is stopped.
+The owner decided to reserve the memory for a second project now and to build this feature later (OD-118). The design in this section is a proposal (question 11 in Section 12). Until then, a load comes only while playback is stopped.
 
 The firmware holds a second `Project` in RAM. It loads the next project there beside playback, and switches at a launch time, such as the next bar.
 
@@ -988,7 +988,7 @@ Technical questions:
 
 Later question for the owner:
 
-11. Shall projects be switched without a gap during playback, as Section 7.9 proposes? It takes almost all the memory that is left for the open project, and an old project with changes blocks the next switch until playback stops. The alternative is a short pause for each load.
+11. Does the design of Section 7.9 for switching projects during playback (OD-118) suit the owner? It takes almost all the memory that is left for the open project, and an old project with changes blocks the next switch until playback stops. The alternative is a short pause for each load.
 
 ## 13. Security Considerations
 

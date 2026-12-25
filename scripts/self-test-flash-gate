@@ -878,9 +878,11 @@ case_output_that_tmux_copies_late() {
 }
 
 case_write_keeps_the_lock_when_only_the_script_ends() {
+    fake holder "${BASHPID}"
     write_fails orphaned "unknown: " 3
     unattended 1 flash-gate repeat
     contains output "refused: another session uses the unit"
+    release_write
 }
 
 case_marker_reaches_the_disk_before_the_write() {
