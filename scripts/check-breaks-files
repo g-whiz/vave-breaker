@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'USAGE'
+usage: check-breaks-files DIRECTORY
+
+Checks that DIRECTORY holds exactly LICENCE.txt, SHA256SUMS, breaks.bin, and
+breaks.tsv as regular files, and that SHA256SUMS lists the present checksums of
+the other three. Hidden, ignored, and untracked files count too, so that no
+recording that nobody approved gets into the public repository.
+Exits 1 and names each file that is wrong.
+USAGE
+}
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    usage
+    exit 0
+fi
+if [[ $# -ne 1 ]]; then
+    usage >&2
+    exit 2
+fi
+directory="$1"
+
+status=0
+report() {
+    printf 'check-breaks-files: %q: %s\n' "$1" "$2" >&2
+    status=1
+}
+
+while IFS= read -r -d '' entry; do
+    case "${entry}" in
+        "f LICENCE.txt" | "f SHA256SUMS" | "f breaks.bin" | "f breaks.tsv") ;;
+        *) report "${directory}/${entry#* }" "does not belong here" ;;
+    esac
+done < <(find "${directory}" -mindepth 1 -printf '%y %P\0')
+for name in LICENCE.txt SHA256SUMS breaks.bin breaks.tsv; do
+    [[ -f "${directory}/${name}" ]] || report "${directory}/${name}" "is missing"
+done
+[[ "${status}" -eq 0 ]] || exit 1
+
+cd "${directory}"
+if ! sha256sum breaks.bin breaks.tsv LICENCE.txt | diff --unified=0 --label SHA256SUMS --label "present files" SHA256SUMS - >&2; then
+    printf 'check-breaks-files: SHA256SUMS does not list the present checksums\n' >&2
+    exit 1
+fi

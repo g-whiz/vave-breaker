@@ -44,7 +44,7 @@ There is one FM-1, called the unit, and no spare. An agent MUST read `docs/desig
 12. Documents, API documentation, commit messages, and recipe help use Canadian English and ASCII punctuation.
 13. Hardware and audio facts have sources. A register, a timing, or a limit comes from a cited source or from a measurement by this project, and the two are told apart. An agent that finds no source records an open question and does not guess.
 14. Code and configuration name no file under `docs/`, no section, and no rule identifier. Code states the reason itself. `check-doc-references` checks this.
-15. The repository is public. The agent MUST NOT commit what Section 6 of `docs/writing-documentation.md` lists, such as hostnames, device identifiers, flash dumps, or vendor binaries, because a push cannot be taken back.
+15. The repository is public. The agent MUST NOT commit what Section 6 of `docs/writing-documentation.md` lists, such as hostnames, device identifiers, flash dumps, vendor binaries, or recordings other than the seven in `assets/breaks/breaks.bin`, because a push cannot be taken back.
 16. Licences are checked before reuse. The firmware is GPL-3.0-or-later. Section 2 of `docs/research/prior-art.md` says which code may be reused. Code of GPL-3.0-only firmware is studied and never copied.
 
 ## Project Status
@@ -67,7 +67,8 @@ What exists:
 - The recovery core in the crates `vave-recovery` and `vave-recovery-core`, its glue in `vave-firmware`, and the test build, whose analogue output is silent. All five proofs of the bootstrap session have succeeded on the unit (Section 4.9 of `docs/research/device-safety.md`). The core's own check of REC has not been tested there, because M-Bootloader reads REC first.
 - The switch from 360 to 320 MHz, which leaves a record of each start in RAM, and the status message, both in `vave-firmware`. The switch works on the unit (Section 2.3 of `docs/research/hardware.md`).
 - The host tool `vave-unit`, which sends the messages of `docs/design/device-access.md` and decodes the answers and the records in RAM, and the recipe `unit-build`, which builds it for the Raspberry Pi 2. It runs on the Raspberry Pi 2. It has exchanged messages with the test build on the unit, triggered the recovery functions there, and decoded the records.
-- The host tool `vave-samples`, which turns a part of a WAV file into samples of 3 or 4 bits, and the recipe `samples`, which runs it. The repository holds no samples.
+- The host tool `vave-samples`, which turns a part of a WAV file into samples of 3 or 4 bits, and the recipe `samples`, which runs it.
+- The seven recordings of the breaks in `assets/breaks/`, 11 bars in one file of 175.9 KiB with a table, and the recipe `check-breaks`, which fails if the directory holds any other file. No firmware loads them yet. The repository holds no other recording.
 - The RAM reader in `tools/ram-reader/`, a program for download mode that sends the records of the firmware to the computer. It has read the records of the test build on the unit (Section 4.9 of `docs/research/device-safety.md`).
 - The timing program in `crates/vave-ram-timing/`, which M-Flasher runs in the RAM of the unit in download mode, with its checks and the recipe `unit-timing` (`docs/design/ram-timing.md`). Two versions ran on the unit on 2026-12-23, each at both levels, from RAM and with no flash write (Section 2.2 of `docs/research/hardware.md`). The second one timed the full load, the busy load, and single tracks. The kernels have changed since then, and the present program has not run on the unit. The owner allowed it on 2026-12-23, within the limits of Section 6.1 of `docs/design/device-access.md`. The recipe refuses while the unit holds the build of a bootstrap session, as it does now.
 - The check that the two recovery hashes cover all unsafe code, every nightly feature, every outside crate, and the features of a build, and that the files of these crates are the pinned ones, with the recipe `check-device-build-record` (Section 5.1 of `docs/design/flash-gate.md`). The gate refuses any other build. The programs of this check are on the dependency list, so a change to them needs a new bootstrap session.
@@ -96,6 +97,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | `crates/vave-<name>/` | One crate each. Integration tests, where a crate has them, are in `tests/<name>/main.rs`. |
 | `tools/vave-emulator-runner/` | The host tool that checks device images in the emulator. It is a workspace of its own, with its own `Cargo.lock` and `deny.toml`. |
 | `tools/ram-reader/` | The RAM reader, a program in assembly that M-Flasher uploads to RAM with `run-ram` |
+| `assets/breaks/` | The breaks as compressed samples, their table, their licence note, and the checksums of all three. They are not under the licence of this project. |
 | `assets/rubik/` | The font Rubik with its licence, for the icons and characters of the interface and for its page |
 | `docs/` | The guides, research documents, and design documents |
 | `justfile` | Every recipe, in the groups `checks`, `host`, `rust`, `git`, `device`, and `unit` |
@@ -173,6 +175,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | The icons or characters of the interface | `just interface-shapes`, `just check-interface-shapes` |
 | A Markdown file | `just check-prose <path>`, `just check-typos`, `just check-doc-references` |
 | A manifest | `just check-deny`, `just check-unused-deps`, `just check-toml`, `just check-lint-tables` |
+| The files in `assets/breaks/` | `just check-breaks` |
 | The project store of `vave-project` | `just test-host-long`, which also runs the long tests of `vave-engine` and `vave-seq`, and `just test-host-store-search`, which takes hours |
 | Cargo features | `just check-host-features` |
 | `vave-unit`, for the Raspberry Pi 2 | `just unit-build`, which installs its pinned Rust release |
