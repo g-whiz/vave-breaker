@@ -76,3 +76,14 @@ fn an_even_share_changes_nothing() {
         assert!(Swing::new(grid, 76).is_err());
     }
 }
+
+#[test]
+fn a_swing_returns_the_grid_and_the_share_that_made_it() {
+    for grid in [SwingGrid::Eighth, SwingGrid::Sixteenth] {
+        for share in 50..=75 {
+            let swing = Swing::new(grid, share).unwrap();
+            assert_eq!((swing.grid(), swing.share()), (grid, share));
+        }
+    }
+    assert_eq!(Swing::STRAIGHT.share(), 50);
+}

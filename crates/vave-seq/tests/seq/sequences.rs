@@ -122,7 +122,7 @@ fn command(random: &mut Random, stage: &Stage) -> Command {
         9 | 10 => Command::Quantization(random.item(&QUANTIZATIONS)),
         11 => {
             let scene = SceneIndex::new(random.byte_below(4)).unwrap();
-            Command::Scene(*stage.song.scene(scene))
+            Command::Scene(scene, *stage.song.scene(scene))
         }
         12 => random.item(&[
             Command::CancelScene,

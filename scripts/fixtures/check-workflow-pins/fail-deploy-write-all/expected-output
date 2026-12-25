@@ -1,0 +1,1 @@
+.github/workflows/pages.yml:11: job-level permissions 'write-all' grant more than read access

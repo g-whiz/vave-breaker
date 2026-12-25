@@ -8,21 +8,6 @@ use vave_mod::{ModuleDescriptor, ParameterIndex, Patch, Place, TrackModulation, 
 
 use crate::Recording;
 
-/// Makes a parameter of a kernel from a value and the name of its getter. A value outside the
-/// range counts as the nearer end, and one that is not a number as the lower end.
-macro_rules! limited {
-    ($name:ident, $getter:ident, $value:expr) => {{
-        let value: f32 = $value;
-        $name::new(value).unwrap_or(if value > $name::MAX.$getter() {
-            $name::MAX
-        } else {
-            $name::MIN
-        })
-    }};
-}
-
-pub(crate) use limited;
-
 /// Returns the output that an entry of the list of filter types names.
 pub(crate) fn filter_output(entry: f32) -> Output {
     if entry < 0.5 {

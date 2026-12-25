@@ -61,13 +61,15 @@ fn both_parts_add_up() {
     let tone = part([Norm::ONE, Norm::ZERO], decays);
     let noise = part([Norm::ZERO, Norm::ONE], decays);
     for ((both, tone), noise) in both.iter().zip(&tone).zip(&noise) {
-        assert!((both - tone - noise).abs() < 0.000_001);
+        assert!((both - tone - noise).abs() < 0.000_2);
     }
     let last = |samples: &[f32]| samples.iter().rposition(|sample| *sample != 0.0).unwrap();
     let end = |seconds: f32| seconds * 44_117.6 * 4.0 / 3.0;
     assert_eq!(last(&both), last(&noise));
     #[expect(clippy::cast_precision_loss, reason = "a test has few frames")]
     for (samples, seconds) in [(&tone, 0.05), (&noise, 0.3)] {
-        assert!((last(samples) as f32 - end(seconds)).abs() < 200.0);
+        let ring_down = 1280.0;
+        let end = end(seconds);
+        assert!((end - 200.0..end + 200.0 + ring_down).contains(&(last(samples) as f32)));
     }
 }

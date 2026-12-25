@@ -1,0 +1,138 @@
+#!/usr/bin/env -S python3 -I
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+USAGE = """usage: expand-crate RUSTC ARGUMENT ...
+
+Runs the compiler for Cargo, as its RUSTC_WORKSPACE_WRAPPER. For a crate of the
+device, runs it once more to expand the macros, and tells build-record which source
+files then hold unsafe code. The lint of the compiler does not report what a macro
+of an outside crate brings into a file. Names the file of the module and those of all
+modules around it, because the expanded text does not tell them apart.
+
+The answer is one more message of the compiler with the code expanded_crate, because
+Cargo keeps these messages and repeats them when it does not compile the crate again."""
+
+# The words of unsafe code, and the attributes and the macro that need no such word
+# in a macro of an older edition.
+UNSAFE = {"unsafe", "global_asm", "no_mangle", "export_name", "link_section"}
+# What the derives of the standard library write. Source text can hold neither without a
+# nightly feature, and the lint reports that.
+DERIVED = re.compile(
+    r"unsafe\s+impl\b[^{}]*?\s::core::clone::TrivialClone\s+for\b"
+    r"|unsafe\s*(?=\{\s*::core::intrinsics::unreachable\(\)\s*\})"
+)
+TOKEN = re.compile(
+    r"""
+    (?P<space>\s+|//[^\n]*)
+  | (?P<comment>/\*)
+  | (?P<raw>[bc]?r(?P<hashes>\#*)".*?"(?P=hashes))
+  | (?P<text>[bc]?"(?:\\.|[^"\\])*")
+  | (?P<character>b?'(?:\\(?:x..|u\{[^}]*\}|.)|[^\\'])')
+  | (?P<lifetime>'\w+)
+  | (?P<word>(?:r\#)?\w+)
+  | (?P<other>.)
+    """,
+    re.DOTALL | re.VERBOSE,
+)
+
+
+def tokens(text):
+    place = 0
+    while place < len(text):
+        found = TOKEN.match(text, place)
+        place = found.end()
+        if found.lastgroup == "comment":
+            depth = 1
+            while depth:
+                mark = re.compile(r"/\*|\*/").search(text, place)
+                if not mark:
+                    sys.exit("expand-crate: a comment of the expanded crate has no end")
+                depth += 1 if mark[0] == "/*" else -1
+                place = mark.end()
+        elif found.lastgroup != "space":
+            yield found[0]
+
+
+def module_files(around, folder, name, named_path):
+    """The files that a module may come from, and the folder of its own modules. The
+    expanded text does not show whether a module had a file or stood in one."""
+    files = [path for path in (folder / f"{name}.rs", folder / name / "mod.rs") if path.is_file()]
+    if named_path is None:
+        return files, folder / name
+    named = {(place / named_path).resolve() for place in (around.parent, folder)}
+    found = [path for path in named if path.is_file()]
+    # No dependency list names a path like this, so the build is refused.
+    if len(found) != 1:
+        return [*files, *found, Path(f"unresolved module {name} at {named_path}")], folder / name
+    return [*files, *found], found[0].parent
+
+
+def files_with_unsafe_code(text, start):
+    """The files of each module with unsafe code and of the modules around it."""
+    found = set()
+    modules = [([start], start.parent, 0)]
+    depth = 0
+    named_path = None
+    before = ("", "", "", "")
+    for token in tokens(DERIVED.sub(" ", text)):
+        if token in UNSAFE:
+            found.update(str(file) for files, _, _ in modules for file in files)
+        elif before == ("#", "[", "path", "="):
+            named_path = token.strip('"')
+        elif token == "{":
+            depth += 1
+            if before[-2] == "mod":
+                around = next(files[-1] for files, _, _ in reversed(modules) if files)
+                name = before[-1].removeprefix("r#")
+                modules.append((*module_files(around, modules[-1][1], name, named_path), depth))
+                named_path = None
+        elif token == "}":
+            if modules[-1][2] == depth:
+                modules.pop()
+            depth -= 1
+        before = (*before[1:], token)
+    if depth or len(modules) != 1:
+        sys.exit("expand-crate: the braces of the expanded crate do not match")
+    return sorted(found)
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(USAGE)
+        return 0 if argv else 2
+    # Cargo passes the pipe that limits the number of jobs as an open file.
+    status = subprocess.run(argv, check=False, close_fds=False).returncode
+    source = next((Path(argument) for argument in argv if argument.endswith(".rs")), None)
+    # Build scripts run on this computer, and the dependency list names them.
+    if status or not source or "--target" not in argv:
+        return status
+    expansion = subprocess.run(
+        [*argv, "-Zunpretty=expanded"],
+        check=False,
+        close_fds=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        encoding="utf-8",
+    )
+    if expansion.returncode or not expansion.stdout.strip():
+        print(f"expand-crate: the compiler does not expand {source}", file=sys.stderr)
+        return 1
+    message = {
+        "$message_type": "diagnostic",
+        "message": json.dumps(files_with_unsafe_code(expansion.stdout, source.resolve())),
+        "code": {"code": "expanded_crate", "explanation": None},
+        "level": "warning",
+        "spans": [],
+        "children": [],
+        "rendered": "",
+    }
+    print(json.dumps(message), file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,16 @@
+name: Pages
+on: [workflow_dispatch, workflow_run]
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    environment: github-pages
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish
+        id: deployment
+        uses: actions/deploy-pages@0123456789abcdef0123456789abcdef01234567
+        with:
+          timeout: 60000

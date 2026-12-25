@@ -49,6 +49,8 @@ mod sine;
 #[cfg(test)]
 mod support;
 #[cfg(test)]
+mod switch;
+#[cfg(test)]
 mod tan;
 #[cfg(test)]
 mod three_bit;

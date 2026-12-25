@@ -35,6 +35,12 @@ packager="${toolchain}/packager-${packager_revision:0:16}"
 
 # Only toolchain-install may download, so everything else runs Cargo offline.
 use_toolchain() {
+    local settings
+    # A profile, another source of crates, or a wrapper there would change every build
+    # without a trace in the repository.
+    for settings in "${cargo_home}"/config{,.toml}; do
+        [[ ! -e "${settings}" && ! -L "${settings}" ]] || die "remove ${settings}, because no build may depend on it"
+    done
     [[ -d "${toolchain}" && -e "${ready}" ]] \
         || die "the device toolchain, or a crate that Cargo.lock names, is not installed, run: just toolchain-install"
     export CARGO_HOME="${cargo_home}" CARGO_NET_OFFLINE=true

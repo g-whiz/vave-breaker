@@ -13,13 +13,22 @@ use vave_mod::{
 use vave_seq::{FineOffset, Frame, Key, NoteId, NoteNumber, NoteStart, TICKS, Tuning};
 
 use super::{BLOCKS, Block, TICK};
-use crate::{Digest, Event, Memory, bits, dsp::THREE_BIT_SAMPLES, load::Stage, memory::Lent};
+use crate::{
+    Digest, Event, Memory, bits,
+    dsp::{SAMPLES as FOUR_BIT_SAMPLES, THREE_BIT_SAMPLES},
+    load::Stage,
+    memory::Lent,
+};
 
 /// The hits that sound at once.
 const HITS: usize = 4;
 
 /// The number of blocks from one start of all hits to the next, as in the full load.
 const BLOCKS_PER_BEAT: u32 = 4;
+
+/// The entries of `Sample` with a recording of 3 bits and with one of 4 bits.
+const THREE_BIT: u8 = 1;
+const FOUR_BIT: u8 = 2;
 
 /// The entries of `Sample` with the dearest models.
 const SNARE: u8 = 71;
@@ -36,6 +45,9 @@ const MOVED: [u8; 8] = [1, 2, 3, 4, 8, 9, 10, 11];
 
 /// The brightness and the decay of each hit, which move in a usual patch.
 const USUAL: [u8; 2] = [2, 9];
+
+/// The distance of a moved parameter from the ends of its range.
+const ROOM: u16 = 3000;
 
 const SAMPLE_RATE: f32 = 22_050.0;
 
@@ -68,9 +80,14 @@ pub(super) fn run_plain(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
     run(memory, [CYMBAL, SNARE, SNARE, SNARE], &USUAL, emit);
 }
 
-/// Plays four hits of a recording and a tone while eight parameters of each move.
+/// Plays four hits of a 3-bit recording and a tone while eight parameters of each move.
 pub(super) fn run_recordings(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
-    run(memory, [0; HITS], &MOVED, emit);
+    run(memory, [THREE_BIT; HITS], &MOVED, emit);
+}
+
+/// Plays the same hits from a 4-bit recording.
+pub(super) fn run_four_bit(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+    run(memory, [FOUR_BIT; HITS], &MOVED, emit);
 }
 
 /// Starts four hits at once that all replace a sounding one the second time. Before them
@@ -79,23 +96,24 @@ pub(super) fn run_recordings(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
 fn run(memory: &mut Memory, sounds: [u8; HITS], moved: &[u8], emit: &mut dyn FnMut(Event)) {
     let Lent { state, line, .. } = memory.start::<State>();
     set_up(&mut state.modulation, sounds, moved);
-    let (Some(loops), Some(recording)) = (line.first_chunk_mut(), recording()) else {
+    let (Some(loops), Some(recordings)) = (line.first_chunk_mut(), recordings()) else {
         return;
     };
-    let context = (Loops::new(loops), &[recording][..]);
-    render_block(state, context, &mut |_| {});
+    let context = (Loops::new(loops), &recordings[..]);
+    render_block(state, context, None, &mut |_| {});
     for block in 0..BLOCKS {
-        if block % BLOCKS_PER_BEAT == 0 {
-            start_hits(state, block);
-        }
-        render_block(state, context, emit);
+        let start = (block % BLOCKS_PER_BEAT == 0).then_some(block);
+        render_block(state, context, start, emit);
     }
 }
 
 #[inline(never)]
-fn recording() -> Option<Recording<'static>> {
-    let data = black_box(&THREE_BIT_SAMPLES);
-    Recording::new(SampleFormat::ThreeBit, data, SAMPLE_RATE, 4040, 1).ok()
+fn recordings() -> Option<[Recording<'static>; 2]> {
+    let recording = |format, data| Recording::new(format, data, SAMPLE_RATE, 4040, 1).ok();
+    Some([
+        recording(SampleFormat::ThreeBit, black_box(&THREE_BIT_SAMPLES))?,
+        recording(SampleFormat::FourBit, black_box(&FOUR_BIT_SAMPLES))?,
+    ])
 }
 
 #[inline(never)]
@@ -104,14 +122,8 @@ fn set_up(modulation: &mut TrackModulation, sounds: [u8; HITS], moved: &[u8]) {
         modulation,
         PatchChange::Module(Place::Instrument, Some(&KIT)),
     );
-    let kinds = [
-        ModulatorKind::Lfo,
-        ModulatorKind::Envelope,
-        ModulatorKind::Steps,
-        ModulatorKind::Random,
-    ];
-    for (slot, kind) in SlotIndex::all().zip(kinds.into_iter().cycle()) {
-        let modulator = Modulator::new(kind, Scope::Track);
+    for slot in SlotIndex::all() {
+        let modulator = Modulator::new(ModulatorKind::Lfo, Scope::Track);
         change(modulation, PatchChange::Slot(slot, Some(modulator)));
     }
     for (hit, sound) in (0..).zip(sounds) {
@@ -137,7 +149,8 @@ fn change(modulation: &mut TrackModulation, change: PatchChange) {
     debug_assert!(result.is_ok(), "{change:?} gave {result:?}");
 }
 
-/// Moves the parameters `moved` of each hit, with one connection for each.
+/// Moves the parameters `moved` of each hit, with one connection for each, around values
+/// that keep them within their ranges.
 fn connect(modulation: &mut TrackModulation, moved: &[u8]) {
     let targets = (0_u8..4).flat_map(|hit| moved.iter().map(move |number| PER_HIT * hit + number));
     for (place, number) in ConnectionIndex::all().zip(targets) {
@@ -145,6 +158,9 @@ fn connect(modulation: &mut TrackModulation, moved: &[u8]) {
             && let Some(slot) = SlotIndex::all().nth(usize::from(place.number()) % SLOTS)
             && let Ok(amount) = Amount::new(black_box(1500))
         {
+            let base = modulation.patch().base(target).steps();
+            let base = Norm::saturating(base.clamp(ROOM, Norm::ONE.steps() - ROOM));
+            change(modulation, PatchChange::Base(target, base));
             let connection = Connection::new(Source::Slot(slot), target, amount);
             change(modulation, PatchChange::Connection(place, Some(connection)));
         }
@@ -168,21 +184,28 @@ fn start_hits(
     }
 }
 
+/// Renders a block. With a number in `start`, all hits start in it.
 #[inline(never)]
 fn render_block(
-    State {
+    state: &mut State,
+    (loops, recordings): (Loops<'_>, &[Recording<'_>]),
+    start: Option<u32>,
+    emit: &mut dyn FnMut(Event),
+) {
+    emit(Event::BlockStart);
+    if let Some(number) = start {
+        start_hits(state, number);
+        emit(Event::StageEnd(Stage::Drums));
+    }
+    let State {
         modulation,
         kit,
         block,
-    }: &mut State,
-    (loops, recordings): (Loops<'_>, &[Recording<'_>]),
-    emit: &mut dyn FnMut(Event),
-) {
+    } = state;
     let Block { left, right } = block;
     let mut report = TrackReport::new();
     let (lefts, _) = left.as_chunks_mut::<TICK>();
     let (rights, _) = right.as_chunks_mut::<TICK>();
-    emit(Event::BlockStart);
     for (left, right) in lefts.iter_mut().zip(rights).take(TICKS) {
         modulation.tick(SongPosition::START);
         emit(Event::StageEnd(Stage::Modulation));

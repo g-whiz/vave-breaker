@@ -1,0 +1,1 @@
+.github/workflows/pages.yml:8: the job that deploys has to name the environment github-pages

@@ -1,5 +1,5 @@
 mod chops;
-mod clicks;
+pub(crate) mod clicks;
 mod ends;
 mod extremes;
 mod notes;

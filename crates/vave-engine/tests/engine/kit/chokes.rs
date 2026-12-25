@@ -1,4 +1,4 @@
-use vave_engine::voices::Placement;
+use vave_engine::{Fault, voices::Placement};
 
 use super::stage::{
     CLOSED_HAT, CYMBAL, Hit, OPEN_HAT, Stage, choke, decay, hit, largest, memory, number, render,
@@ -59,6 +59,12 @@ fn the_later_of_two_hits_in_one_tick_stays() {
         let both = play([2, 0, 2], &[hit(first, 2), hit(second, 0)]);
         assert_eq!(both, play([2, 0, 2], &[hit(second, 0)]));
     }
+    let mut memory = memory();
+    let mut stage = Stage::new(&mut memory);
+    tones([2, 0, 2])(&mut stage);
+    stage.play(&[hit(0, 0), hit(17, 2), hit(640, 0)]);
+    stage.run(FRAMES);
+    assert_eq!(stage.report.count(Fault::DroppedNote), 1);
 }
 
 #[test]

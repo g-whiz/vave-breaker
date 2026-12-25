@@ -65,8 +65,8 @@ const SCENE_RECORD: usize = 1 + TRACKS + 2;
 pub(crate) const SLOT_RECORD: usize = 4;
 pub(crate) const STEP_VALUES: usize = 1 + STEPS * VALUE;
 const CONNECTION_RECORD: usize = 7;
-const CLIP_RECORD: usize = 6;
-const LANE_RECORD: usize = 15;
+pub(crate) const CLIP_RECORD: usize = 6;
+pub(crate) const LANE_RECORD: usize = 15;
 const CHOP_RECORD: usize = 8;
 
 /// The bytes of the section with every chop of a track.

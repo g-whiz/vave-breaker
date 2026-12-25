@@ -5,7 +5,7 @@ use vave_seq::{
     BLOCK_FRAMES, BlockOutput, ClipId, ClipIndex, ClipStart, ClipStep, Command, Edit, Event, Frame,
     Frames, InboxFull, LaneSegment, Launch, Level, LiveNote, MELODIC_EFFECTS, Note, NoteEnd,
     NoteId, NoteLength, NoteNumber, NoteSource, NoteStart, Pitch, SOUNDING_NOTES, Sequencer, Song,
-    TRACKS, TickIndex, TrackIndex,
+    Status, TRACKS, TickIndex, TrackIndex,
 };
 
 pub(crate) fn track(number: u8) -> TrackIndex {
@@ -141,6 +141,10 @@ impl Stage {
     pub(crate) fn arrival(&self, frame: u32) -> Frames {
         let block = self.frame.wrapping_sub(BLOCK_FRAMES.into());
         Frames::new(block.wrapping_add(frame))
+    }
+
+    pub(crate) fn status(&self) -> Status {
+        self.sequencer.status(&self.patches)
     }
 
     pub(crate) fn sounding_count(&self) -> usize {

@@ -5,7 +5,7 @@
 //! channel. It starts with the first sample in 16 bits, the index of the step
 //! size, and a reserved byte, which the decoder ignores.
 
-use core::slice;
+use core::{hint::black_box, slice};
 
 use crate::parameter::parameter;
 
@@ -194,8 +194,9 @@ impl Decoder {
     /// that lie before `sample`, which are up to 504. A place after the end of the
     /// data gives silence. The function is safe to call in the audio path.
     pub fn start_at(&mut self, sample: u32) {
-        self.part = Part::before(sample / BLOCK_SAMPLES);
-        self.ahead = sample % BLOCK_SAMPLES + 3;
+        let (block, sample) = block_of(sample);
+        self.part = Part::before(block);
+        self.ahead = sample + 3;
         self.fraction = 0;
     }
 
@@ -257,10 +258,7 @@ impl Decoder {
         samples: &Samples<'_>,
         output: &mut [f32],
     ) -> Result<(), DecodeError> {
-        let end = End {
-            block: samples.data.len() / BLOCK_BYTES,
-            sample: samples.last,
-        };
+        let end = samples.end();
         let first_block = self.part.next_block;
         let result = self.render(samples.data, output);
         if let Some(blocks) = end.blocks_before(first_block, self.part.next_block) {
@@ -268,6 +266,37 @@ impl Decoder {
             end.silence_surplus(samples, self.fraction, self.step, output);
         }
         result
+    }
+
+    /// Returns whether the last of `samples` lies before the next frame, so that
+    /// [`render_samples`](Self::render_samples) gives only silence from now on.
+    ///
+    /// The result holds after a call to that function with the same `samples`. If
+    /// the last sample is the first one of its block, it can be true only one call later,
+    /// because the decoder has not read that block yet. The function is safe to call in the
+    /// audio path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_dsp::decoder::{Decoder, Samples, Speed};
+    ///
+    /// let samples = Samples::new(&[0; 256], 3)?;
+    /// let mut decoder = Decoder::new(Speed::new(1.0)?);
+    /// decoder.render_samples(&samples, &mut [0.0; 2])?;
+    /// assert!(!decoder.has_played(&samples));
+    /// decoder.render_samples(&samples, &mut [0.0; 1])?;
+    /// assert!(decoder.has_played(&samples));
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn has_played(&self, samples: &Samples<'_>) -> bool {
+        let end = samples.end();
+        end.blocks_before(0, self.part.next_block)
+            .is_some_and(|blocks| {
+                let samples = blocks * BLOCK_SAMPLES + 2 * u32::from(self.part.bytes) + self.ahead;
+                end.distance_behind(samples, self.fraction) > 0
+            })
     }
 
     /// Plays until all `frames` are written, or until the next one needs the header
@@ -465,21 +494,51 @@ impl End {
     }
 }
 
+/// Divides `value` by `divisor`, which is above 0, and returns the remainder too.
+///
+/// If the compiler knows a divisor, it can multiply by the inverse instead, with a result
+/// of 64 bits. Such a multiplication can fail on the chip, so the divisor is hidden.
+pub(crate) fn divide(value: usize, divisor: usize) -> (usize, usize) {
+    let divisor = black_box(divisor).max(1);
+    let quotient = value / divisor;
+    (quotient, value - quotient * divisor)
+}
+
+/// Returns the block of a sample, in either format, and its place in there.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "neither result is larger than the sample, which has 32 bits"
+)]
+pub(crate) fn block_of(sample: u32) -> (u32, u32) {
+    let (block, place) = divide(sample as usize, BLOCK_SAMPLES as usize);
+    (block as u32, place as u32)
+}
+
 /// Checks `count` samples in blocks of `BYTES` bytes, in either format, and returns the
 /// place of the last one in the last block.
 pub(crate) fn check<const BYTES: usize>(data: &[u8], count: u32) -> Result<u16, DecodeError> {
-    let (blocks, rest) = data.as_chunks::<BYTES>();
+    let (mut rest, mut blocks) = (data, 0_u32);
+    let mut has_valid_steps = true;
+    while let Some((block, others)) = rest.split_first_chunk::<BYTES>() {
+        let step_index = block.get(2).copied().unwrap_or_default();
+        has_valid_steps &= u32::from(step_index) <= LAST_STEP_INDEX;
+        (rest, blocks) = (others, blocks.saturating_add(1));
+    }
     if !rest.is_empty() {
         return Err(DecodeError::Truncated);
     }
-    let mut step_indices = blocks.iter().filter_map(|block| block.get(2));
-    if step_indices.any(|index| u32::from(*index) > LAST_STEP_INDEX) {
+    if !has_valid_steps {
         return Err(DecodeError::StepIndex);
     }
-    if u32::try_from(blocks.len()) != Ok(count.div_ceil(BLOCK_SAMPLES)) {
+    let (last_block, last) = block_of(count.saturating_sub(1));
+    let Ok(last) = u16::try_from(last) else {
+        return Err(DecodeError::Count);
+    };
+    let needed = if count == 0 { 0 } else { last_block + 1 };
+    if blocks != needed {
         return Err(DecodeError::Count);
     }
-    Ok((count.saturating_sub(1) % BLOCK_SAMPLES) as u16)
+    Ok(last)
 }
 
 /// Checked samples of a recording, which can end anywhere in their last block.
@@ -521,6 +580,13 @@ impl<'a> Samples<'a> {
     pub fn new(data: &'a [u8], count: u32) -> Result<Self, DecodeError> {
         let last = check::<BLOCK_BYTES>(data, count)?;
         Ok(Self { data, last })
+    }
+
+    const fn end(&self) -> End {
+        End {
+            block: self.data.len() / BLOCK_BYTES,
+            sample: self.last,
+        }
     }
 }
 

@@ -60,3 +60,22 @@ fn a_ramp_of_no_samples_changes_the_value_at_once() {
     assert!(!ramp.is_ramping());
     assert_eq!(ramp.value().to_bits(), 0.25_f32.to_bits());
 }
+
+#[test]
+fn a_blend_equals_one_step_for_each_sample() {
+    let other: Vec<f32> = (0_u8..50).map(|place| f32::from(place) - 20.0).collect();
+    for steps in [0, 3, 32, 60] {
+        let mut ramp = Ramp::new(0.2);
+        ramp.set_target(0.9, steps);
+        let mut single = ramp;
+        for length in [0, 1, 7, 13, 29] {
+            let mut output = vec![0.7; length];
+            ramp.blend(&mut output, &other[..length]);
+            for (sample, other) in output.iter().zip(&other) {
+                let expected = 0.7 + single.advance() * (other - 0.7);
+                assert_eq!(sample.to_bits(), expected.to_bits(), "{steps} steps");
+            }
+            assert_eq!(ramp.is_ramping(), single.is_ramping());
+        }
+    }
+}

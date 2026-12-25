@@ -14,6 +14,11 @@
 //! recording into the columns of a picture. [`slot`] holds an insert effect of a track and
 //! changes it without a click.
 //!
+//! [`channel`] sets the level, the pan, and the sends of a track, and [`mixer`] adds the
+//! tracks. A [`TrackAudio`] goes from the one to the other.
+//!
+//! [`overload`] decides which voices end if a core has too much to do. Nothing calls it yet.
+//!
 //! The crate is portable. It builds on `vave-dsp`, `vave-mod`, and `vave-seq`, uses only
 //! `core`, allocates nothing, and holds no unsafe code. It is meant for the firmware.
 //!
@@ -24,12 +29,16 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod audio;
+pub mod channel;
 pub mod chops;
 pub mod context;
 mod counts;
 mod insert;
 pub mod kit;
+pub mod mixer;
 pub mod note;
+pub mod overload;
 mod recording;
 mod report;
 pub mod sampler;
@@ -39,6 +48,7 @@ mod tables;
 pub mod voices;
 pub mod waveform;
 
+pub use audio::{StereoBlock, TickAudio, TrackAudio};
 pub use counts::{
     DRUM_TRACKS, InstrumentLimit, SAMPLER_TRACKS, SHOWN_PARAMETERS, SOUNDING_HITS,
     SYNTHESIZER_VOICES, check_instruments,

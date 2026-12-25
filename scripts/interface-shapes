@@ -1,0 +1,520 @@
+#!/usr/bin/env -S python3 -I
+import hashlib
+import math
+import subprocess
+import sys
+import tempfile
+import urllib.request
+import zipfile
+from pathlib import Path
+
+USAGE = """usage: interface-shapes write | check
+
+Draws the icons of the interface, and the characters of assets/rubik/Rubik.ttf,
+as tables with 4 bits of coverage for each pixel.
+  write  write them to crates/vave-ui/src/shapes.rs
+  check  fail if that file holds something else
+
+It draws with one version of Pillow, because others contain a version of
+FreeType that gives the characters other widths. The first run downloads it for the present Python into
+target/interface-shapes and compares it with the pinned SHA-256."""
+
+ROOT = Path(__file__).resolve().parent.parent
+TABLES = ROOT / "crates/vave-ui/src/shapes.rs"
+RUBIK = ROOT / "assets/rubik/Rubik.ttf"
+RUBIK_SHA256 = "1b3a7437ba2af80e465e773ed60c5036d1ba6ace492d89046dbcf18fb31e4e88"
+
+PILLOW = "https://files.pythonhosted.org/packages/{}/pillow-11.3.0-{}-{}-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"
+# The hashes that PyPI publishes, for each version of Python.
+WHEELS = {
+    (3, 12): (
+        "e4/c9/06dd4a38974e24f932ff5f98ea3c546ce3f8c995d3f0985f8e5ba48bba19",
+        "676b2815362456b5b3216b4fd5bd89d362100dc6f4945154ff172e206a22c024",
+    ),
+    (3, 13): (
+        "d5/1c/a2a29649c0b1983d3ef57ee87a66487fdeb45132df66ab30dd37f7dbe162",
+        "13f87d581e71d9189ab21fe0efb5a23e9f28552d5be6979e84001d3b8505abe8",
+    ),
+    (3, 14): (
+        "a8/2d/524f9318f6cbfcc79fbc004801ea6b607ec3f843977652fdee4857a7568b",
+        "93efb0b4de7e340d99057415c749175e24c8864302369e05914682ba642e5d77",
+    ),
+}
+
+# How many samples a pixel has in each direction.
+SAMPLES = 16
+# The free pixels round an icon while it is drawn.
+MARGIN = 4
+
+
+def fail(message):
+    print(f"interface-shapes: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+def read_checked(path, sha256):
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != sha256:
+        fail(f"{path} does not match its pinned SHA-256")
+    return data
+
+
+def pillow_wheel():
+    version = sys.version_info[:2]
+    if sys.platform != "linux" or version not in WHEELS:
+        fail(f"no version of Pillow is pinned for Python {version[0]}.{version[1]} on {sys.platform}")
+    directory, sha256 = WHEELS[version]
+    tag = f"cp{version[0]}{version[1]}"
+    url = PILLOW.format(directory, tag, tag)
+    wheel = ROOT / "target/interface-shapes" / url.rsplit("/", 1)[1]
+    if not wheel.exists():
+        wheel.parent.mkdir(parents=True, exist_ok=True)
+        part = wheel.with_suffix(".part")
+        try:
+            with urllib.request.urlopen(url, timeout=60) as answer:
+                part.write_bytes(answer.read())
+        except OSError as error:
+            fail(f"cannot download {url}: {error}")
+        read_checked(part, sha256)
+        part.replace(wheel)
+    read_checked(wheel, sha256)
+    return wheel
+
+
+def ellipse(cx, cy, rx, ry, start=0, end=360, tilt=0, count=60):
+    tilt = math.radians(tilt)
+    points = []
+    for number in range(count + 1):
+        angle = math.radians(start + (end - start) * number / count)
+        x, y = rx * math.cos(angle), ry * math.sin(angle)
+        points.append(
+            (
+                cx + x * math.cos(tilt) - y * math.sin(tilt),
+                cy + x * math.sin(tilt) + y * math.cos(tilt),
+            )
+        )
+    return points
+
+
+class Paper:
+    """Draws an icon that is designed in a box of 24 units, with lines of `width` pixels."""
+
+    def __init__(self, pillow, size, width):
+        self.pillow = pillow
+        self.side = size + 2 * MARGIN
+        self.scale = size / 24
+        self.width = width
+        self.image = pillow.Image.new("L", (self.side * SAMPLES,) * 2, 0)
+        self.paint = pillow.ImageDraw.Draw(self.image)
+
+    def place(self, points):
+        return [((MARGIN + x * self.scale) * SAMPLES, (MARGIN + y * self.scale) * SAMPLES) for x, y in points]
+
+    def disc(self, x, y, radius, colour):
+        self.paint.ellipse((x - radius, y - radius, x + radius - 1, y + radius - 1), fill=colour)
+
+    def dot(self, x, y, radius, colour=255):
+        [(x, y)] = self.place([(x, y)])
+        self.disc(x, y, radius * self.scale * SAMPLES, colour)
+
+    def fill(self, points, colour=255):
+        self.paint.polygon(self.place(points), fill=colour)
+
+    def stroke(self, points, width, has_round_ends=True):
+        points = self.place(points)
+        self.paint.line(points, fill=255, width=round(width * SAMPLES), joint="curve")
+        if has_round_ends:
+            for x, y in (points[0], points[-1]):
+                self.disc(x, y, width / 2 * SAMPLES, 255)
+
+    def line(self, *points):
+        self.stroke(points, self.width)
+
+    def bars(self, *bars):
+        """Draws bars in front of what is there, with a gap of the background round all of them.
+
+        Each has its two ends in units, and in pixels its two widths there and the width of the gap.
+        """
+        for grows, colour in ((True, 0), (False, 255)):
+            for start, end, widths, gap in bars:
+                radii = [(width / 2 + gap * grows) * SAMPLES for width in widths]
+                (x0, y0), (x1, y1) = ends = self.place([start, end])
+                length = math.hypot(x1 - x0, y1 - y0) or 1
+                across = ((y0 - y1) / length, (x1 - x0) / length)
+                corners = [
+                    (x + side * radius * across[0], y + side * radius * across[1])
+                    for side in (1, -1)
+                    for (x, y), radius in list(zip(ends, radii))[::side]
+                ]
+                self.paint.polygon(corners, fill=colour)
+                for (x, y), radius in zip(ends, radii):
+                    self.disc(x, y, radius, colour)
+
+    def ring(self, *arguments, **options):
+        self.line(*ellipse(*arguments, **options))
+
+    def box(self, x, y, width, height, radius, colour=255, inset=0):
+        """Draws a rounded rectangle, `inset` pixels inside of the one that is given in units."""
+        left, top = (MARGIN + edge * self.scale + inset for edge in (x, y))
+        width, height = (length * self.scale - 2 * inset for length in (width, height))
+        corners = (left, top, left + width, top + height)
+        left, top, right, bottom = (round(edge * SAMPLES) for edge in corners)
+        radius = round(min(radius * self.scale, width / 2, height / 2) * SAMPLES)
+        self.paint.rounded_rectangle((left, top, right - 1, bottom - 1), radius=radius, fill=colour)
+
+    def plate(self, x, y, radius, above, below, tilt=0):
+        upper = ellipse(x, y, radius, above, 180, 360, tilt)
+        self.fill(upper + ellipse(x, y, radius, below, 0, 180, tilt))
+
+    def coverage(self):
+        small = self.image.resize((self.side, self.side), self.pillow.Image.Resampling.BOX)
+        return cropped(small, MARGIN, MARGIN)
+
+
+def draw_kick(paper):
+    """Draws the drum from the front left, with the pedal and its beater before it."""
+    paper.line((12, 1.8), (17.8, 1.8))
+    paper.line((12, 18), (17.8, 18))
+    paper.ring(17.8, 9.9, 5, 8.1, start=-90, end=90)
+    paper.ring(12, 9.9, 6.8, 8.1)
+    paper.bars(
+        ((0.8, 22.8), (9.4, 19.6), (2.4, 2.4), 0.9),
+        ((9.2, 19.4), (11.8, 9.4), (1.5, 1.5), 0.8),
+        ((11.8, 9), (11.8, 9), (4, 4), 0.8),
+    )
+
+
+def draw_large_kick(paper):
+    paper.line((11.5, 1.6), (18.4, 1.6))
+    paper.line((11.5, 18.8), (18.4, 18.8))
+    paper.ring(18.4, 10.2, 4.8, 8.6, start=-90, end=90)
+    paper.ring(11.5, 10.2, 6.4, 8.6)
+    paper.line((20.6, 17.4), (22.8, 22.4))
+    paper.bars(
+        ((1.6, 22.2), (8.4, 17.6), (3.4, 3.4), 1.4),
+        ((8.4, 17.6), (11.2, 9.6), (1.9, 1.9), 1.2),
+        ((11.2, 9.4), (11.2, 9.4), (5.6, 5.6), 1.2),
+    )
+    paper.stroke([(1.6, 22.9), (8.6, 22.9)], 1.7)
+    paper.stroke([(8.6, 17.6), (8.6, 22.6)], 1.6)
+
+
+def draw_shell(paper, top, radius, height, bottom):
+    paper.ring(12, top, radius, height)
+    paper.line((12 - radius, top), (12 - radius, bottom))
+    paper.line((12 + radius, top), (12 + radius, bottom))
+    paper.ring(12, bottom, radius, height, start=0, end=180)
+
+
+def draw_snare(paper):
+    draw_shell(paper, 12, 10.4, 5.6, 17.4)
+    paper.bars(((22.4, 1.2), (9.6, 13), (2.8, 1.3), 0.9))
+
+
+def draw_large_snare(paper):
+    draw_shell(paper, 12.6, 10, 5.4, 18.4)
+    # Between the sticks, a single pixel of the rim would be left.
+    paper.fill([(10, 5.4), (14, 5.4), (14, 8.4), (10, 8.4)], 0)
+    paper.bars(((2, 1.4), (16.8, 13.4), (4, 1.9), 1.3))
+    paper.bars(((22, 1.4), (7.2, 13.4), (4, 1.9), 1.3))
+
+
+def draw_clap(paper):
+    paper.box(8, 11.5, 11.5, 11, 4.5)
+    for x, top in ((9.6, 6.2), (12.6, 4.6), (15.6, 5), (18.1, 7.4)):
+        paper.stroke([(x, top), (x, 14)], 2.5 * paper.scale)
+    paper.stroke([(9.5, 18.5), (4.8, 13.6)], 2.9 * paper.scale)
+    paper.line((5, 8), (2.6, 5.4))
+    paper.line((8.6, 2.6), (7.8, 0.8))
+    paper.line((20.6, 3.6), (22.2, 1.4))
+
+
+def draw_closed(paper, gap=1):
+    paper.line((12, 1.4), (12, 22.6))
+    paper.plate(12, 10.8, 11, 4.6, 0.4)
+    paper.plate(12, 13, 11, 0.4, 4.6)
+    # The gap covers whole rows of pixels, so that it stays sharp.
+    [(_, middle)] = paper.place([(12, 11.9)])
+    first = round(middle / SAMPLES - gap / 2) * SAMPLES
+    paper.paint.rectangle((0, first, paper.side * SAMPLES, first + gap * SAMPLES - 1), fill=0)
+
+
+def draw_large_closed(paper):
+    draw_closed(paper, gap=2)
+    paper.dot(12, 3.8, 1.9)
+
+
+def draw_open(paper):
+    paper.line((12, 1.4), (12, 22.6))
+    paper.plate(12, 8.4, 11, 4.6, 0.4, tilt=-14)
+    paper.plate(12, 16.2, 11, 0.4, 4.6)
+
+
+def draw_large_open(paper):
+    draw_open(paper)
+    paper.dot(12, 2.6, 1.6)
+
+
+def draw_cymbal(paper):
+    paper.plate(12, 6.2, 11, 3.4, 1.6, tilt=-12)
+    paper.line((12.3, 8), (12, 22.5))
+    paper.line((12, 16.5), (6, 22.5))
+    paper.line((12, 16.5), (18, 22.5))
+    paper.line((11.4, 2.8), (11.2, 1.4))
+
+
+def draw_tom(paper, leg=1.15, distance=3):
+    draw_shell(paper, 3.9, 7, 2.7, 16.8)
+    for side in (-1, 1):
+        shell, outside = 12 + side * 7, 12 + side * (7 + distance)
+        paper.stroke([(shell, 12.5), (outside, 12.5)], leg)
+        paper.stroke([(outside, 10.6), (outside, 23)], leg)
+
+
+def draw_large_tom(paper):
+    draw_tom(paper, leg=1.7, distance=2.6)
+    paper.stroke([(12, 20.4), (12, 23)], 1.7)
+    for x, y in ((8.4, 7.9), (12, 8.4), (15.6, 7.9)):
+        paper.stroke([(x, y), (x, y + 2.6)], 1.5)
+
+
+def draw_cowbell(paper):
+    paper.fill([(6.4, 5), (13.6, 5), (18, 17.5), (2, 17.5)])
+    paper.fill(ellipse(10, 17.5, 8, 4))
+    paper.fill(ellipse(10, 17.7, 5.8, 2.2), 0)
+    paper.line((8, 5), (8, 1.8), (12, 1.8), (12, 5))
+
+
+def draw_bell(paper):
+    draw_cowbell(paper)
+    paper.bars(((23, 2.6), (18.4, 8.4), (2.6, 1.3), 0.6))
+
+
+def draw_large_bell(paper):
+    draw_cowbell(paper)
+    paper.bars(((23.2, 2), (12.6, 11.4), (4, 1.9), 1.5))
+
+
+def draw_sampler(paper):
+    for number, height in enumerate((3, 8, 18, 12, 20, 9, 4)):
+        x = 3 + 3 * number
+        paper.line((x, 12 - height / 2), (x, 12 + height / 2))
+
+
+def draw_synth(paper):
+    paper.box(1, 4, 22, 16, 3)
+    paper.box(1, 4, 22, 16, 1.5, 0, inset=paper.width)
+    for x in (8.5, 15.5):
+        paper.box(x - 1.6, 4, 3.2, 9.5, 1)
+        paper.line((x, 13), (x, 19))
+
+
+def draw_pan(paper):
+    paper.line((3, 12), (21, 12))
+    paper.line((7.5, 7), (2.5, 12), (7.5, 17))
+    paper.line((16.5, 7), (21.5, 12), (16.5, 17))
+
+
+def draw_delay(paper):
+    for x, height in ((4, 18), (12, 11), (20, 5)):
+        paper.line((x, 21 - height), (x, 21))
+
+
+def draw_reverb(paper):
+    paper.dot(4, 12, 2.4)
+    for radius in (8, 15):
+        paper.ring(4, 12, radius, radius, start=-48, end=48)
+
+
+def draw_level(paper):
+    for number, height in enumerate((5, 10, 15, 20)):
+        x = 3 + 6 * number
+        paper.line((x, 22 - height), (x, 22))
+
+
+def draw_knob(paper):
+    paper.ring(12, 12, 9.5, 9.5)
+    paper.line((12, 12), (16.5, 6.5))
+
+
+def draw_chance(paper):
+    paper.box(1, 1, 22, 22, 6)
+    for x in (7.5, 16.5):
+        for y in (7.5, 16.5):
+            paper.dot(x, y, 2.1, 0)
+
+
+def draw_timing(paper):
+    paper.line((12, 3), (12, 21))
+    paper.line((7, 8), (3, 12), (7, 16))
+    paper.line((17, 8), (21, 12), (17, 16))
+
+
+def draw_repeats(paper):
+    for x in (4, 12, 20):
+        paper.line((x, 3), (x, 21))
+
+
+def draw_condition(paper):
+    paper.line((3, 12), (9, 12), (20, 5))
+    paper.line((9, 12), (20, 19))
+    paper.dot(20, 5, 2.6)
+    paper.dot(20, 19, 2.6)
+
+
+def draw_fine(paper):
+    paper.line((12, 3), (12, 21))
+    paper.line((7.5, 7.5), (12, 3), (16.5, 7.5))
+    paper.line((7.5, 16.5), (12, 21), (16.5, 16.5))
+
+
+def draw_play(paper):
+    corners = [(7.5, 5.2), (7.5, 18.8), (18.5, 12)]
+    paper.fill(corners)
+    paper.stroke(corners + corners[:1], 3.4 * paper.scale)
+
+
+def draw_effects(paper):
+    for cx, cy, radius in ((9.5, 13.5, 8.5), (19.3, 5.2, 4)):
+        points = []
+        for quarter in range(4):
+            start = quarter * math.pi / 2
+            for part in (0, 0.25, 0.5, 0.75):
+                angle = start + math.pi / 2 * part
+                reach = radius * (0.30 + 0.32 * abs(part - 0.5)) if part else radius
+                points.append((cx + reach * math.sin(angle), cy - reach * math.cos(angle)))
+        paper.fill(points)
+        paper.stroke(points + points[:1], 0.9 * paper.scale, has_round_ends=False)
+        for x, y in points[::4]:
+            paper.dot(x, y, 0.45)
+
+
+def draw_macros(paper):
+    paper.ring(12, 12, 9.5, 9.5, start=-230, end=50)
+    paper.line((12, 12), (16.8, 7.2))
+    paper.dot(12, 12, 1.7)
+
+
+# The name, and the drawings in the small and in the large size.
+HITS = [
+    ("KICK", draw_kick, draw_large_kick),
+    ("SNARE", draw_snare, draw_large_snare),
+    ("CLAP", draw_clap, draw_clap),
+    ("CLOSED", draw_closed, draw_large_closed),
+    ("OPEN", draw_open, draw_large_open),
+    ("CYMBAL", draw_cymbal, draw_cymbal),
+    ("TOM", draw_tom, draw_large_tom),
+    ("BELL", draw_bell, draw_large_bell),
+]
+
+# The name, the drawing, the size in pixels, and the width of the lines.
+ICONS = [
+    *(
+        icon
+        for name, small, large in HITS
+        for icon in ((name, small, 19, 1.6), (f"LARGE_{name}", large, 36, 2.4))
+    ),
+    ("DRUM_TRACK", draw_snare, 18, 1.7),
+    ("SAMPLER_TRACK", draw_sampler, 18, 1.7),
+    ("SYNTH_TRACK", draw_synth, 18, 1.7),
+    ("LARGE_SYNTH_TRACK", draw_synth, 32, 2.4),
+    ("PAN", draw_pan, 12, 1.5),
+    ("DELAY", draw_delay, 12, 1.5),
+    ("REVERB", draw_reverb, 12, 1.5),
+    ("LEVEL", draw_level, 14, 1.6),
+    ("NOTE_PAN", draw_pan, 14, 1.6),
+    ("ENGINE_VALUE", draw_knob, 14, 1.6),
+    ("CHANCE", draw_chance, 14, 1.6),
+    ("MICRO_TIMING", draw_timing, 14, 1.6),
+    ("REPEATS", draw_repeats, 14, 1.6),
+    ("CONDITION", draw_condition, 14, 1.6),
+    ("FINE_OFFSET", draw_fine, 14, 1.6),
+    ("PLAY", draw_play, 24, 2),
+    ("EFFECTS", draw_effects, 48, 3),
+    ("MACROS", draw_macros, 48, 3.4),
+]
+
+FONT_DOC = """///
+/// The characters are pictures of Rubik 2.300, <https://github.com/googlefonts/rubik>, and are used
+/// under the SIL Open Font License 1.1. Copyright 2015 The Rubik Project Authors."""
+
+# The name, the first line of the documentation, the size in pixels, the weight, and the characters.
+FONTS = [
+    ("SMALL", "The characters from the space to the tilde for all labels and values.", 13, 600, range(32, 127)),
+    ("LARGE", "The ten digits in a large size.", 22, 500, range(48, 58)),
+]
+
+
+def cropped(image, left, top):
+    """Returns the arguments of `Icon::new` for the used part of an image, relative to a point of it."""
+    image = image.point(lambda value: (value * 15 + 127) // 255)
+    box = image.getbbox()
+    if box is None:
+        return "0, 0, 0, &[]"
+    x0, y0, x1, y1 = box
+    rows = []
+    for y in range(y0, y1):
+        row = [image.getpixel((x, y)) for x in range(x0, x1)]
+        row += [0] * (len(row) % 2)
+        rows += [f"0x{high << 4 | low:02x}" for high, low in zip(row[::2], row[1::2])]
+    return f"{x0 - left}, {y0 - top}, {x1 - x0}, &[{', '.join(rows)}]"
+
+
+def draw_icon(pillow, name, draw, size, width):
+    paper = Paper(pillow, size, width)
+    draw(paper)
+    return f"pub(crate) static {name}: Icon = Icon::new({paper.coverage()});\n"
+
+
+def draw_font(pillow, name, doc, size, weight, characters):
+    layout = pillow.ImageFont.Layout.BASIC
+    font = pillow.ImageFont.truetype(str(RUBIK), size, layout_engine=layout)
+    font.set_variation_by_axes([weight])
+    # The origin of each picture lies half the height of a capital letter above the baseline.
+    left, middle = 8, 20
+    baseline = round(middle - font.getbbox("H", anchor="ls")[1] / 2)
+    glyphs = []
+    for character in map(chr, characters):
+        image = pillow.Image.new("L", (48, 48), 0)
+        pillow.ImageDraw.Draw(image).text((left, baseline), character, font=font, fill=255, anchor="ls")
+        glyphs.append(f"Glyph::new({round(font.getlength(character))}, Icon::new({cropped(image, left, middle)}))")
+    first = characters[0]
+    return f"/// {doc}\n{FONT_DOC}\npub static {name}: Font = Font::new({first}, &[{', '.join(glyphs)}]);\n"
+
+
+def tables(pillow):
+    parts = [
+        "//! The icons and characters of the interface, with 4 bits of coverage for each pixel.\n",
+        "use crate::canvas::{Font, Glyph, Icon};\n",
+        *(draw_icon(pillow, *icon) for icon in ICONS),
+        *(draw_font(pillow, *font) for font in FONTS),
+    ]
+    command = ["rustfmt", "--edition", "2024"]
+    return subprocess.run(command, input="\n".join(parts).encode(), stdout=subprocess.PIPE, check=True).stdout
+
+
+def main():
+    if sys.argv[1:] in (["-h"], ["--help"]):
+        print(USAGE)
+        return
+    if sys.argv[1:] not in (["write"], ["check"]):
+        print(USAGE, file=sys.stderr)
+        sys.exit(2)
+    read_checked(RUBIK, RUBIK_SHA256)
+    with tempfile.TemporaryDirectory() as directory:
+        with zipfile.ZipFile(pillow_wheel()) as wheel:
+            wheel.extractall(directory)
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, directory)
+        import PIL
+        from PIL import Image, ImageDraw, ImageFont
+
+        generated = tables(PIL)
+    if sys.argv[1] == "write":
+        TABLES.write_bytes(generated)
+    elif TABLES.read_bytes() != generated:
+        fail(f"{TABLES.relative_to(ROOT)} differs from the generated tables, run: just interface-shapes")
+
+
+if __name__ == "__main__":
+    main()

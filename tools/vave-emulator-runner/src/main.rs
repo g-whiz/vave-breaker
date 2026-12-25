@@ -10,15 +10,17 @@ use std::{
 };
 
 use vave_emulator_runner::{
-    BlockCost, Cost, ImageCost, Package, RamTimingCheck, SILENT_FRAMES, StopAt, TONE_FRAMES,
-    check_block, check_ram_reader, check_ram_timing, check_recovery, check_results, check_tone,
-    describe_log, holds_log_register, measure_cost, record, report_ram_timing,
+    BlockCost, Cost, CostFigure, ImageCost, Package, RamTimingCheck, SILENT_FRAMES, StopAt,
+    TONE_FRAMES, check_block, check_prototype, check_ram_reader, check_ram_timing, check_recovery,
+    check_results, check_tone, compare_cost_table, describe_log, emulator_package,
+    holds_log_register, largest_stages, measure_cost, record, report_ram_timing,
 };
-use vave_kernels::{BLOCK_FRAMES, RESULTS_END, TONE_LINE};
+use vave_kernels::{BLOCK_FRAMES, RESULTS_END, TONE_LINE, load::Stage};
 use vave_ram_timing::{CASES, FIRST_COMMAND, IMAGE_START, RESULT_WORDS, RESULTS_START, Results};
 
 const USAGE: &str = "usage: vave-emulator-runner CHECK IMAGE ...
        vave-emulator-runner package PACKAGE OUTPUT
+       vave-emulator-runner emulator-package IMAGE OUTPUT
        vave-emulator-runner ram-timing-estimate PROGRAM OUTPUT
        vave-emulator-runner ram-timing-executed PROGRAM OUTPUT
        vave-emulator-runner ram-timing-arguments
@@ -33,7 +35,13 @@ FM-1 emulator and checks what they do. CHECK is one of:
                   image does not hold the address of the log register
   results IMAGE   the kernel results in the log match those of this computer
   cost IMAGE      an estimate of the cycles that each block of the full load and
-                  of the modulation takes, without misses of the caches
+                  of the modulation takes, without misses of the caches,
+                  and the largest cost of each stage in any block
+  cost-table IMAGE
+                  the costs with which the engine plans a block match the
+                  estimates for this image
+  prototype IMAGE the interface starts, answers keys on every screen that the
+                  script opens, plays its song in time, and stops
   recovery RELEASE TEST
                   the recovery core of a release build and of a test build
                   resets a build that hangs, asks for download mode when it
@@ -54,6 +62,8 @@ FM-1 emulator and checks what they do. CHECK is one of:
 The check package boots nothing. It accepts a .fwsc package that holds one
 application for the application area of the flash and nothing else, and writes
 the application to OUTPUT, which the other checks can boot.
+emulator-package packs IMAGE into a .fwsc file that the web version of the
+emulator opens. Never install it on a unit.
 ram-timing-estimate writes the results that PROGRAM would give if the lowest
 estimate were right, in the form that ram-timing-report reads.
 ram-timing-executed runs the check ram-timing, and writes the address of each
@@ -74,6 +84,12 @@ fn main() -> io::Result<ExitCode> {
     if check == "package" {
         return match paths {
             [package, output] => unpack(package, output),
+            _ => usage(),
+        };
+    }
+    if check == "emulator-package" {
+        return match paths {
+            [image, output] => pack_for_emulator(image, output),
             _ => usage(),
         };
     }
@@ -106,6 +122,10 @@ fn main() -> io::Result<ExitCode> {
         ("silence", [image]) => silence(image),
         ("results", [image]) => results(image),
         ("cost", [image]) => cost(image),
+        ("cost-table", [image]) => cost_table(image),
+        ("prototype", [image]) => check_prototype(image)
+            .map(|()| "answers its keys and plays in time".to_owned())
+            .map_err(|error| error.to_string()),
         ("recovery", [release, test]) => recovery(release, test),
         ("recovery-block", [release, test, core]) => recovery_block(release, test, core),
         ("ram-reader", [program]) => ram_reader(program),
@@ -162,6 +182,17 @@ fn unpack(path: &str, output: &str) -> io::Result<ExitCode> {
         package.application().len()
     );
     report(path, Ok(summary))
+}
+
+fn pack_for_emulator(path: &str, output: &str) -> io::Result<ExitCode> {
+    let image = match fs::read(path) {
+        Ok(image) => image,
+        Err(error) => return file_error(path, &error),
+    };
+    if let Err(error) = fs::write(output, emulator_package(&image)) {
+        return file_error(output, &error);
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn ram_timing_arguments() -> String {
@@ -295,7 +326,7 @@ fn tone(image: &[u8], expected_log: &str) -> Result<String, String> {
 fn cost(image: &[u8]) -> Result<String, String> {
     let costs = measure_cost(image, LIMIT_MS).map_err(|error| error.to_string())?;
     let mut lines = vec![format!(
-        "estimated cycles of the slowest block of 128 frames\n{:<26} {:>12} {:>9} {:>9} {:>10} {:>9} {:>7} {:>8} {:>7} {:>6}",
+        "estimated cycles of the slowest block of 128 frames, and the largest calibrated ones of each stage in any block\n{:<26} {:>12} {:>9} {:>9} {:>10} {:>9} {:>7} {:>8} {:>7} {:>6} {:>10}",
         "kernel",
         "instructions",
         "low",
@@ -305,22 +336,67 @@ fn cost(image: &[u8]) -> Result<String, String> {
         "waits",
         "branches",
         "calls",
-        "lines"
+        "lines",
+        "largest"
     )];
     for (name, blocks) in costs.loads() {
         let Some(slowest) = blocks.iter().max_by_key(|block| block.total().cycles()) else {
             continue;
         };
-        lines.push(block_line(name, slowest));
-        lines.extend(stages(slowest));
-        if let Some(fastest) = blocks.iter().min_by_key(|block| block.total().cycles())
-            && slowest.stages().len() > 1
-        {
+        let largest = largest_stages(blocks.iter().map(BlockCost::stages));
+        if largest.len() < 2 {
+            lines.push(block_line(name, slowest));
+            continue;
+        }
+        let sum: u64 = largest.iter().map(|(_, cycles)| cycles).sum();
+        lines.push(format!("{} {sum:>10}", block_line(name, slowest)));
+        lines.extend(stages(slowest, &largest));
+        if let Some(fastest) = blocks.iter().min_by_key(|block| block.total().cycles()) {
             lines.push(block_line("  (fastest block)", fastest));
         }
     }
     lines.extend(decoders(&costs));
+    lines.extend(store_calls(&costs));
     Ok(lines.join("\n"))
+}
+
+/// Compares the costs with which the engine plans a block with those of the image.
+fn cost_table(image: &[u8]) -> Result<String, String> {
+    let costs = measure_cost(image, LIMIT_MS).map_err(|error| error.to_string())?;
+    let figures = compare_cost_table(&costs.cycles()).map_err(|error| error.to_string())?;
+    let mut lines = vec![format!(
+        "cycles of a block in the table of the engine, and by the calibrated estimate\n{:<36} {:>7} {:>8}  {:>18}",
+        "part", "table", "estimate", "allowed"
+    )];
+    lines.extend(figures.iter().map(ToString::to_string));
+    let text = lines.join("\n");
+    if figures.iter().all(CostFigure::is_right) {
+        Ok(text)
+    } else {
+        Err(text)
+    }
+}
+
+/// Describes what the functions of the project store take in each of its kernels.
+fn store_calls(costs: &ImageCost) -> Vec<String> {
+    let title =
+        "estimated cycles and stack of the project store, with the stack in bytes below the caller";
+    let header = format!(
+        "\n{title}\n{:<26} {:>6} {:>12} {:>12} {:>12} {:>6}",
+        "kernel and function", "calls", "slowest low", "calibrated", "all calls", "stack"
+    );
+    let lines = costs.calls().iter().map(|call| {
+        let [low, _] = call.slowest().cycles();
+        format!(
+            "{:<26} {:>6} {low:>12} {:>12} {:>12} {:>6}",
+            format!("{} {:?}", call.kernel(), call.function()),
+            call.calls(),
+            call.slowest().calibrated_cycles(),
+            call.total().calibrated_cycles(),
+            call.stack()
+        )
+    });
+    [header].into_iter().chain(lines).collect()
 }
 
 /// Describes what a decoder takes for each frame of a median block, in which it does not
@@ -359,15 +435,19 @@ fn decoders(costs: &ImageCost) -> Vec<String> {
     [header].into_iter().chain(lines).collect()
 }
 
-/// Describes the stages of a block that has more than one.
-fn stages(block: &BlockCost) -> Vec<String> {
-    match block.stages() {
-        [_] => Vec::new(),
-        stages => stages
-            .iter()
-            .map(|(stage, cost)| line(&format!("  {stage:?}"), cost))
-            .collect(),
-    }
+/// Describes the stages of a block, each with its largest cost in any block.
+fn stages(block: &BlockCost, largest: &[(Stage, u64)]) -> Vec<String> {
+    let describe = |(stage, cycles): &(Stage, u64)| {
+        let mut stages = block.stages().iter();
+        let cost = stages.find(|(known, _)| known == stage);
+        let cost = cost.map_or_else(Cost::default, |(_, cost)| *cost);
+        format!(
+            "{} {:>6} {cycles:>10}",
+            line(&format!("  {stage:?}"), &cost),
+            ""
+        )
+    };
+    largest.iter().map(describe).collect()
 }
 
 fn block_line(name: &str, block: &BlockCost) -> String {

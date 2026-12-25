@@ -33,7 +33,7 @@ Section 2 of `docs/design/architecture.md` defines block, control tick, track, i
 - recording: Compressed samples in flash, for a break or a drum hit.
 - chop: A part of a recording that a note of the sampler plays (Section 4.2).
 - tail: A replaced chop while it fades out. It has no `VoiceIndex` and reads no parameters.
-- ring-down: The signal in which the replaced hits of a drum kit end (Section 5.6).
+- ring-down: The signal in which the hits of a drum kit end (Section 5.6).
 - takeover: A new note that continues in a sounding voice, without a tail.
 - frozen: Keeping the last parameter values and reading no new ones.
 - unit of work: A part of the engine that one core runs from start to end.
@@ -45,7 +45,7 @@ Section 2 of `docs/design/architecture.md` defines block, control tick, track, i
 | Part | Content | Reads from another part |
 | --- | --- | --- |
 | `Track`, 4 times | `TrackModulation`, instrument, inserts, channel, and its output block | Nothing |
-| `Sum` | The gains with which each track goes to the master and to the sends | The output of all tracks |
+| `Sum` | The gains with which each track goes to the master and to the sends, with mute, solo, and throws | The output of all tracks |
 | `DelaySend`, `ReverbSend` | A kernel, its return level, and its block | The sum |
 | `Master` | Master level and safety limiter | The sum and both sends |
 
@@ -84,11 +84,11 @@ fn finish_tick(&mut self, modulation: &mut TrackModulation);
 fn limit_voices(&mut self, count: u8, modulation: &mut TrackModulation);
 ```
 
-- The sampler differs in two ways (proposal). Its `note_on` also takes the recordings, because only they show whether a chop can play (Section 4.2.2). It has no `limit_voices`, because one chop may sound at every pressure (Section 10.1). The track gets the recordings in `TrackInput`, which it does not own, so it can lend them to `note_on` while it changes its instrument and its modulation.
+- The sampler differs in two ways (proposal). Its `note_on` also takes the recordings, because only they show whether a chop can play (Section 4.2.2). It has no `limit_voices`, because its limit is always one chop. The track gets the recordings in `TrackInput`, which it does not own, so it can lend them to `note_on` while it changes its instrument and its modulation.
 - `Placement` comes from the choice of the voice (Section 5.1) and is `Started`, `Dropped`, or `Silent`. `Started` names the voice and says whether it was free, sounded, or would have started another note in the same tick. In the last case, that other note is lost. `Placement::has_lost_note` covers both ways to lose a note, and the track counts one dropped note for each (proposal).
 - `TickContext` holds the `TrackModulation`, the recordings, and the tempo in quarter notes per frame. `with_loops` adds the loops of Section 4.3.3, without which a hit of `Metal` is silent. `TickBuffer` is `[f32; TICK_FRAMES]`. `render` writes over both buffers.
 - `render` gets the report as an argument of its own, because only the tick shows whether a recording is missing (proposal). It counts one `Fault::SilentRecording` in the first tick of such a note. The sampler already drops a note without a recording in `note_on`, so it counts this fault only if the recording disappears between `note_on` and the tick. The rejected alternative was a report inside `TickContext`, which would make the context mutable for one counter.
-- `limit_voices` serves the case of overload (Section 10). The track calls it before the events of the first tick of a block. `Kit::end_oldest_hit` ends the one hit that started first, in the ring-down, and lowers no limit (Section 4.3.5).
+- `limit_voices` serves the case of overload (Section 10). The track calls it before the events of the first tick of a block. `Kit::end_hit` ends the hit of one voice, in the ring-down, and lowers no limit (Section 4.3.5).
 - `note_values` of the module `note` turns a `NoteStart` into the `NoteValues` for `vave-mod`, and `pan_gains` gives the two gains of Section 7.4 for the pan of a voice and of its note. `ParameterTable` of the module `context` holds the places of the parameters of a module. All three instruments use them (proposal).
 - `note_on` chooses the voice before the tick is computed. All other parameters of the sound, and the recordings of the kit, are read afterwards in `render`, so a value that a lane sets on the step of the note already applies to it.
 - The choice of the voice itself needs `Voices` of the synthesizer earlier. `TrackModulation::next_choice` gives the value that this list has after the next tick, with the segments that the events of this tick have set (proposal). It works because no modulator moves a list.
@@ -245,16 +245,16 @@ A break at 22.05 kHz with its original pitch has a speed of 0.5, so its shortest
 
 #### 4.2.4. Cost
 
-`just device-cost` estimates the slowest block, by the calibrated value of Section 5.5 of `docs/design/benchmark.md`:
+`just device-cost` estimates these cycles, by the calibrated value of Section 5.5 of `docs/design/benchmark.md`:
 
-| Slowest block | Kernel `sampler` | `load-track-breaks`, without its inserts |
-| --- | --- | --- |
-| Modulation | 79,525 | 38,750 |
-| Sampler | 51,275 | 58,722 |
+| Stage | Kernel `sampler`, first block | Kernel `sampler`, block with a replaced chop | `load-track-breaks`, slowest block without its inserts |
+| --- | --- | --- | --- |
+| Modulation | 49,321 | 30,747 | 35,316 |
+| Sampler | 47,107 | 61,210 | 55,389 |
 
-In the kernel, a chop replaces another one at the largest speed while that one fades out before its end, and its first sample lies 504 samples into a block of the format, which the decoder has to pass first. All 32 connections are used, and all parameters that a modulator can move change in each tick. The hand-made track plays 4 bits, although its decoder is cheaper for each frame. The reason why it still costs more has not been examined. The fastest block of the kernel takes 65,689 cycles for both parts.
+The first block is the slowest one, because the first tick of a new patch costs more modulation than any later one. The sampler itself needs the most in another block. There, a chop replaces another one at the largest speed while that one fades out before its end, and its first sample lies 504 samples into a block of the format, which the decoder has to pass first. All 32 connections are used, and all parameters that a modulator can move change in each tick. The hand-made track plays 4 bits, and its decoder is cheaper for each frame. Its sampler takes about 6,000 cycles less than the replaced chop of the kernel, and the figures of the full load do not include this difference. The fastest block of the kernel takes 62,087 cycles for both parts, of which the chop takes 34,420.
 
-By the call graph of the image, the kernel uses about 1,900 bytes of stack, with 1,144 in its largest frame.
+By the call graph of the image, the kernel uses about 1,800 bytes of stack, with 1,072 in its largest frame.
 
 #### 4.2.5. Waveforms
 
@@ -282,11 +282,16 @@ The tone starts at phase 0 and at its highest pitch, which falls by `Sweep` semi
 
 Each part has a decay envelope of its own: `Decay` shapes the tone, and `Smp decay` the recording or the noise (OD-63). The rest of this section is a proposal, except where it cites an owner decision.
 
-A hit ignores the end of its note and ends when both envelopes have ended. Otherwise the length of a step would cut off cymbals, and Section 7.3 of `docs/design/sequencer.md` calls a drum hit short. The kit still passes the note end to `vave-mod`, so modulation envelopes are released.
+A hit ignores the end of its note and ends when both parts have ended, or earlier by the rule below. Otherwise the length of a step would cut off cymbals, and Section 7.3 of `docs/design/sequencer.md` calls a drum hit short. The kit still passes the note end to `vave-mod`, so modulation envelopes are released.
 
 - With `Sample` at `Off`, a missing recording, or a `RecordingError`, the envelope of that part counts as ended, so the hit ends with `Decay`.
-- A recording that is shorter than `Smp decay` does not end the hit early, because the decoder does not tell its position.
-- For the choice of a voice (Section 5.1), the loudness of a hit adds both parts, each as the value of its envelope times all its gains.
+- A recording that has played to its end counts as ended too, whatever `Smp decay` says. The decoders tell this with `has_played`.
+- A hit also ends when its loudness has fallen below -80 dBFS, so that nobody hears it and it no longer takes a voice and computing time. The rule counts the level of the note and the levels of both parts, `Tone level` and `Smp level`, because these two shape the sound, and a part at 0 is worth the saving. If a connection or an automation lane moves one of these two, the rule does not apply, because the level can rise again. The kit looks only at whether such a connection or lane exists, and not at its amount.
+  - `Level` does not count. Whoever pulls it to 0 for a moment and up again expects the ringing cymbal to be there still. A hit with `Level` at 0 therefore keeps its voice until its sound has died away.
+  - `Balance` of a snare model does not count either. The rule takes the sine that has fallen less at its full share, because the other one can hide it until a hand or a modulator turns `Balance` back.
+  - Limits: a distortion insert after the kit can raise a cut tail by up to 36 dB, to -44 dBFS, and a rise of `Drive` raises a quiet sine by up to 22 dB (both calculated).
+- What is left at the end goes on in the ring-down (Section 5.6), so the filters do not stop with a step. In the last 64 frames before the end, the presets reach at most -75 dBFS in each channel, with the rim shot of the 909 and the closed hi-hat, and the open hi-hat of the 808 -62 dBFS, because its machine cuts it off there (measured in simulation, with notes at full level).
+- For the choice of a voice (Section 5.1), the loudness of a hit adds both parts, each as the value of its envelope times all its gains, also `Level`.
 
 Noise comes from a pseudo-random generator and a band-pass filter, in the kernel `noise` of `vave-dsp`. `Smp level` sets its level and `Smp pitch` its brightness (OD-63). The owner listened to noise at -32, -16, 0, 16, and 32 semitones on 2026-12-23 and confirmed the range of the brightness around 3,000 Hz: "brightness range is good". The other details are proposals, also the Q and the level, about which the owner said nothing:
 
@@ -326,7 +331,7 @@ A clap needs several bursts in a row, which one decay cannot give. The clap mode
 `Choke` puts a hit into one of 4 groups or into none. OD-63 decides on the choke, and the groups are a proposal. A hit that starts ends every other sounding hit of its group in the same kit, so a closed hi-hat ends an open one, and an open one ends a closed one. The rejected alternative was a parameter that names the hit to end. It names only one, so a closed hi-hat could not end both an open and a pedal hi-hat.
 
 - A choked hit ends in the ring-down like a replaced one (Section 5.6), so it needs no further memory, and no hit is too young to be choked.
-- A voice keeps the group that it read in the first tick of its note. If two hits of a group start in the same tick, the later one in the order of the events stays.
+- A voice keeps the group that it read in the first tick of its note. If two hits of a group start in the same tick, the later one in the order of the events stays. The other never sounds and counts as a dropped note.
 - The kit chooses the voice of a new note first (Section 4.1) and reads `Choke` afterwards, so that a lane can set it. If all 4 voices sound, the new hit can therefore replace a hit outside its group and also choke one inside it.
 - A dropped note chokes nothing. A repeat of the same hit follows Section 5.1, with or without a group.
 - The kit calls `end_voice` for choked hits in `finish_tick`.
@@ -351,13 +356,13 @@ The module `drums` of `vave-dsp` has four kernels. Each follows the circuit of a
 - `level` gives about the largest level that the next samples can reach, with the click of `Kick` and the noise. It serves the choice of a voice.
 - `is_finished` tells that the decays have ended, at -80 dB or where the amplifier of the machine cuts them off. It does not look at the levels of the settings, so a hit goes on when a modulator holds its level at 0 for a while. The tail of `Clap` is the exception: at a level of 0 it counts as ended, so that it does not hold a voice in silence. A modulator that holds `Tail level` at 0 when the last burst is over therefore ends the clap.
 - The last burst of `Clap` decays 5.92 times as slowly as the others in the 808 and 5.09 times in the 909, by the fits. `Bst decay` therefore ends at 0.5 s, so the last burst is over after at most 4 s (calculated). The presets use up to 0.02 s.
-- With decays near 0, the filters after the amplifier can still ring when a hit is finished, so its end can click. A reviewer of this project measured up to -33.5 dB, with the rim shot of the 808. `Snare` now waits until its offset has fallen below -80 dB. The kit can end the hits of the other models through the ring-down of Section 5.6 (proposal).
+- With decays near 0, the filters after the amplifier can still ring when a hit is finished, so its end can click if the caller cuts it off there. A reviewer of this project measured up to -33.5 dB, with the rim shot of the 808. `Snare` now waits until its offset has fallen below -80 dB, and the kit ends every hit in the ring-down of Section 5.6 (proposal).
 - Peaks go above full scale: a closed hi-hat reaches up to 8.5 dBFS (measured in the review of the models), so loud settings need headroom before the limiter.
 - The kernels do not oversample. At full `Drive`, the aliases of a bass drum with a sine of 2 kHz are at -23 dB (measured in the same review).
 - `drums::presets` holds 27 fitted sounds, 17 of the 808 and 10 of the 909, as constants with names of at most 12 characters. They become presets of the kit.
 - The hi-hats and cymbals of the 909 are recordings in the machine itself [TR-909], so the kit plays them as recordings, which the owner found good: "cymbal samples for the 909 sounds good".
 
-The 808 cymbal follows version a of four that the owner heard beside the recording on 2026-12-24: "A sounds pretty close. Just needs to be louder on the attack". They had said about the version before it: "The tail is what really sounds different". This is how the new one is built (measured by this project on recordings, except the last row):
+The 808 cymbal follows version a of four that the owner heard beside the recording on 2026-12-24: "A sounds pretty close. Just needs to be louder on the attack". They had said about the version before it: "The tail is what really sounds different". The kit plays version a with a louder attack. The owner heard it from the code of the firmware, beside the recording, and accepted it on the same day: "808 cymbal is bang-on. nice". This is how it is built (measured by this project on recordings, except the last row, which follows the first remark of the owner):
 
 | Part | Value |
 | --- | --- |
@@ -365,14 +370,15 @@ The 808 cymbal follows version a of four that the owner heard beside the recordi
 | Ahead of the bands | The square of the signal and noise, which fill the gaps between the harmonics as in the recording |
 | First band | 6.7 kHz. 83% of its level fall in a fifth of `Decay`, and the rest in the whole of it. |
 | Second band | 3.2 kHz. At first, `Swell` takes 80% of it away, and this part returns with a time constant of 45 ms. |
-| `Attack` | A third more level, or 2.5 dB, for the first 30 ms, which goes away in `Atk decay`. The owner has not heard this value yet. |
+| `Attack` | A third more level, or 2.5 dB, for the first 30 ms, which goes away in `Atk decay` |
 
 - Before, the second band started at 0 and swelled in for 60 ms. The attack was as loud as in the recording, but 4 to 9 dB too soft between 700 Hz and 4.2 kHz in the first 20 ms.
 - `Swell`, `Swell time`, `Attack`, and `Atk decay` act on the levels, which already move in each segment, so they cost nothing per sample.
 - A hit starts in the middle of the squares. This gave a step at its first sample, which was high or low by chance. The bands of the cymbal now start as if the first value had lasted for long. The largest peak of the first 4 frames falls from 5.2 to 3.0 times the level of the hit, and the first 5 ms lose 0.2 dB (measured on 200 and on 40 starts). The peaks after that come from edges that meet by chance, and they are as frequent later in the sound.
 - A cheaper form has one high-pass for both bands. It lies 1.1 dB from the version that the owner chose in the tail and 2.9 dB in the first 150 ms, where two starts of the same version differ by 0.5 and 0.9 dB. The kit does not use it.
+- The owner heard the cymbal without the shorter forms of Section 4.3.5. With them, the preset differs by -117 dB, as the energy of the difference relative to the sound, in the worst of 12 starts (measured on the host). No band changes by 0.05 dB or more, so this is the accepted sound.
 
-The 808 clap, closed hi-hat, and cymbal are the models that lie furthest from the originals. The owner was asked whether these three should be recordings, and answered: "The new 808 and 909s sound very good". An agent, and not the owner, reads this as consent to synthesize all three.
+When the models were new, the 808 clap, closed hi-hat, and cymbal lay furthest from the originals. The owner was asked whether these three should be recordings, and answered: "The new 808 and 909s sound very good". An agent, and not the owner, reads this as consent to synthesize the clap and the closed hi-hat. For the cymbal, no reading is needed any more, because the owner has accepted the synthesis itself, as quoted above.
 
 #### 4.3.2. Choice of a Model
 
@@ -385,7 +391,7 @@ The hit reads `Sample` in the first tick of its note, as before, so a lane can g
 - Choice by a lane or a stored value: nothing else changes. A lane that switches between entries therefore suits entries with the same table, such as the bass drums of both machines.
 - Modulation: a connection stays on its number and moves the value from 0 to 1, whatever the number means. After a change of the model, it can move another property. The interface shows the present name, and it does not remove the connection.
 - Lanes: a lane also stays on its number and keeps its values.
-- Sounding hits: a hit that sounds keeps its model. While `Sample` names another entry than the one that it started with, it reads no new settings, because they belong to the other table.
+- Sounding hits: a hit that sounds keeps its model. While `Sample` names another entry than the one that it started with, it reads no new settings, because they belong to the other table. Its envelopes and the sweep of its tone go on with the last ones.
 
 `Tone level`, `Tone freq`, `Sweep`, `Sweep time`, and `Decay` keep number, curve, and range between the FM tone, `Kick`, and `Snare`, so modulation of these goes on with the same meaning.
 
@@ -395,53 +401,92 @@ The hit reads `Sample` in the first tick of its note, as before, so a lane can g
 
 In the 808, the hi-hats, the cymbal, and the cowbell share six oscillators that never stop [WERNER-CY]. The kit does the same (proposal). It renders `Oscillators` once per tick, and only while a voice plays `Metal`.
 
-Six kernels `Oscillator` would take about 30 thousand cycles per block (estimated from the synthesizer in Section 5.5 of `docs/design/benchmark.md`), and the loops take 8.6 thousand for one width. `Loops` holds the six waves as three loops of two waves each, of 1,660, 637, and 1,399 frames of 16 bits. The squares exist in two widths, 18% and 46%, each with loops of its own. The kit renders only the widths that a sounding hit needs, and both stand at the same place. The loops have different lengths, so their sum repeats only after hours (calculated). `Loops::new` computes them once at the start of the firmware, into memory that the caller lends, with integer phases, so the host and the unit get the same bits.
+Six kernels `Oscillator` would take about 30 thousand cycles per block (estimated from the synthesizer in Section 5.5 of `docs/design/benchmark.md`), and the loops take 4.4 thousand at 3 for one width. `Loops` holds the six waves as three loops of two waves each, of 1,660, 637, and 1,399 frames of 16 bits. The squares exist in two widths, 18% and 46%, each with loops of its own. The kit renders only the widths that a sounding hit needs, and both stand at the same place. The loops have different lengths, so their sum repeats only after hours (calculated). `Loops::new` computes them once at the start of the firmware, into memory that the caller lends, with integer phases, so the host and the unit get the same bits.
 
-- The loops take 14,784 bytes of RAM, once for both kits. If the hi-hats used the width of 46% too, only the pair of the cowbell would need the narrow squares, which would save 4,072 bytes. Two bands of the hi-hats would then change by 0.9 and 1.0 dB (measured), and the owner has accepted the hi-hats as they are. The firmware lends the memory, as for the lines of the delay and the reverb, and the engine passes the loops to each kit. They come from the reserve of Section 7.1 of `docs/design/architecture.md`.
-- Flash would save the RAM, but a block reads 768 bytes of the loops, and the 12 to 15 cache lines would cost 6 to 11 thousand cycles if none is cached (calculated from Section 5.5 of `docs/design/benchmark.md`).
+- The loops take 14,784 bytes of RAM, once for both kits. One width for all sounds would halve this, and the difference could be heard (measured on the host as the mean of 12 starts, where two sets of starts differ by up to 0.2 dB in the loud bands after the first 150 ms):
+  - With 18% for all, the cymbal gets 0.8 dB louder as a whole and 0.8 to 3.3 dB louder between 1.1 and 4.2 kHz, where its tail has most of its energy. This is no longer the sound that the owner accepted.
+  - With 46% for all, the second harmonic of the cowbell falls by 14 dB against the fundamental.
+  - With 46% for the cymbal and the hi-hats, only the pair of the cowbell would need narrow squares, which would save 4,072 bytes. The open hi-hat would change by up to 1.0 dB in the bands with most of its energy, and by 1.4 to 1.7 dB between 3 and 5.5 kHz, 16 dB below them. This is at the limit of what can be heard, and the owner has accepted the hi-hats as they are.
+- The firmware lends the memory, as for the lines of the delay and the reverb, and the engine passes the loops to each kit. They come from the reserve of Section 7.1 of `docs/design/architecture.md`.
+- Flash would save the RAM without a change of the sound, but a block reads 768 bytes of the loops, and the 12 to 15 cache lines would cost 6 to 11 thousand cycles if none is cached (calculated from Section 5.5 of `docs/design/benchmark.md`).
 - Metal hits that overlap share one place in the waves, as in the machine. When a hit starts while no other metal hit sounds, the kit creates `Oscillators` anew from the seed that noise would get (Section 4.3), so repeated hits differ and a clip still sounds the same after each start of playback. The exception is a cymbal that still rings when playback starts: the oscillators go on, and the first metal hits of the clip differ from those of the last start.
 - The rate of the loops is the full 44.1 kHz. At half the rate, the hi-hats and the cymbal would lose what lies above 11 kHz, which holds between a tenth and a half of the energy of the originals (measured by this project on recordings).
 
-With the shared loops, a hit that starts at `"s"` costs 9 thousand cycles per block more than a snare for a hi-hat, 17 for a cowbell, and 29 for a cymbal. Section 4.3.5 holds the cost of each kind of hit.
+With the shared loops, a hit that starts at 3 costs 6 thousand cycles per block more than a snare for a hi-hat, 17 for a cowbell, and 24 for a cymbal. Section 4.3.5 holds the cost of each kind of hit.
 
 #### 4.3.4. Models and the Voice Rules
 
 - Loudness for the choice of a voice (Section 5.1): `level` of the model times the gains of the hit. A clap counts at the level of a burst until its last burst has started, so that a soft gap between two bursts does not make it the quietest hit.
-- End of a hit: a hit with a model ends when `is_finished` is true.
+- End of a hit: a hit with a model ends when `is_finished` is true, or below -80 dBFS as any other hit (Section 4.3). For this rule, the second band of a cymbal or a cowbell counts as if it had swelled in, because it can start at 0.
 - Choke: `Choke` acts as for any other hit. The closed and the open hi-hat of the 808 choke each other when both are in one group.
 - Replaced hits: a model renders the ticks into the same two buffers, before the gain, so the ring-down needs nothing new. Section 5.6 gives its measurements.
 
 #### 4.3.5. Cost of the Hits
 
-All 4 sounding hits of a kit may be of any kind (OD-50), and an ordinary beat has to fit without the end of a hit. For extreme cases, the owner gave this direction on 2026-12-24: "If we're running into computing power constraints under extreme conditions, rather than ordinary conditions, consider the idea of using a voice stealing scheme where the least recently triggered voice is just cancelled and swapped out for anyone." The time of the whole engine therefore decides when a hit has to end, and Section 10.1 is the place for that budget, which is not designed yet. The kit supplies two things for it: the cost of each hit, and `Kit::end_oldest_hit`.
+All 4 sounding hits of a kit may be of any kind (OD-50), and an ordinary beat has to fit without the end of a hit. Under overload, the voices that were triggered least recently end first (OD-94, OD-95). This project concludes from it that a kit needs no limit of its own, and that the budget of Section 10.1 decides when a hit has to end (proposal). The kit supplies three functions for the budget:
 
-`end_oldest_hit` ends the hit that started first. The hit goes on in the ring-down of the kit, like a replaced one (Section 5.1). The function returns whether a hit sounded, and it lowers no limit, so the next note can start a hit again.
+- `end_hit` ends the hit of one voice, which a plan names (Section 10.1). The hit goes on in the ring-down of the kit, like a replaced one (Section 5.1). The function lowers no limit, so the next note can start a hit again. It does nothing for a free voice.
+- `sounding_hits` describes each sounding hit with its number, its age, the kind on which its cost depends, and its choke group. The kind and the group are those with which the hit started, but a hit whose recording is over counts as a tone alone.
+- `is_ringing_down` tells whether hits that ended early still ring down.
 
-This is what one hit adds to a kit in a block of 128 frames, in thousands of cycles. A trial kernel, which the repository does not hold, ran in the emulator with 8 settings per hit that move in each tick. The values are calibrated (Section 5.5 of `docs/design/benchmark.md`). "Replaces" is the block in which the hit starts in place of the same hit, which ends in the ring-down:
+A track reads both reports before each block, so they only copy what the kit holds. With the choke group, it can tell which hits a new one ends. `end_oldest_hit` ends the hit that started first. A plan does not use it, because it can keep an older hit that a new one replaces anyway.
 
-| Hit | Starts, at `"s"` | Sounds, at `"s"` | Replaces, at `"s"` | Starts, at 3 | Sounds, at 3 | Replaces, at 3 |
-| --- | --- | --- | --- | --- | --- | --- |
-| Recording and tone | 36 | 32 | 41 | 29 | 28 | 34 |
-| Noise and tone | 47 | 44 | 49 | 39 | 39 | 41 |
-| 808 bass drum, 808 tom | 34 | 31 | 40 | 27 | 25 | 32 |
-| 909 bass drum | 34 | 31 | 37 | 27 | 25 | 30 |
-| 909 tom, both snares, rim shot, claves | 45 | 43 | 47 | 38 | 37 | 40 |
-| Hi-hats | 54 | 50 | 56 | 41 | 40 | 43 |
-| Cowbell | 62 | 58 | 64 | 50 | 49 | 52 |
-| Cymbal | 74 | 71 | 76 | 62 | 61 | 64 |
-| Claps | 31 | 29 | 33 | 24 | 23 | 26 |
+The first six columns say what a single hit adds to a kit in a block of 128 frames, in thousands of cycles. A trial kernel, which the repository does not hold, ran in the emulator with 8 settings per hit that move in each tick. The values are calibrated (Section 5.5 of `docs/design/benchmark.md`). "Starts" includes `note_on`. "Replaces" is the block in which the hit starts in place of the same hit, which ends in the ring-down. The last two columns are a quarter of what four equal hits add. "At 3" is the profile of the firmware, with `vave-dsp`, `vave-mod`, and `vave-engine` at `opt-level = 3`:
 
-- A kit in which nothing sounds takes 11 at `"s"` and 6 at 3. The modulation of its track is not in the table.
-- The hits of `Metal` include the shared oscillators, which take 9 and which a second such hit does not pay again. The exception is a cymbal beside a hi-hat or a cowbell, because the two need different widths of the squares.
-- The hi-hats and the cowbell became dearer with the new cymbal, by 6 at `"s"` and 3 at 3, because they also read and prepare `Swell`, `Swell time`, `Attack`, and `Atk decay`, one of which moves in the trial (inferred from a profile).
-- The cheaper form of the cymbal in Section 4.3.1 would save about 6 at `"s"` (estimated from the time in the second high-pass).
-- A hit that ends frees what it costs while it sounds. The ring-down takes back 2 to 5 of this in the block in which it starts.
+| Hit | Starts, at `"s"` | Sounds, at `"s"` | Replaces, at `"s"` | Starts, at 3 | Sounds, at 3 | Replaces, at 3 | One of four that sound, at 3 | One of four that replace, at 3 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Tone alone | 36 | 32 | 44 | 28 | 27 | 34 | 30 | 33 |
+| Recording of 3 bits and tone | 46 | 41 | 50 | 36 | 35 | 39 | 37 | 40 |
+| Recording of 4 bits and tone | 43 | 38 | 47 | 34 | 33 | 37 | 35 | 38 |
+| Noise and tone | 46 | 43 | 51 | 36 | 36 | 39 | 38 | 40 |
+| 808 bass drum, 808 tom | 33 | 28 | 40 | 26 | 23 | 32 | 26 | 32 |
+| 909 bass drum | 33 | 28 | 37 | 26 | 23 | 29 | 26 | 32 |
+| 909 tom, both snares, rim shot, claves | 37 | 32 | 41 | 29 | 26 | 32 | 30 | 34 |
+| Hi-hats | 56 | 49 | 60 | 35 | 32 | 38 | 31 | 34 |
+| Cowbell | 68 | 61 | 72 | 46 | 44 | 49 | 43 | 46 |
+| Cymbal | 76 | 70 | 81 | 53 | 53 | 56 | 55 | 56 |
+| Claps | 31 | 26 | 35 | 22 | 20 | 25 | 24 | 27 |
+
+- A kit in which nothing sounds takes 10 at `"s"` and 6 at 3. The modulation of its track is not in the table.
+- With four hits, each one costs more than a single one: 14% more for a snare or a bass drum, 20% for a clap, 9% for a tone alone, and 6% for a recording or noise. A cymbal costs 5% more, and a hi-hat or a cowbell 2 to 5% less, because the oscillators run only once. The first hit writes its sound where an empty kit writes silence, which saves about 5 at 3. Each further hit pays its full cost, about 31 for a snare. The plan of Section 10.1 therefore uses the figures of four hits.
+- A single hit of `Metal` includes the shared oscillators, which take 13 at `"s"` and 4 at 3 for one width of the squares. A second such hit does not pay them again, unless one of the two is a cymbal and the other is not. A hi-hat beside a cymbal adds 34 to 36 at 3 for this reason (measured in the same trial).
+- The new cymbal costs 13 to 14 more at 3 than the one before it, because it has noise, a second high-pass, and the square of the signal. The hi-hats and the cowbell cost 4 to 6 more, because they also read and prepare `Swell`, `Swell time`, `Attack`, and `Atk decay` (inferred). Without the shorter forms below and the earlier savings, the same cymbal took 61 to 64 at 3.
+- A hit that ends frees what it costs while it sounds. The first block of its ring-down takes back 2, or 5 if the hit has a low part (Section 5.6), whether it dies away, is replaced, or is ended by `end_hit` or `end_oldest_hit`.
+- Because a silent hit ends (Section 4.3), a hit of a short recording with a long `Smp decay` no longer costs this for seconds.
+
+Two rules keep these costs down without a change of any sample:
+
+- A hit converts a setting for its kernel only when the value has changed. The speed of a recording also follows a new recording with another sample rate under the same entry. A setting that moves in every tick is still converted in every tick.
+- A part without a level is not computed. This holds for the second sine of a snare model, for every noise, and for the bands of `Metal`. The generator of a skipped noise still moves on, so the noise that follows is the same.
+
+Three shorter forms change the sound a little. An agent, and not the owner, chose them on 2026-12-24 without a listening test, because the differences are far below what anyone can hear, by the figures below. "Error" is the energy of the difference between the old and the new sound, relative to the sound itself. It is the worst case of the 16 models, the tone, the noise, and a recording, at their default values and with 8 settings that move by small LFOs (measured on the host with the kit that has all three). The savings are in thousands of cycles at 3, for the kernels `kit-models` and `kit-recordings`, from a trial of each form:
+
+| Form | Error | Saves with the dearest models | Saves with recordings and tones |
+| --- | --- | --- | --- |
+| The sines of the snare models come from the last sample, with a new start in each tick (`SteadySine`) | -95 dB with the claves and the 808 rim shot, and -106 dB or less with the others | 15 | 0 |
+| The filters of `Metal` and of the noise of `Snare` compute one output only (`BandPass` and `HighPass`) | -79 dB with the cowbell, and -106 dB or less with the others. The new cymbal came later and has -117 dB as a preset. | 7 | 0 |
+| The sines of the FM pair use a polynomial of degree 5 instead of 7 | -83 dB | 0 | 5 |
+
+These figures are inaudible beside the hit itself, so all three forms stay. Some settings give a larger difference than the default values:
+
+- With settings that move strongly, a tone, a recording, and noise differ by up to -80 to -81 dB (measured on the host).
+- `BandPass` differs by up to -41 dB if `Tone` lowers a cowbell by four octaves, to 55 Hz (measured with noise on the host). Its peak then lies a few cents beside its place, because the coefficients are rounded. At 21.7 Hz, the pole of the filter lies 4 cents away (calculated).
+- The FM pair differs by up to -63 dB at an index of 10 and a feedback of 1 (measured in simulation), because the modulation multiplies the error.
+
+With the earlier cymbal, the dearest four models took 150 at 3 in place of 170, and four recordings of 3 bits with tones 165 in place of 170. With the new cymbal, the models take 168, which is about as much as the recordings (Section 5.5 of `docs/design/benchmark.md`). Two more changes are proposals, and the code contains neither. The error of the second one would have to be heard first, and the unit has not measured yet how much time is left:
+
+| Proposal | Error | Saves with the dearest models | Saves with recordings and tones |
+| --- | --- | --- | --- |
+| 1. Moving filters get new coefficients every 16 frames instead of 8 | -52 dB, and none at rest | 4 | 0 |
+| 2. Each hit reads its settings in every second tick | -19 dB, and none at rest | 9 | 9 |
+
+The error of proposal 2 comes mostly from small shifts in time, because a moving pitch arrives up to 0.7 ms later. The level of a third of an octave changes by 0.06 dB on average and by 1.4 dB at most. With both proposals, the dearest models would take about 155 and the recordings about 156 (calculated).
 
 Three proposals for a lower cost were rejected:
 
-- A weight for each hit. A hit with `Snare` or `Metal` would weigh 3, any other hit 2, and the sounding hits of a kit at most 8 together. This ends hits also when the rest of the engine leaves enough time, and it narrows OD-50. It would also not have been enough at `"s"`: a cymbal, a snare, and a bass drum that start together would take about 48 more than the 4 hits of the loads (calculated).
-- The preparation of a hit in the blocks before it starts. A start costs at most 4 more than a block in which the hit sounds, so this would save little, and live notes are not known in advance.
-- Half the rate for the filters of the models. It halves only what moving settings add, which is 7 of the 35 thousand cycles of the kernel for a snare and 14 of the 53 for a cymbal at `"s"` (calculated).
+- A weight for each hit. A hit with `Snare` or `Metal` would weigh 3, any other hit 2, and the sounding hits of a kit at most 8 together. This ends hits also when the rest of the engine leaves enough time, and it narrows OD-50. At the costs of that time it would also not have been enough, because a cymbal, a snare, and a bass drum that start together cost more than the 4 hand-made hits of the loads.
+- The preparation of a hit in the blocks before it starts. A start costs at most 5 more at 3 than a block in which the hit sounds, and at most 1 more for the dearest hits, so this would save little, and live notes are not known in advance.
+- Half the rate for the filters of the models. It halves only what moving settings add, which is 5 of 23 thousand cycles of the kernel for a snare and 12 of 27 for a cymbal at `"s"` (calculated).
 
 ### 4.4. Virtual Analogue Synthesizer
 
@@ -453,7 +498,7 @@ A synthesizer track has 1 to 4 voices, set by the parameter `Voices`. With 1 voi
 
 The module `synthesizer` follows these rules, which are proposals:
 
-- A change of `Filter` during a note fades from one output of the filter to the other over the 256 frames of `Crossfade`. The kernel of the filter calculates all three outputs from one state, so the voice needs no second filter. Another change waits until the fade is over. This costs about 44,000 cycles more in a block in which 4 voices fade at `"s"` and 21,500 at `opt-level = 3` (estimated with `just device-cost`), and nothing at any other time. Two cheaper ways were rejected. A change with the next note leaves a held note as it was while the user turns the knob, and it clicks when the note takes over a sounding voice, because the filter keeps its state. A dip of the level to 0 and back takes 512 frames and is heard as a gap.
+- A change of `Filter` during a note fades from one output of the filter to the other over the 256 frames of `Crossfade`. The kernel of the filter calculates all three outputs from one state, so the voice needs no second filter. Another change waits until the fade is over. This costs about 21,500 cycles more in a block in which 4 voices fade, and up to 1,500 in every other block (estimated with `just device-cost`). Two cheaper ways were rejected. A change with the next note leaves a held note as it was while the user turns the knob, and it clicks when the note takes over a sounding voice, because the filter keeps its state. A dip of the level to 0 and back takes 512 frames and is heard as a gap.
 - `Mix` is the share m of the second oscillator, in a sum of (1 - m) and m. It moves in a straight line over a tick.
 - A voice that is taken over keeps all its old parameters up to the exact frame of the new note. The new values begin there, except for the place between left and right. The voice moves to it over 256 frames.
 - With `Retrigger` off, the envelope goes on only if the glide says `PreviousNote::Connected` and the voice is still held. An old note that ends on the frame of the new one counts as held. In all other cases, the envelope starts its attack from the present level.
@@ -466,12 +511,14 @@ The module `synthesizer` follows these rules, which are proposals:
 
 | 4 voices, slowest block | Kernel `synthesizer` | `load-track-synthesizer`, without its inserts |
 | --- | --- | --- |
-| Modulation | 61,607 | 57,669 |
-| Synthesizer | 142,464 | 69,402 |
+| Modulation | 55,122 | 51,101 |
+| Synthesizer | 115,019 | 61,842 |
 
-The slowest block of the kernel is the one in which 4 new notes take over all voices. The kernel first renders a block that it does not report, because the first tick of a new patch costs more modulation than any later one. The kernel does more than the load on purpose. All 32 connections are used, and each parameter that a modulator can move changes in each tick, so every gain, the mix, and the envelope settings move. The load has no amplitude envelope, no glide, no mix, and no gains for the level and the pan of a note. The full load therefore counts too little for a synthesizer until step 17 replaces its hand-made tracks (inferred). The fastest block of the kernel takes 176,443 cycles for both parts. The kernel `synthesizer-unison`, which plays one note on all voices, takes 54,970 and 141,298 in its slowest block.
+The slowest block of the kernel is the one in which 4 new notes take over all voices, and no other block needs more for either stage. The kernel first renders a block that it does not report, because the first tick of a new patch costs more modulation than any later one. The kernel does more than the load on purpose. All 32 connections are used, and each parameter that a modulator can move changes in each tick, so every gain, the mix, and the envelope settings move. The load has no amplitude envelope, no glide, no mix, and no gains for the level and the pan of a note. The full load therefore counts too little for a synthesizer until step 17 replaces its hand-made tracks (inferred). The fastest block of the kernel takes 148,439 cycles for both parts, of which the modulation takes 42,558. The kernel `synthesizer-unison`, which plays one note on all voices, takes 49,881 and 114,075 in its slowest block.
 
-By the call graph of the image, the kernels use at most 1,968 bytes of stack. The largest frames are 1,576 bytes in the function that creates the synthesizer and 1,220 in the one that renders a block.
+The kernel `synthesizer-plain` plays the same chords with a usual patch, in which an envelope for each voice opens the filter and an LFO moves the width of the pulse. Its slowest block takes 32,792 cycles for the modulation and 97,793 for the synthesizer. The frequency of an oscillator and the coefficient of a filter are calculated only when the pitch or the cutoff has changed. This saves about 1,800 cycles in that block, and costs about 150 where everything moves. Reading the parameters that no voice modulates only once for all voices was rejected. It saved less than 50 cycles there and cost 2,400 in the slowest block of the kernel `synthesizer`.
+
+By the call graph of the image, the kernels use at most 1,920 bytes of stack. The largest frames are 1,600 bytes in the function that creates the synthesizer and 1,224 in the one that renders a block.
 
 #### Unison
 
@@ -572,7 +619,7 @@ The first version has no such lines. The number of cycles is unknown, because no
 - A new hit first replaces the same hit, even if another voice is free, so a roll on one hit uses one voice. Any hit can be replaced at any time, so no hit is too young. Only a hit that is replaced in the tick in which it would start is dropped (Section 5.6).
 - The loudness of a voice is the present value of its envelope times all its gains, and for a voice in its attack the value that the attack ends at. Without this rule, a voice that has just started would always be the quietest. Between equal voices, the oldest is chosen.
 - The engine finds the voice of a note end by its `NoteId`. An end whose note was dropped or replaced finds none and does nothing. A voice forgets the `NoteId` at the end of its note, because a hit can sound until another note has the same one.
-- Each choice takes the largest number of voices that may sound, for `Voices` of the synthesizer and for the levels of Section 10.1. A voice counts as free only while fewer sound (proposal).
+- Each choice takes the largest number of voices that may sound, for `Voices` of the synthesizer and for a lower limit from outside. A voice counts as free only while fewer sound (proposal).
 - When the limit falls, the instrument calls `surplus_hit` or `surplus_note` until the result is `None`. Each call names the voice that the table would replace and marks it as leaving. A leaving voice fades out and does not count towards the limit any more (proposal).
 - A new note takes a leaving voice only while fewer voices stay than the limit allows and no voice is free. It takes the quietest one, which then stays. If as many stay as the limit allows, the note replaces one of those by the table, so a lower limit is reached as soon as the leaving voices are silent and is kept from then on (proposal).
 - A note that starts in this tick never leaves. The instrument therefore looks for surplus voices before the events of a tick: in `limit_voices`, and at the end of `finish_tick` for a lower value of `Voices` (proposal).
@@ -628,16 +675,16 @@ Near its cutoff, a filter turns the phase, and the crossfade changes more than a
 | `Band` | -54.2 dB | -58.7 dB |
 | `High` | -49.0 dB | -55.9 dB |
 
-A change of `Type` in the slot, and of the output of the kernel `Filter`, gives these values with the same filter and the same phases for the slot, and with 16 phases for the kernel (measured on the host). A change over one tick, as before, clicked at -24 to -20 dB in a slot and at -23 to -15 dB in a voice (measured in a review):
+The kernel `Filter` fades between its outputs by itself, so a change of `Type` in a slot starts no second filter. It gives these values with the same filter, at 8 phases for the slot and 16 for the kernel (measured on the host). A change over one tick, as before, clicked at -24 to -20 dB in a slot and at -23 to -15 dB in a voice (measured in a review):
 
 | From | To | Slot | Kernel |
 | --- | --- | --- | --- |
-| `Low` | `Band` | -57.4 dB | -55.2 dB |
-| `Low` | `High` | -54.8 dB | -52.2 dB |
-| `Band` | `Low` | -55.1 dB | -51.1 dB |
-| `Band` | `High` | -56.8 dB | -54.8 dB |
-| `High` | `Low` | -53.5 dB | -49.3 dB |
-| `High` | `Band` | -52.6 dB | -52.3 dB |
+| `Low` | `Band` | -55.3 dB | -55.2 dB |
+| `Low` | `High` | -52.3 dB | -52.2 dB |
+| `Band` | `Low` | -51.2 dB | -51.1 dB |
+| `Band` | `High` | -54.9 dB | -54.8 dB |
+| `High` | `Low` | -49.4 dB | -49.3 dB |
+| `High` | `Band` | -52.3 dB | -52.3 dB |
 
 These values hold only for this filter. A cutoff and a resonance that turn or raise the tone more can give a louder click, and no test covers all settings.
 
@@ -672,7 +719,7 @@ An adjustable curve (OD-47) becomes a further parameter.
 
 ### 5.6. Ring-Down of the Kit
 
-A replaced hit stops at once, and a signal that starts from its last samples falls to 0 in its place (OD-62). The kernel `RingDown` of `vave-dsp` holds one such signal for each channel of a kit and adds every hit that stops to it. Its cost therefore hardly depends on how many hits are replaced, and a hit can be replaced while others still ring down.
+A replaced hit stops at once, and a signal that starts from its last samples falls to 0 in its place (OD-62). Choked hits and hits that have died away end in the same way (proposal). The kernel `RingDown` of `vave-dsp` holds one such signal for each channel of a kit and adds every hit that stops to it. Its cost therefore hardly depends on how many hits are replaced, and a hit can be replaced while others still ring down.
 
 The kernel divides the last 64 samples of the hit into two parts:
 
@@ -798,7 +845,7 @@ The click test does not apply to an attack or to the decay of a hit, because a c
 
 ### 7.1. Declaration
 
-Each module has one constant table, made with `ModuleDescriptor::declare`. The tables are public statics, so that the screen and `vave-project` can read them. Projects store the kind and the numbers, which are never reused. A range or a curve can never change after the first release (Section 3 of `docs/design/modulation.md`). A list can get new entries at its end, but no entry is ever moved or removed, because projects store the index of a choice (Section 5.6 of `docs/design/project-format.md`).
+Each module has one constant table, made with `ModuleDescriptor::declare`. The tables are public statics, so that the screen and `vave-project` can read them. Projects store the kind and the numbers, which are never reused. A range or a curve can never change after the first release (Section 3 of `docs/design/modulation.md`). A list can get new entries at its end, but no entry is ever moved or removed, because projects store the index of a choice (Section 5.6 of `docs/design/project-format.md`). Section 3.4 of that document lists all rules, and a test of `vave-project` compares the tables with a recorded file.
 
 | Place | Kinds |
 | --- | --- |
@@ -987,29 +1034,29 @@ A new insert needs its table, its type, and a variant with its arms in `Insert`.
 
 - `On` set to `Off` crossfades to the unchanged signal. After the fade, the slot runs no kernel. Set to `On` again, the kernels start at rest.
 - A new slot takes the insert of the patch in its first tick without a crossfade, so the first note of a project already has its effect (proposal).
-- A module of the same kind moves to its new values over a tick. The `Type` of the filter is the exception. A filter with another `Type` counts as another insert, so the crossfade covers it.
+- A module of the same kind moves to its new values over a tick. The `Type` of the filter is the exception, because the kernel fades from one output to the other over 256 frames. A crossfade of the slot for `Type` was rejected. With the filter of the click test, it clicks 0 to 4 dB less, but it needs a second filter, and it adds 18,000 cycles in place of 10,400 for the length of the fade. Other filters turn this around: of 792 cases at a high resonance, 12 miss the limit of -48.5 dB with the fade in the kernel, and 159 with the crossfade of the slot (measured in a review).
 - A module of an unknown kind acts as none and counts one `UnknownModule` when it enters the slot.
 
 A slot takes 184 bytes with both states and the crossfade (measured on the host), of the 512 that Section 11 allows.
 
-`just device-cost` estimates these costs of the slots in the slowest block, by the calibrated value at `"s"`. The input is noise, and every parameter that a modulator can move changes in each tick:
+`just device-cost` estimates these costs of the slots in the slowest block, by the calibrated value at `opt-level = 3`. The input is noise, and every parameter that a modulator can move changes in each tick:
 
 | Case | Slots | Slots and modulation |
 | --- | --- | --- |
-| Three slots without an insert | 3,230 | 13,974 |
-| One distortion | 22,499 | 34,382 |
-| One distortion with quiet input | 29,466 | 41,348 |
-| One filter | 16,234 | 28,326 |
-| One filter whose `Type` changes | 36,925 | 49,136 |
-| Distortion, filter, and distortion | 61,717 | 75,886 |
-| The same with quiet input | 68,706 | 82,874 |
-| One slot that changes between the distortion and the filter | 42,206 | 76,547 |
-| Three slots that change at once | 125,702 | 167,069 |
-| The same with quiet input | 139,769 | 181,135 |
+| Three slots without an insert | 1,438 | 11,542 |
+| One distortion | 16,792 | 27,978 |
+| One distortion with quiet input | 20,422 | 31,608 |
+| One filter | 12,176 | 23,482 |
+| One filter whose `Type` changes | 22,561 | 33,931 |
+| Distortion, filter, and distortion | 46,500 | 59,582 |
+| The same with quiet input | 50,277 | 63,359 |
+| One slot that changes between the distortion and the filter | 34,847 | 53,787 |
+| Three slots that change at once | 103,913 | 127,010 |
+| The same with quiet input | 111,709 | 134,806 |
 
-The case with three changes is the kernel `inserts`. The others come from trials with other modules or a quieter input in it, and the creation of the new kernels is part of each case. The modulation of a case with new modules is dearer, because the patch changes too. The cases without a new module leave out the first block. A change of one slot therefore adds about 20,000 cycles to the slots for the length of a fade, and one of all three about 64,000 (calculated).
+The case with three changes is the kernel `inserts`. The others come from trials with other modules or a quieter input in it, and the creation of the new kernels is part of each case. The modulation of a case with new modules is dearer, because the patch changes too. The cases without a new module leave out the first block. In every case, the slots and the modulation need the most in the same block. A change of one slot therefore adds about 18,000 cycles to the slots for the length of a fade, and one of all three about 57,000 (calculated).
 
-Quiet input makes a distortion dearer, because it takes another path when the driven input changes by less than 0.01 from one frame to the next. The full load plays loud tracks. Section 5.5 of `docs/design/benchmark.md` lists the quiet passage as a trial beside the load, and an estimate of the worst case has to add it. The kernel uses at most 1,188 bytes of stack.
+Quiet input makes a distortion dearer, because it takes another path when the driven input changes by less than 0.01 from one frame to the next. The full load plays loud tracks. Section 5.5 of `docs/design/benchmark.md` lists the quiet passage as a trial beside the load, and an estimate of the worst case has to add it. The kernel uses at most 1,100 bytes of stack.
 
 An effect with a delay line, such as a comb filter, gets a fixed buffer per slot (Section 6.3 of `docs/design/architecture.md`). Section 11 reserves its memory. The first version has no such buffer. Two inserts with a line cannot crossfade in one slot, because the slot has one line. The first such effect decides whether the old one then fades to the unchanged signal first. A sidechain (OD-9, OD-44) reads the output of another track, so it breaks the independence of the tracks. It will read the previous block of that track, so it is one block (2.9 ms) late.
 
@@ -1036,12 +1083,85 @@ A project stores the mixer as one shared module: shared place 0, kind 0, with th
 
 Shared places 1 to 7 stay empty in the first version. A shared module holds at most 12 parameters, so the EQ and the compressor of the master chain (OD-9) become modules in places of their own. `MixerChange` then also gets the place.
 
-- A mute fades the track out and in with the fade kernel.
+- The channel sets the level and the pan of a track and gives the levels of its two sends to the mixer. The gains and the sends move in a straight line over each tick.
 - The sends take the signal after the level, pan, and mute of the channel, so a quieter track also sends less.
-- The return of the reverb has a fixed factor of 0.25. Full-scale noise at the longest decay gave a peak of 3.1 (Section 3.2 of `docs/design/benchmark.md`), which this factor brings below 1.
-- The tempo is the difference between the positions of the first and the last tick of a block, divided by the ticks between them. The sequencer changes the tempo only at frame 0 of a block and a jump lies before the first of these positions, so the engine needs no further event.
-- A synchronized delay longer than the line is halved until it fits. The delay kernel glides to each new time by itself.
+- The return of the reverb has a fixed factor of 0.25. Full-scale noise at the longest decay gave a peak of 3.1 (Section 3.2 of `docs/design/benchmark.md`), which this factor brings below 1 for one track that sends at full level. Several tracks together can exceed 1, and the limiter then lowers the output.
+- The tempo is the difference between the positions of the first and the last tick of a block, divided by the ticks between them. The sequencer changes the tempo only at frame 0 of a block and a jump lies before the first of these positions, so the engine needs no further event. The positions go on while playback is stopped. If they do not move, the last tempo stays.
+- A synchronized delay longer than the line is halved until it fits. The delay kernel glides to each new time by itself. A change below 0.25 frames is left out, because the measured tempo of a steady song differs a little from block to block.
 - The mixer sets its kernels once per block.
+- `Delay level`, `Reverb level`, and `Master level` move to a new value in a straight line over the 128 frames of the next block (proposal). A turned knob gives a new value in each block, so the line goes on without a break.
+
+The level of the mix gives these clicks in the measure of Section 12.1 (measured on the host). The limit is -54.5 dB. The second column applies to a line over the first 32 frames of the block, which was rejected:
+
+| Turn of `Master level` | Line over 128 frames | Line over 32 frames |
+| --- | --- | --- |
+| One step of 0.5 dB | -65.2 dB | -50.9 dB |
+| One step of 1 dB | -59.2 dB | -44.9 dB |
+| One step of 2 dB | -53.4 dB | -39.0 dB |
+| Slow turn, 0.1 dB in each of 8 blocks, which is 34 dB/s | -82.0 dB | -62.7 dB |
+| Fast turn, 1 dB in each of 8 blocks, which is 345 dB/s | -61.8 dB | -43.1 dB |
+| Very fast turn, 2 dB in each of 8 blocks, which takes 87 ms for the whole range | -55.7 dB | -37.5 dB |
+| From 0 to -60 dB at once | -37.4 dB | -23.0 dB |
+
+A single step of more than about 1.7 dB therefore exceeds the limit (calculated). Such a step comes from a jump of the value and not from a turned knob, so the engine does not smooth it further.
+
+#### 8.2.1. Mute, Solo, and Throws
+
+The mixer has a mute and a solo for each track, and a throw of a track to the delay or to the reverb, which is meant to last while a key is held. These functions and all rules of this section are proposals.
+
+| State | Effect | Belongs to |
+| --- | --- | --- |
+| Mute | The track is silent. | The project, as parameters 8 to 11 of the mixer |
+| Solo | While any track is solo, every track that is not solo is silent. Several tracks can be solo. | The performance |
+| Delay throw, reverb throw | The track goes to the effect at 0 dB, whatever its send is. | The performance |
+
+- A mute wins over a solo and over a throw. A track that is mute and solo is therefore silent, and the others that are not solo are silent too.
+- A throw goes to the top of the range of the send, so it never lowers a send. When it ends, the send returns to its present value, which a modulator may have moved meanwhile.
+- Mute, solo, and throws act on what the effects hear. The repeats of the delay and the echoes of the reverb ring on, also while another track is solo. The rejected alternative silences the returns of both effects, which cuts the tail that a performer wants to keep after a mute.
+- `Performance` holds solo and throws. The firmware passes the whole state with each block and does not send changes, so a lost job leaves no key stuck. After a load it starts as `Performance::NONE`.
+
+Each of these states moves its gain along the curve of the fade kernel, in 256 frames or 5.8 ms. The kernel `Switch` of `vave-dsp` holds that gain. Its value moves in a straight line between points that are 32 frames apart. If a state changes during a movement, that movement ends first, and then only the last choice counts. A key that is pressed and released within 5.8 ms can therefore do nothing. The first block starts with the present states and without a movement.
+
+The loudest click of a mute and of a solo is -55.0 dB, and that of a throw from a send of 0.25 is -54.9 dB, in the measure of Section 12.1 (measured on the host). The limit is -54.5 dB. The figures hold for a gain that begins to fall in the middle of the window of the measure. The end of a mute also gives -55.0 dB, for a gain that has risen fully in the middle of the window, which is the mirror image. Elsewhere in the window, the same movement gives other values, because the measure compares it with the energy of the sound that the window holds. A send that falls to 0 in a straight line over one tick exceeds the limit by more than 20 dB.
+
+#### 8.2.2. Level Meters
+
+`TrackAudio::finish` finds the largest absolute value of each channel of a track once for each block and stores it in `TrackReport`. The value is taken after level and pan and before mute and solo, so a performer sees that a silent track plays (proposal).
+
+The engine has no decay. The screen is slower than the blocks, so the firmware on CPU0 keeps the largest value since the last drawing, and lets the bar fall as time passes (proposal).
+
+#### 8.2.3. Cost
+
+The kernel `mixer` plays 8 blocks of noise on four tracks. Level, pan, and sends move in each tick. In two of the blocks, the mutes and throws of all tracks and all parameters of the mixer move at once. `just device-cost` estimates these cycles by the calibrated value. The columns of the kernel give the largest value of each stage in any of its blocks, and the others give the slowest block of the full load. The firmware uses `opt-level = 3`:
+
+| Stage | At `"s"` | Hand-made stage of the full load | At 3 | Hand-made stage at 3 |
+| --- | --- | --- | --- | --- |
+| Four channels, with the peaks | 28,272 | 19,488 | 20,362 | 15,144 |
+| `Sum` | 38,702 | 16,717 | 40,817 | 16,717 |
+| `DelaySend` | 84,757 | 76,546 | 54,935 | 49,596 |
+| `ReverbSend` | 115,748 | 101,295 | 90,010 | 80,377 |
+| `Master` | 12,605 | 9,059 | 11,305 | 7,457 |
+| All | 280,084 | 223,105 | 217,429 | 169,291 |
+
+The hand-made stages belong to `vave-kernels`, which stays at `"s"`.
+
+With the real stages, the slowest block of the full load therefore costs at most about 57,000 cycles more at `"s"` and 48,000 more at 3 (calculated from the table, and not from a load with these stages). That is the worst case of the kernel, in which all gains, the decay, and all levels move, and it adds up stages that need the most in different blocks. `Sum` uses a shorter loop for each bus whose gains rest, adds without a product while no track is muted, and clears a bus to which no track goes.
+
+These changes saved cycles without a change of any bit of the output. The figures are for the slowest block of an earlier version of the kernel, in which no mute moved, so they are lower than those of the first table:
+
+| Change | At `"s"` | At 3 |
+| --- | --- | --- |
+| `Sum`: groups of four frames, no copied tables, and no call for a switch that rests | 50,691 to 34,217 | 32,469 to 30,946 |
+| Peaks in groups of four samples | 31,104 to 26,884 | 24,560 to 19,692 |
+| Sum of the effects in `Master`, in groups of four frames | 13,377 to 12,438 | 13,945 to 11,066 |
+
+These ideas were rejected:
+
+- Both channels of a bus in one pass, so that each gain is added up once: 34,059 cycles in place of 34,217, because the values do not fit into the registers.
+- Peaks from every second frame: a tone at a quarter of the sample rate can have all samples of one half at 0, so the error has no limit. The check for samples that are not finite needs every sample too.
+- The level of an effect as a factor in `Master`: it saves nothing in a block in which the user turns that level, so the worst case stays.
+
+By the call graph of the image, the kernel needs 2,176 bytes of stack, and its largest frame, that of the reverb, has 1,080 bytes. Both keep the limits of Section 11.1.
 
 ### 8.3. Safety Limiter
 
@@ -1095,24 +1215,288 @@ A whole patch needs several hundred single changes, and the track would play a m
 
 The firmware loads the patch of at most one track per block, because preparing the targets makes that tick expensive.
 
-The limits of OD-49 and OD-52 concern several tracks, which the engine renders independently. The function `check_instruments` takes the kinds of the 4 tracks and returns an error for a second sampler or a third drum kit. The firmware calls it before each change of an instrument. `vave-project` does not call it, although it takes `Chop` and `Chops` from this crate. It checks the same limits in each load and save, against the catalogue that the firmware builds with `SAMPLER_TRACKS` and `DRUM_TRACKS` (Section 3.2 of `docs/design/project-format.md`).
+The limits of OD-49 and OD-52 concern several tracks, which the engine renders independently. The function `check_instruments` takes the kinds of the 4 tracks and returns an error for a second sampler or a third drum kit. The firmware calls it before each change of an instrument. `vave-project` does not call it, although it takes `Chop` and `Chops` from this crate. It checks the same limits in each load and save, against its catalogue, which uses `SAMPLER_TRACKS` (Section 3.4 of `docs/design/project-format.md`). `DRUM_TRACKS` joins with the drum kit.
 
 ## 10. Faults
 
 ### 10.1. Overload
 
-The engine has no clock, so the firmware measures the time of each unit of work and passes a `Pressure` from 0 to 3 in `TrackInput`. The same input gives the same output, so a test can repeat every case. Voices go before anything else, down to 1 per track (proposal):
+The owner gave the direction (OD-94) and the order (OD-95). Everything else in this section is a proposal. The module `overload` holds the plan, the table of costs, and the pressure. Nothing calls them yet: no track reports its voices, only the kit can end the ones that a plan names, and no firmware measures the time of a block. All cycles are calibrated estimates at `opt-level = 3` in thousands per block (Section 5.6 of `docs/design/benchmark.md`), until the unit has measured them.
 
-| Pressure | Synthesizer voices | Drum hits | Chops |
+Two mechanisms work together:
+
+- The budget acts before a block is late. Each voice has a known cost. If a new note would exceed the budget of its core, older voices end first.
+- The pressure acts after a block took more than its limit. It covers wrong estimates and lowers the budget.
+
+Neither changes the ordinary limits, and `limit_voices` stays for a limit from outside. A fifth drum hit, a fifth note of a synthesizer, and `Voices` keep the rules of Section 5.1.
+
+#### Costs
+
+The table is in `overload::costs`, with the origin of each figure, and nowhere else. The hits take the figures of four equal hits in Section 4.3.5, rounded up. Four kinds differ from them. The later blocks of a bass drum take the kernel of its model, which gives 2 more. A cymbal takes what the kernel `kit-models` leaves for it beside 3 snares, and a hi-hat and a cowbell the figure of a single hit with what a hi-hat adds more beside a cymbal, because each of them has to pay for the oscillators alone. The cymbal and the cowbell are separate kinds. A single hit costs up to 5 less than the table says. The unit replaces all of them. `just check-device-cost-table` compares the table with the estimates of the kernels, and fails if a figure is more than 2% lower, or more than 10% higher. For the plan itself and the ring-down of a kit, which are small, 80% is allowed. It does not see these figures, because no kernel measures them alone:
+
+- a hit with a tone alone, and one with noise
+- the ring-down of a synthesizer or a sampler, and the later blocks of any ring-down
+- the snare and the cymbal of a usual patch, of which it sees only the sum of 3 snares and a cymbal
+- the difference between a hit that starts and one that sounds, of which it sees only the sum of 4 hits
+- the end of a bass drum, whose ring-down costs more than that of the hits in the kernels
+- the level, the pan, and the settings of a single hit, for which it adds a constant
+
+The function `plan` relies on no value. The table rounds to thousands. The examples below use the nearest figures of the synthesizer, which are 32 for a new voice and 27 for each later block if every parameter moves, and 28 and 23 with a usual patch.
+
+- The cost of a voice depends on the instrument, the model, and the settings, and not on a clock. Which settings of a synthesizer count as a usual patch is still open. The caller of the plan has to decide it.
+- A new voice is charged for its start, which includes 3 for the start of its modulators and, for a chop, the samples that the decoder has to pass. From its second block on, it is charged only its running cost. A held note therefore does not take room that it no longer needs.
+- The part of the modulation that depends on the number of voices is not measured. The plan counts it as fixed, so ending a voice frees a little more than the plan assumes.
+
+#### Order
+
+Each voice is in one of three states:
+
+| State | Meaning |
+| --- | --- |
+| Held | Its key is down, or it does not listen to the key and has not ended, as a drum hit |
+| Released | Its key is up, and it plays its release |
+| Leaving | A lower limit or `Voices` has already ended it, and it plays the shortest release |
+
+One voice of each track is protected. It is the most recently triggered held voice. If no voice is held, it is the most recently triggered released one, because that voice is then the only sound of the track that goes on. A leaving voice is never protected. The notes that start in the block count as the newest voices.
+
+While the budget of a core is exceeded, the first of these goes:
+
+1. The least recently triggered voice on that core that is not protected. Once all of these from earlier blocks have ended, the new notes follow in the same order, and such a note never starts.
+2. The least recently triggered protected voice, if it is not a new note.
+
+A voice that need not go stays. If a dear voice goes after a cheap one and frees enough alone, the cheap one is kept. The function reaches both rules by working from the other end. It starts with the last new note of each track and adds the protected voices, the other new notes, and the other voices, in this order and each group from the newest to the oldest. It leaves out what does not fit and goes on with the next one. A protected voice is therefore lost only if it does not fit beside the last new notes and the protected voices that are newer, whatever else ends.
+
+The last new note of each track always starts, even if it does not fit. What happens if these notes alone exceed the budget is described below.
+
+Of voices that started on the same frame, the one on the first track goes first, and within a track the one with the lowest index. New notes on the same frame go in the order in which they start. The choice is therefore always the same.
+
+The rules lead to two results that the words of the owner do not name. In some blocks with a cut, a voice stays although a newer one goes, and in others a new note never starts. A simulation played random songs on the two tracks of one core, with notes of random length and chords of up to 4, at pressure 0 and by the table of costs. It counts a skipped note as newer than every voice that stays (measured on the host):
+
+| Core and tracks | Blocks with a cut in which an older voice stays or a new note is skipped | Blocks with a cut in which a new note is skipped |
+| --- | --- | --- |
+| CPU0, sampler and synthesizer | 68% | 45% |
+| CPU0, two synthesizers | 60% | 33% |
+| CPU1, kit and synthesizer | 31% | 1% |
+
+These songs are much denser than real ones, so 7 to 11% of their blocks have a cut.
+
+These consequences are readings of this project and not words of the owner:
+
+- A chord loses its oldest notes first, and its last note stays while any other voice can go. A note in unison loses one voice after another and keeps sounding.
+- A held bass is the newest held voice of its track, so step 1 never ends it, however old it is. The same holds for a note that rings out alone after its key is up.
+- The sampler plays one chop at a time, so step 1 never ends a chop.
+- If each of the two tracks has one voice and a new note starts on one of them, step 1 ends the older voice of the same track. This is the change that is heard least, because the new note covers the end of the old one and nothing on the other track disappears.
+- If the new note starts on a silent track, both voices are protected. Step 2 then ends the voice of the other track, which can be a held bass. It happens only if one voice for each track does not fit.
+
+Each core renders two tracks, so each example has two:
+
+| Tracks of the core | New note | What ends first |
+| --- | --- | --- |
+| A pad of 4 notes, and a bass that was held before the pad | A new bass note, with the first one still held | The first bass note, which is the oldest voice and no longer protected |
+| The same | A fifth note on the pad | The oldest note of the pad |
+| A held bass, and a kit with a ringing cymbal and an older snare | A kick | The snare, then the cymbal |
+| A bass note that rings out after its key is up, and a kit with a ringing cymbal | A kick | The cymbal |
+| A held bass, and a silent kit | Four hits in one tick | The first three hits never start, in this order, as far as needed. The last hit plays, and the bass stays while both fit. |
+
+The present order for the ordinary limits takes the quietest released voice or hit first. Under overload, the trigger time is the better measure:
+
+| Property | Quietest first | Least recently triggered first |
+| --- | --- | --- |
+| Comparison between tracks | Wrong, because inserts, the level of the track, and mutes come after the voice | Exact |
+| What a track has to report | The loudness of each voice at that moment | The time of the trigger, which never changes |
+| What is heard | The least, within one instrument | An old loud note can end while a new quiet one stays |
+| A long pad or bass | Safe while it is loud | Needs the rule for the protected voice |
+
+Within one instrument, the first column stays the better choice, so the ordinary limits keep it.
+
+#### End of a Voice
+
+A cancelled voice must not cost more than the ring-down in the block in which the new note starts. Otherwise the swap itself could make that block late:
+
+| Instrument | End under overload | Cost after the end |
+| --- | --- | --- |
+| Kit | Ring-down, as for a replaced hit (Section 5.6) | Ring-down |
+| Synthesizer, if the new note is on the same track and the ordinary rule takes over a voice | Takeover (Section 5.4) | None |
+| Synthesizer, otherwise | Ring-down, as in the kit | Ring-down |
+| Sampler, for a chop on the same track | Tail, as for every replaced chop (Section 5.2) | Counted in the 61 of a chop that replaces another one |
+| Sampler, for a note on another track (step 2) | Ring-down | Ring-down |
+
+A ring-down takes 7.3 in its first block, with the choice of the voice, and about 3 in each of the 9 blocks after it (estimated with a trial of the synthesizer). One serves all voices of an instrument, so each further voice that ends adds only 2.2. In a kit, the first hit that ends takes up to 6 and each further one 1.6, because the kit does not choose a voice for it. The plan counts these cycles, so the first voice that ends on a track frees 20 of its 27, and each further one 25. It also counts the ring-downs and tails that still sound from earlier blocks.
+
+The shortest release was rejected for the synthesizer. It lasts 30 ms, or 10 blocks, in which the voice costs as much as before, so it would free nothing when it matters. The tail of a chop lasts 2 blocks and has the same fault.
+
+The ring-down in a synthesizer or a sampler needs a `RingDown` of 48 bytes and the last 64 samples of the voice. The next table compares the ways to end a voice. Each value is the added energy between 500 Hz and 2 kHz relative to all energy, as in Section 5.3, at the worst of 32 phases or notes. The voice comes from the real synthesizer, and the new note is left out (measured on the host):
+
+| Sound | Ring-down | Hard cut | `FadeOut` over 256 frames |
 | --- | --- | --- | --- |
-| 0 | 4 | 4 | 1 |
-| 1 | 3 | 3 | 1 |
-| 2 | 2 | 2 | 1 |
-| 3 | 1 | 1 | 1 |
+| Loud saw of 55 Hz through a low-pass filter at 120 Hz | -38.5 dB | -15.6 dB | -39.8 dB |
+| The same at 41 Hz | -37.7 dB | -15.9 dB | -38.5 dB |
+| Two loud saws of 41 Hz through a low-pass filter at 900 Hz | -11.5 dB | -8.5 dB | -12.1 dB |
+| Lowest note of a pad chord | -1.9 dB | -1.9 dB | -5.2 dB |
+| Pluck, 125 ms after its start | -4.8 dB | -3.0 dB | -8.1 dB |
 
-A lower limit first removes the voices that Section 5.1 would replace, with the ring-down in the kit and with the shortest release in the synthesizer. The limit of a synthesizer is the smaller one of `Voices` and this table. Inserts and modulators stay (OD-5). The proposal for the firmware is to raise the pressure by 1 after a block that takes more than 90% of its time, at most once per 8 blocks, and to lower it by 1 after one second below 70%.
+The sound of the last three rows has much energy of its own in this band. It is missing after the end, which the measure counts as well, so only the first two rows show a click alone. There the ring-down lies about 1 dB above the fade and 22 dB below a hard cut. It misses the limit of the click test for a release, which is -44.5 dB (Section 12.1), by 6 to 7 dB. The fade misses it by 5 to 6 dB. A `FadeOut` was not proposed, because the voice goes on for 2 blocks and costs 29 to 34 in each of them, without its modulation (calculated), so it frees nothing in time.
 
-The load of the last blocks decides. When the load rises slowly, voices therefore drop before a block is missed. When it jumps, a block can be late first, and voices drop after it. The interrupt plays silence in place of a late block (Section 6.1 of `docs/design/architecture.md`). The firmware still runs a late job, because a skipped one would lose note ends. If a job is lost, the firmware calls `release_all` for every track and loads all patches again, as Section 9 describes.
+This project chose the ring-down for a stolen synthesizer voice, for these reasons:
+
+- The owner heard all three ways in blind files (Section 3 of `docs/design/architecture.md`). The takes in which they heard clicks were the ones with the hard cut, by the key of the files. In the file with the plucks they heard no click, and one take as louder, which was the fade. The owner judged the sound and did not choose a method. The ring-down is a choice of this project, although it misses the limit above.
+- It costs far less than the fade. It frees most of the cost of a voice in the block in which the new note starts.
+
+The synthesizer is to use the kernel `RingDown` that exists for the kit, one for all its voices. Each voice renders its ticks, before its gain, into two buffers in turn, as a hit does (Section 5.6). This adds 1,072 bytes (calculated) to the 1,584 of the synthesizer (measured on the host), which stays within the 2,816 of Section 11. The code comes with the load from the real parts, after the mixer and the kit. How a chop sounds in the ring-down has not been heard (question 16 in Section 16).
+
+#### Two Cores
+
+- Each core has its own budget: 371 for CPU0 and 742 for CPU1 (PROP-5), less 3% for the error of the estimate, less what the work of the other core adds, which is 18 and 36, and less 2 for the quick sum of the plan. That leaves 340 and 682. A common budget was rejected, because a voice that ends on one core does not help a late block on the other one.
+- The order therefore applies among the tracks of one core. The owner said "for anyone", and a voice on the other core is the exception. The owner has been told this and has neither objected nor confirmed it (question 17 in Section 16). The division of Section 5.6 of `docs/design/benchmark.md` puts 2 tracks on each core.
+- Each core plans its own two tracks before it renders them, so CPU0 pays only for its own plan. It needs the events of the block and nothing from the other core, so no load goes through the mailbox.
+- Before a block, a track reports one `TrackLoad`: how its voices give way, its fixed cost, whether a ring-down sounds, each voice with its age, number, cost, and state, and the notes that start.
+- A track carries out one `TrackPlan`: it ends the voices that `ends` names before its first tick, and leaves out the notes that `skips` names when their events come.
+- A skipped note counts as a dropped note in `TrackReport`, and its end finds no voice and does nothing (Section 5.1).
+- An ended voice stops up to one block before the new note starts. This gap of at most 2.9 ms is part of the design.
+- The plan depends only on the events of the block, the reports of the last block, and the pressures. It reads no clock and no loudness, so the same input gives the same output on every run, on the host, and on both cores.
+
+The plan charges each track for the voices that can sound together after the new notes. `Sharing` says how voices give way:
+
+| `Sharing` | Instrument | What counts |
+| --- | --- | --- |
+| `Hits` | Kit | The plan knows the number of each hit. A hit and its repetition (Section 5.1) count once, with the dearer one of both. Of more than 4 different hits, the 4 dearest count. Of the sounding and the new hits, as many end in the ring-down as cannot sound together at the end of the block. If the track says with `with_chokes` that a new hit is in the choke group of another one with a different number, the plan counts the end of every hit but one, because it does not know the groups. This adds at most 1.6 for each hit that does not end, so a voice can end too early in such a block |
+| `Voices` | Synthesizer | The planner cannot know which voice the instrument takes over, because that depends on the loudness. It counts the dearest voices among the sounding and the new ones, as many as may sound. A new note takes over a voice that has to go, so only what is left of these ends in the ring-down. |
+| `Single` | Sampler, and a synthesizer in unison | A new note replaces all voices but the leaving ones, and the end of these is a part of its cost. The leaving voices count beside it. Without a new note, all voices count. |
+
+- The sum is never too low if the costs are right, and a voice can end a little too early.
+- Each new note counts for its start, also if another one replaces it in the same block.
+- A voice counts at least what its end costs. A new note of a synthesizer or a sampler counts at least what the voice costs that it takes over. A hit counts only its own cost, because the hit that it does not replace counts beside it. Keeping something therefore never makes a track cheaper. This is why the function can decide about one after the other, without a search.
+- For `Voices`, the instrument has to give a new note the voices that the plan ends, before any other one, and end the rest in the ring-down. The module `synthesizer` cannot do this yet.
+- For `Hits`, the kit has to end exactly the hits that the plan names, with `Kit::end_hit`. The oldest hits are not always the right ones: a new hit replaces an older one with the same number anyway, so the plan keeps that one and ends a newer hit. If the kit ended the oldest hit there, one hit more would sound than the plan counts. In a test, such a block of bass drums cost 5% more than the plan said (by the table).
+- `Kit::sounding_hits` gives the age, the number, and the kind of each hit for its `VoiceLoad`, and its choke group. The plan does not use the group yet. `Kit::is_ringing_down` tells whether the track calls `with_ring_down` (Section 4.3.5).
+
+```rust
+pub fn plan<const TRACKS: usize>(tracks: &[TrackLoad<'_>; TRACKS], budget: Cycles) -> CorePlan<TRACKS>;
+impl<const TRACKS: usize> CorePlan<TRACKS> {
+    pub const fn tracks(&self) -> [TrackPlan; TRACKS];
+    pub const fn cost(&self) -> Cycles;
+}
+impl TrackPlan {
+    pub fn ends(self, voice: VoiceIndex) -> bool;
+    pub fn skips(self, place: usize) -> bool;
+}
+impl<'a> TrackLoad<'a> {
+    pub const fn new(sharing: Sharing, fixed: Cycles) -> Self;
+    pub const fn with_ring_down(self) -> Self;
+    pub const fn with_chokes(self) -> Self;
+    pub const fn with_voices(self, voices: [Option<VoiceLoad>; VOICES]) -> Self;
+    pub const fn with_notes(self, notes: &'a [NewNote]) -> Self;
+}
+impl VoiceLoad {
+    pub const fn new(age: u32, number: NoteNumber, cost: Cycles, state: VoiceState) -> Self;
+}
+impl NewNote {
+    pub const fn new(frame: Frame, number: NoteNumber, cost: VoiceCost) -> Self;
+}
+impl VoiceCost {
+    pub const fn new(start: Cycles, running: Cycles) -> Self;
+    pub const fn times(self, voices: u8) -> Self;
+}
+impl Budget {
+    pub const fn new(limit: Cycles, reserve: Cycles) -> Self;
+    pub fn cycles(self, pressure: Pressure) -> Cycles;
+}
+impl PressureState {
+    pub const fn new() -> Self;
+    pub const fn pressure(self) -> Pressure;
+    pub fn finish_block(&mut self, spent: Cycles, planned: Cycles, budget: Budget);
+}
+```
+
+One call plans one core. `VoiceCost::times` gives the cost of a note in unison. `fixed` holds the inserts, the channel, the modulation, and the tails and ring-downs that still sound, and on CPU1 one track also carries the mixer. The age of a voice counts frames. `Voices::age` gives it. The count has to stop at its largest value, which is after more than a day, because the oldest voice would otherwise become the newest.
+
+`just device-cost` runs the plan for two tracks with 4 voices each in the kernels `voice-plan`, in which something has to go, and `voice-plan-quiet`. One call and the step of the pressure take these cycles by the calibrated value, for each kind of instrument:
+
+| New notes on each track | Something has to go |
+| --- | --- |
+| 0 | 5,800 to 6,700 |
+| 1 | 6,700 to 12,400 |
+| 4 | 8,500 to 17,400 |
+| 16, the most that a track can start | 15,800 to 37,600 |
+
+The higher figures are those of two kits, whose hits the plan has to add up exactly. If everything fits, only a quick sum runs, which is never too low and takes at most 1,900. If it exceeds the budget, the full decision runs, which can still find that everything fits. The cost of a plan is not in the budgets above. `Budget` therefore has a reserve, which has to hold the quick sum, together with the work of the other core. That is 20 on CPU0 and 38 on CPU1. The rest counts only when it is needed: the plan takes the cost of the exact sum and of the decision off the budget itself, by the constants `DECISION`, `DECISION_NOTE`, and `EXACT_SUM`. A block that the quick sum lets through therefore loses no voice to the plan. A block with a kit that fits by less than the exact sum, which takes 2.2 and 0.5 for each new note, can lose one. `CorePlan::cost` includes these cycles. By the call graph of the image, the plan uses 812 bytes of stack, of which 720 are the frame of the kernel function into which the compiler puts it.
+
+What the user notices is a proposal too, like the division itself:
+
+- The tracks form two pairs, and each pair shares a core. A note on one pair never takes a voice from the other pair, even if the other pair has voices to spare.
+- The two tracks that cost the least are the pair on CPU0. A drum kit with the dearest hits costs more than the dearest synthesizer track, so kits go to CPU1 first. A track with a sampler and one with a synthesizer are a pair on CPU0, and so are two tracks with synthesizers if the song has two kits.
+- In a song with one kit, one sampler, and two synthesizers, the sampler and one synthesizer are a pair, and the kit and the other synthesizer are the other one. A new drum hit can then end an old note of the second synthesizer, and never one of the first.
+- The pair on CPU0 has about a third of the cycles of both cores, so its voices end first.
+- The pairs stay the same while the song plays, because a track changes its core only while the audio is stopped (Section 14.1). A new instrument on a track therefore keeps the pair of that track until then.
+
+#### Pressure
+
+The engine has no clock, so the firmware measures the time of each unit of work. Each core has a `Pressure` of its own from 0 to 3, because only the voices of the late core help it. A level lowers the limit of that core by 10%, before the 3% and the reserve are taken off:
+
+| Pressure | Limit of the core | Budget on CPU0 | Budget on CPU1 | Back to the level before, if no block took more than |
+| --- | --- | --- | --- | --- |
+| 0 | 100% | 340 | 682 | - |
+| 1 | 90% | 304 | 610 | 95% |
+| 2 | 80% | 268 | 538 | 85% |
+| 3 | 70% | 232 | 466 | 75% |
+
+All percentages are of the 371 and 742 thousand cycles of the core, and not of the whole block.
+
+`PressureState` holds the pressure of one core:
+
+- The pressure rises by 1 after a block that takes more than 100% of the limit, at most once per 8 blocks. A block that takes exactly the limit is not late. A lower threshold would be wrong. The budget fills up to 97% by design, so a correct plan would raise the pressure.
+- It falls by 1 after one second of calm blocks. A block within the limit is calm if it took no more than the last column says, which lies 5% above the level. It is also calm if its plan exceeded the budget of the level, because the level then has nothing left to take away.
+- The second case is needed because the last new note of each track always starts. Two synthesizers with all connections in use then take up to 79% of CPU0 at pressure 3, which is above the 75% of the table. Without this case, three late blocks at the start would leave such a song at pressure 3 for good, almost without voices.
+- Every song within the limit comes back to pressure 0 from each level if its blocks take at most 9% more than their plans. A block of such a song is always calm: a plan within the budget of pressure 1 takes at most 95% of the limit with this error and the reserve, and the other levels have more room (calculated). A single spike then lowers the budget for one second for each level.
+- A fixed threshold of 70% was rejected. A song that fills the budget of pressure 1 takes about 90% and would never come below it.
+- A song that is late at one level and fits well at the next goes back and forth between the two. It then has about one late block in each second. If this happens on the unit, the time until the fall has to grow with each return.
+- If the table is too low by more than 9%, a song can stay at a higher pressure although it would fit without it. Cache misses can cause such an error, and only the unit can show it (question 18 in Section 16). If the song gets thinner, the pressure falls.
+
+A simulation started 700 random songs for two tracks on CPU0 at pressure 3 and played each one for 24 s. "Fits" counts the songs that are never late at pressure 0 with this error. The last column is the mean of the other songs in the last 12 s (measured on the host):
+
+| Blocks take more than their plans | Fits | Of these, not back at pressure 0 | Late blocks per second in the songs that do not fit |
+| --- | --- | --- | --- |
+| 0% | 696 | 0 | 0.5 |
+| 5% | 419 | 0 | 0.4 |
+| 8% | 197 | 0 | 0.6 |
+| 10% | 145 | 0 | 0.8 |
+| 12% | 114 | 8 | 0.7 |
+| 15% | 94 | 18, of which 3 at pressure 3 | 0.8 |
+
+The songs of the review of this design were harder. Above 10%, 184 of 228 of them did not come back. With an error of 10%, the second case makes songs that do not fit go back and forth more often: 379 of 555 in place of 252, with 0.8 late blocks per second in place of 0.6. In return, no song that fits stays without most of its voices. Without the second case, 9 of 145 did, and one of their tracks was silent in 93% of the blocks on average.
+
+Inserts and modulators stay (OD-5). An earlier proposal lowered the number of voices of every track at once, down to 1. It was rejected because it thins out all tracks when one voice would be enough, and because it needs a second order.
+
+If the pressure rises during ordinary songs, the table of costs is wrong. A block can still be late, and the interrupt then plays silence in its place (Section 6.1 of `docs/design/architecture.md`). The firmware still runs a late job, because a skipped one would lose note ends. If a job is lost, the firmware calls `release_all` for every track and loads all patches again, as Section 9 describes.
+
+#### How Often It Acts
+
+The table takes a block of each planned load with division A and pressure 0 in which every voice gives way to a new note. A test runs the real plan on these blocks, with the table of costs. "Left" is what the budget leaves without a cut, with the cost of the exact sum. The table of costs is rounded up, so this is less than the sums in Section 5.6 of `docs/design/benchmark.md` leave. "Fewer voices" compares the voices at the end of the block with those of a block without a cut (calculated):
+
+| Load | Left on CPU0 | Fewer voices | Left on CPU1 | Fewer voices |
+| --- | --- | --- | --- | --- |
+| `song-busy` with a usual patch | 5 | 0 of 5 | 19 | 0 of 8 |
+| `song-busy` with every parameter moving | -43 | 2 of 5 | -71 | 2 of 8 |
+| `song-breaks` | -48 | 2 of 5 | -133 | 3 of 8 |
+| `song-slowest` | -126 | 5 of 8 | -133 | 3 of 8 |
+| `song-synthesizers` | -126 | 5 of 8 | -9 | 1 of 8 |
+
+`song-busy` with a usual patch therefore loses no voice, even in the block in which a kit replaces its four dearest hits and all other voices start.
+
+With 44% of a block for CPU0 in place of 40%, 36 more are left there. On CPU0, `song-busy` with every parameter moving and `song-breaks` then lose 1 voice, and `song-slowest` 4.
+
+An ordinary song has fewer voices than `song-busy` and does not start all of them in one block, so the budget should stay silent there. The figures show that the margin is thin on both cores, and `song-busy` with a usual patch is the case that has to prove it. A test plays it for its whole length and fails if one voice ends early. The firmware counts each voice that ends for the budget, so real songs can show it too.
+
+#### What It Cannot Solve
+
+Stealing frees only voices. On CPU1, 225 for the mixer and 124 for the inserts and channels of two tracks are fixed, which is 47% of its limit. On CPU0, 124 are fixed, which is 33%. These costs also stay:
+
+- The modulation. If all connections are used, two synthesizer tracks take 86 for it.
+- A change of an insert, which adds 18 for each slot (Section 8.1), and a movement of the reverb decay.
+- The sequencer, whose cost on the unit is unknown, and cache misses.
+- Inserts to come that cost more than the EQ.
+
+One new voice on each track, with all connections in use, brings CPU0 to 274 and, with two synthesizers there, CPU1 to 499. This exceeds the budgets of pressure 2 and 3 on CPU0 and of pressure 3 on CPU1. The plan then starts these notes, ends every other voice, and exceeds the budget. If blocks are still late at that point, only a limit on the modules of a project or a longer control tick helps (OD-51).
 
 ### 10.2. Errors
 
@@ -1147,7 +1531,7 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 | Reserve | 448 | |
 | Total | 32,768 | |
 
-The kit with the drum models takes 2,376 bytes on a target with addresses of 32 bits (measured with `size_of`). The largest parts are the last two ticks of its 4 voices, with 1,024 bytes, and the state of 4 hits, with 300 each. The largest model, `Metal`, takes 256 bytes. A hit shares its memory between a model and the parts of a hybrid hit, because it never has both, and the noise shares the memory of the decoder. The kit needs no `ParameterTable`, because its parameters follow each other in the patch.
+The kit with the drum models takes 2,816 bytes on a target with addresses of 32 bits (measured with `size_of`), which is all that an instrument may take. The next part that a kit needs has to save bytes elsewhere or take them from the reserve. On a host with addresses of 64 bits, the crate allows 2,912. The largest parts are the last two ticks of its 4 voices, with 1,024 bytes, and the state of 4 hits, with 372 each. The largest model, `Metal`, takes 328 bytes. A hit shares its memory between a model and the parts of a hybrid hit, because it never has both, and the noise shares the memory of the decoder. The kit needs no `ParameterTable`, because its parameters follow each other in the patch.
 
 No instrument needs more than 4 voices in `vave-mod`, because tails have none there.
 
@@ -1166,19 +1550,19 @@ These limits are proposals. They hold for each core on which the engine runs:
 - Large values are built in place, in the static that holds them. A function that returns a large value, or takes one by value, can put a copy into the frame of each function on the way.
 - A function that builds a large value does not call the code that renders, because its frame would stay below all of it.
 
-On CPU0 the engine shares the main stack with the main loop. Of its 16 KiB (Section 7.1 of `docs/design/architecture.md`), 1 KiB stays unused and the test build takes 2,908 bytes at most (Section 5 of `docs/design/device-toolchain.md`). With the 6 KiB of the engine, 6,308 bytes are left for the screen, the controls, and saving (calculated). On CPU1, a stack of 8 KiB would hold the 6 KiB, the 1 KiB that stays unused, and 1 KiB for the worker.
+On CPU0 the engine shares the main stack with the main loop. Of its 16 KiB (Section 7.1 of `docs/design/architecture.md`), 1 KiB stays unused and the test build takes 2,908 bytes at most (Section 5 of `docs/design/device-toolchain.md`). With the 6 KiB of the engine, 6,308 bytes are left for the screen, the controls, and saving (calculated). `Save::step`, the deepest function of the project store, takes 3,808 of them (Section 9 of `docs/design/project-format.md`). On CPU1, a stack of 8 KiB would hold the 6 KiB, the 1 KiB that stays unused, and 1 KiB for the worker.
 
 The limits leave room for what exists. These depths include every function below the named one (calculated from linked device images with the firmware profile):
 
 | Function | Bytes |
 | --- | --- |
-| `Reverb::process`, the deepest that renders | 1,836 |
-| `TrackModulation::tick` | 652 |
-| `Synthesizer::render`, with the frame of the kernel `synthesizer`, into which the compiler puts it | 1,640 |
-| `Kit::render`, with the frames of the kernels `kit-*`, into which the compiler puts it (measured in the emulator, at most) | 2,152 |
-| The function of the kernel `synthesizer` that creates a synthesizer | 1,624 |
+| `Reverb::process` | 1,428 |
+| `TrackModulation::tick` | 592 |
+| `Synthesizer::render`, with the frame of the kernel `synthesizer`, into which the compiler puts it | 1,548 |
+| `Kit::render`, the deepest that renders, with the frame of the kernels `kit-*`, into which the compiler puts it | 1,792 |
+| The function of the kernel `synthesizer` that creates a synthesizer | 1,648 |
 
-The deepest kernel of `vave-dsp-check` uses 7,780 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,140 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
+`vave-dsp-check` uses up to 4,800 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,164 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
 
 No check measures the engine alone. `just check-device-stack-depth` covers its calls on CPU0 once the firmware contains it.
 
@@ -1212,7 +1596,7 @@ For the end of a chop whose pitch rises, the comparison with the sound that goes
 
 ### 12.2. Tests of the Engine
 
-The tests drive the engine with a real `Sequencer`, because only `vave-seq` can fill a `BlockOutput`. Live notes set the exact frame of each start and end.
+The tests of whole tracks will drive the engine with a real `Sequencer`, because only `vave-seq` can fill a `BlockOutput`. Live notes set the exact frame of each start and end. The tests of the kit pass each `NoteStart` to the kit themselves.
 
 - Same output for any division: with constant parameters and without sweep and glide, a note that starts on any frame of a block gives the same bits as one that starts on frame 0, shifted by that number of frames. With free modulators, a whole sequence that is shifted by any number of ticks gives the same track output, shifted by as many ticks.
 - Any split between the cores: every order of the 4 tracks, and every order of the delay and the reverb, gives the same bits.
@@ -1221,18 +1605,24 @@ The tests drive the engine with a real `Sequencer`, because only `vave-seq` can 
 - Replaced hits: `vave-dsp` holds the limits for the clicks and the thumps of the ring-down. In the engine, a replaced hit leaves the same bits as a `RingDown` that gets its last 64 samples, on any frame of a tick and at the edge of a block. One case is a hit that is replaced one tick after its start, after a loud one on the same voice. The clearing of the older buffer matters only there, and without it the output is wrong by up to 1.10 at full scale (measured in simulation).
 - Voices: for random notes, no more than 4 hits, 4 synthesizer voices, and 1 chop sound beside the ring-down and the tail, a note does not cut the tail off, and the replaced voice is the one that Section 5.1 names. Of 5 hits in one frame, 4 sound, and the one that gives way is counted. A repeat of a hit always replaces it.
 - No hanging sound: after `release_all`, each synthesizer and break voice falls to 0 by its release, and each hit by its two decays.
-- Parts of a hit: with equal decays, a hit gives the same sound as the sum of both parts under one envelope, apart from rounding. A hit ends with the longer decay, and with `Decay` alone if it has neither a recording nor noise.
+- Parts of a hit: with equal decays, a hit gives the same sound as the sum of both parts under one envelope, apart from rounding. A hit ends with the longer decay, and with `Decay` alone if it has neither a recording nor noise, apart from the ring-down.
 - Noise: two notes of a hit give different noise, and two runs with the same project seed give the same bits.
+- Plain rules: a second kit in the tests follows the rules of Sections 4.3 and 5 without any sharing of work. It has one kernel for each hit, which it drives with `set`, and one ring-down for each hit that ends. For random notes, settings, chokes, and recordings, and for each entry with settings that change in every tick, both kits give the same sound to within 0.5% of the peak, and drop the same notes.
+- Ends of hits: each entry frees its voice when it has died away, below the levels that Section 4.3 names, and leaves no step. A recording ends its hit. A connection or a lane on a level keeps a silent hit, and one on another parameter does not.
 - Choke: a hit ends every other sounding hit of its group and none outside it or on another track. A choked hit leaves the same bits as a replaced one, also if it has just started. At `Off`, nothing is choked.
 - Glide: both curves start and end at the exact pitches, a changed time causes no jump, and a takeover during a glide goes on from the present pitch. For the stairs of a glide of 2 octaves in 20 ms, a listening test decides (question 3 in Section 16).
 - Sampler: each chop starts at its exact sample, plays nothing from its end on at any speed and with any movement of the pitch, and falls silent at most one tick and the rounding of the fade before its end. A changed chop changes no other and no sounding one. Samples after the end change no bit of the output, and a chop gives the same bits as a recording that ends at the same sample. With `Follow tempo`, a recording lasts its bars to within 0.1% at 60, 120, and 180 BPM.
 - Waveforms: each column holds the lowest and the highest of its samples, as the decoder plays them, from a whole break down to one sample for each column.
-- Limiter: for random input up to 1,000 times full scale, NaN, and infinities, the output is finite and stays within the ceiling.
+- Mixer: every combination of mute and solo gives the tracks that Section 8.2.1 names, on the master and in both sends. A turned level of the mix does not click, and the levels of both effects and the decay act after the first block. A send that is not finite is gone after the next tick. A throw raises only its own send, and both effects ring on after a mute and a solo. The delay repeats at each note length at 20, 120, 173, and 300 beats per minute, to within 2 frames, and a steady tempo leaves its time at rest.
+- Output block: a block with a NaN or an infinity at any place becomes silent and is counted.
+- Limiter: for random input up to the largest `f32`, with random changes of the mixer and of the tempo, every sample stays within the ceiling. `vave-dsp` tests the kernel with NaN and infinities.
 - Changes: random patches, modules, and mixer changes in every block for 60 s keep the output finite, and a refused change is counted. After a change to another instrument, no note of the new one is lost, apart from those that Section 5 drops. After a `load` with the same instrument, no voice goes on, and each one that sounded ends.
-- Overload: each pressure keeps its limits, also while notes start in every tick and the removed voices still fade, and the return to 0 allows all voices again.
+- Overload, which the module `overload` passes: for random loads of two tracks with up to 10 voices and notes, the plan equals the best one that a plain model finds among all choices. The model has its own sums. The plan never exceeds the budget unless the last new note of each track does so alone, every loss is needed, a protected voice goes only if it does not fit beside newer protected ones, and the same input gives the same plan. The real `Voices` of each instrument, which carry out random plans, never cost more than the plan says by the table, with notes in every tick, unison, chokes, and changed limits. The same holds for the real `Kit` with 4 models, alone and mixed, with and without chokes. The kit ends exactly the hits that the plan names, and after each tick it reports the hits that sound, as a record of the test has them.
+- Pressure, which exists too: one spike, a lasting overload, a song that fills each level, one that stays between two thresholds, and one that goes back and forth between two levels. From each level, random songs whose costs the table describes rightly come back to 0, also if their last new notes exceed the budget, and if their blocks take up to 9% more than planned.
+- Overload, with the real parts: the plan keeps the budget while notes start in every tick, `song-busy` with a usual patch ends no voice, and a repeated hit in a kit that fits ends no voice of another track.
 - Extremes (TEST-16, TEST-18): silence, all parameters at their ends, truncated recordings, and a step index above 88 cause no panic.
 
-`vave-kernels` gets one kernel for each instrument and one for a song on 4 tracks, which play for 2 s with changes of modules. The kernels `synthesizer`, `sampler`, and `kit-*` exist. Each plays 8 blocks and changes no module. The kernel `inserts` runs three slots for 16 blocks and changes all of them at once. The kernel `waveform` checks the columns of Section 4.2.5. `just check-device-dsp` compares their digests with target code. The song kernel then replaces the hand-made tracks of the full load in the benchmark, so that `just device-cost` estimates the code that will ship. Until then, both exist.
+`vave-kernels` gets one kernel for each instrument and one for a song on 4 tracks, which play for 2 s with changes of modules. The kernels `synthesizer`, `sampler`, and `kit-*` exist. Each plays 8 blocks and changes no module. The kernel `inserts` runs three slots for 16 blocks and changes all of them at once. The kernel `waveform` checks the columns of Section 4.2.5, and the kernel `mixer` the channels and the mixer (Section 8.2.3). The kernels `voice-plan` and `voice-plan-quiet` run the plan of Section 10.1. `just check-device-dsp` compares their digests with target code. The song kernel then replaces the hand-made tracks of the full load in the benchmark, so that `just device-cost` estimates the code that will ship. Until then, both exist.
 
 ### 12.3. Tests of the Noise Kernel
 
@@ -1251,8 +1641,10 @@ These tests belong to `vave-dsp`, beside those that Section 3.3 of `docs/design/
 These tests belong to `vave-dsp`, beside those that Section 3.3 of `docs/design/benchmark.md` asks of every kernel. The repository holds no recording, so no test compares a model with its original.
 
 - Splits: any split gives the same bits, for each model and for the oscillators.
+- Shorter forms: `SteadySine` stays within 0.00002 of `sine` for a tick up to 1,000 Hz, within 0.00005 up to 10,000 Hz, and within 0.0003 up to 20,000 Hz. `BandPass` and `HighPass` differ from `Filter` by at most the limits that the test gives for each cutoff and resonance, also while the cutoff moves. The FM pair stays within 0.00007 of its equation without modulation, and within 0.0085 at the deepest one.
 - Presets: all 27 are in the list, 17 of the 808 and 10 of the 909. Each one has a name of its own of at most 12 characters, a peak within the full scale and not far below it, and an end.
 - Settings: the output stays finite while all settings jump to random values, and a jump of level, pitch, and drive makes no step above 0.12 of full scale.
+- Skipped conversions and parts: every setting but the hold of a kick and the spacing of a clap changes a hit that already sounds, so no changed value is taken for an old one. The noise of a click is the same after a pause in which its level is 0.
 - Parts of a kick: it sounds at its frequency, starts its sweep at the set interval, has the slow part of the sweep, rises in a few frames, and falls by 60 dB in its decay after the hold. It ends where the amplifier of its machine cuts it off, but not before its click.
 - Pitch: the presets of `Kick` end within 10% of the pitches of the machines.
 - Parts of a snare: the sweep, the second sine, and the noise fall in their own times, and the noise ends at its cut. The strength of the even overtones matches the uneven clip.
@@ -1262,7 +1654,7 @@ These tests belong to `vave-dsp`, beside those that Section 3.3 of `docs/design/
 - `level` includes the click of a kick. It never rises, except in a clap, and the next 512 frames reach at most 3 times its value plus 0.02.
 - Oscillators: the loops have the frequencies of the machine, and the cowbell gets only two of them.
 
-The tests of the kit in `vave-engine` cover what Section 4.3.2 states: a sounding hit keeps its model and its settings while `Sample` names another entry, and `Pitch` moves each model.
+The tests of the kit in `vave-engine` cover what Section 4.3.2 states: a sounding hit keeps its model and its settings while `Sample` names another entry, its tone finishes its sweep, and `Pitch` moves each model.
 
 ## 13. Needed Changes in Other Crates
 
@@ -1313,16 +1705,40 @@ impl<'a> TrackInput<'a> {
     pub const fn with_patch(self, patch: &'a Patch) -> Self;
     pub const fn with_changes(self, changes: &'a [PatchChange]) -> Self;
     pub const fn with_shown(self, parameters: &'a [ParameterIndex]) -> Self;
-    pub const fn with_pressure(self, pressure: Pressure) -> Self;
 }
 impl Mixer {
     pub const fn new() -> Self;
     pub fn apply(&mut self, change: MixerChange) -> Result<(), MixerError>;
-    pub fn split(&mut self) -> (&mut Sum, &mut DelaySend, &mut ReverbSend, &mut Master);
-    pub fn mix(&mut self, tracks: [&TrackAudio; TRACKS], events: &BlockOutput, lines: &mut Lines<'_>, output: &mut StereoBlock);
+    pub const fn split(&mut self) -> (&mut Sum, &mut DelaySend, &mut ReverbSend, &mut Master);
+    pub fn mix(&mut self, tracks: [&TrackAudio; TRACKS], performance: &Performance, events: &BlockOutput, lines: &mut Lines<'_>, output: &mut StereoBlock);
+}
+impl Performance {
+    pub const NONE: Self;
+    pub fn with_solo(self, track: TrackIndex, is_solo: bool) -> Self;
+    pub fn with_delay_throw(self, track: TrackIndex, is_thrown: bool) -> Self;
+    pub fn with_reverb_throw(self, track: TrackIndex, is_thrown: bool) -> Self;
+}
+impl Channel {
+    pub fn new(patch: &Patch) -> Self;
+    pub fn process(&mut self, modulation: &TrackModulation, tick: &mut TickAudio<'_>);
+}
+impl TrackAudio {
+    pub const SILENT: Self;
+    pub fn ticks_mut(&mut self) -> impl Iterator<Item = (TickIndex, TickAudio<'_>)>;
+    pub const fn channels(&self) -> [&[f32]; 2];
+    pub fn finish(&mut self, report: &mut TrackReport) -> bool;
+}
+impl TickAudio<'_> {
+    pub const fn channels(&mut self) -> [&mut TickBuffer; 2];
+    pub const fn set_sends(&mut self, sends: [f32; 2]);
+}
+impl StereoBlock {
+    pub const SILENT: Self;
+    pub const fn left(&self) -> &[f32; 128];
+    pub const fn right(&self) -> &[f32; 128];
 }
 impl Sum {
-    pub fn run(&mut self, tracks: [&TrackAudio; TRACKS]);
+    pub fn run(&mut self, tracks: [&TrackAudio; TRACKS], performance: &Performance);
     pub const fn dry(&self) -> &StereoBlock;
     pub const fn delay(&self) -> &StereoBlock;
     pub const fn reverb(&self) -> &StereoBlock;
@@ -1365,6 +1781,9 @@ impl InsertSlot {
 impl Kit {
     pub const fn new() -> Self;
     pub fn end_oldest_hit(&mut self, modulation: &mut TrackModulation) -> bool;
+    pub fn end_hit(&mut self, voice: VoiceIndex, modulation: &mut TrackModulation);
+    pub fn sounding_hits(&self) -> [Option<SoundingHit>; VOICES];
+    pub const fn is_ringing_down(&self) -> bool;
 }
 pub fn model_descriptor(sample: u8, number: u8) -> Option<Descriptor>;
 impl Sampler {
@@ -1397,13 +1816,13 @@ pub fn check_instruments(kinds: [Option<ModuleKind>; TRACKS]) -> Result<(), Inst
 ```
 
 - `TrackAudio` and `StereoBlock` hold plain numbers, are `Clone`, and contain no reference. The firmware can therefore copy them through the mailbox with a check word (HW-6, HW-7), and the engine accepts the copy.
-- `TrackAudio` holds the block after the channel and the two send levels for the end of each tick. It also suits the 4 USB tracks of OD-20.
+- `TrackAudio` holds the block after the channel and the two send levels for the end of each tick. It also suits the 4 USB tracks of OD-20. `finish` stores the peaks and checks the block (Section 10.2). It returns `false` for a block that it made silent, after which the track starts its instrument and its inserts anew.
 - `Sum::run` writes three blocks: the sum for the master and the inputs of the two sends. `output` of a send holds its sound after its return level. The units take blocks and not each other, so the firmware can copy a block to the other core.
 - `DelaySend::run` reads the tempo from the positions in `events`.
 - `Lines` holds the longest delay of 44,100 frames and the 8 more samples that the kernel asks for. The caller fills both lines with zeros before the first block and lends the same memory each time.
 - `Sampler`, `Chops`, and `Waveform` are described in Sections 4.2.2 to 4.2.5.
 - `MixerChange` names a parameter by its number in Section 8.2. `Mixer::apply` returns `MixerError::UnknownParameter` for any other number and then changes nothing.
-- `Pressure` has the levels 0 to 3 of Section 10.1. `raised` and `lowered` move it by one level and stop at the ends.
+- `Pressure` has the levels 0 to 3 and is in the module `overload`, whose other types Section 10.1 describes. `raised` and `lowered` move it by one level and stop at the ends.
 - `TrackReport` holds the counters of Section 10.2, the peak of each channel, and the values of up to 8 shown parameters. `record` raises the counter of a `Fault`, which stays at its largest value once it is full. The peaks are those of the last block.
 - `SOUNDING_HITS` and `SYNTHESIZER_VOICES` are the constant `VOICES` of `vave-mod`, so the number 4 is stated once, there.
 - `Recording::new` checks that the data consists of whole blocks of its format (Section 4.2.1), that the last stated sample lies in the last block, that every step index is at most 88, that the rate is above 0 and finite, and that there are 1 to 4 bars. It refuses a recording without samples and one with whole surplus blocks (proposal). The type `Samples` of each decoder reads the blocks, so that only the decoder knows their layout. `Recording::new` runs when a project or a sample set is loaded and not in the audio path.
@@ -1420,7 +1839,7 @@ The engine offers eight units of work and does not decide which core runs them:
 
 `Mixer::mix` runs the sum, both sends, and the master in order on one core. The firmware uses `Mixer::split` only for a division that gives a send to the other core.
 
-Section 5.1 of `docs/design/benchmark.md` proposes the present division, with one track on CPU0. Another one changes only the firmware. A unit of work stays on its core while audio runs, because no source establishes the memory order between the cores (HW-7). A new division therefore needs a stop of the audio.
+Section 5.1 of `docs/design/benchmark.md` proposes the present division, with two tracks on each core. Another one changes only the firmware. A unit of work stays on its core while audio runs, because no source establishes the memory order between the cores (HW-7). A new division therefore needs a stop of the audio.
 
 The rejected alternative was a division by voices, which balances better but needs an exchange between the cores within each tick.
 
@@ -1435,9 +1854,11 @@ The rejected alternative was a division by voices, which balances better but nee
 | `context`, `note` | `TickContext` and `ParameterTable`, and the values and the pan of a note |
 | `sampler`, `kit`, `synthesizer` | The instruments. The glide is a submodule of `synthesizer`. |
 | `insert`, `slot` | The inserts, and the slot that holds two of them |
+| `overload` | The plan under overload, the costs, and the pressure (Section 10.1) |
+| `audio`, `channel` | The blocks that go to the mixer, and the last step of a track |
 | `track`, `mixer`, `engine` | The units of work and their owner |
 
-The modules `chops`, `waveform`, `voices`, `context`, `note`, `sampler`, `kit`, `synthesizer`, and `slot` are public (proposal). The tests of the crate use its public interface and test each instrument before a track exists.
+The modules `chops`, `waveform`, `voices`, `context`, `note`, `sampler`, `kit`, `synthesizer`, `slot`, `overload`, `channel`, and `mixer` are public (proposal). The tests of the crate use its public interface and test each instrument before a track exists.
 
 ## 15. Order of Implementation
 
@@ -1452,14 +1873,14 @@ Each step is a change of its own that passes `just check`, is reviewed, and is m
 | 5 | `vave-dsp`: the kernel `limiter`, which exists | 2 |
 | 6 | `vave-dsp`: `Filter::process_mono` and `StereoGain`, which exist | 2 |
 | 7 | `vave-mod`: `TrackModulation::load`, and the indices of a place in one pass with `Patch::parameters`, which exist | 3 |
-| 8 | `vave-engine`: `counts`, `recording`, `report`, the tables, and `voices` with tails, which exist. Also `context`, `note`, and empty modules for steps 9 to 11. `DELAY_SAMPLES` comes with step 13, and `Pressure` with step 15. | 1, 3, 4 |
+| 8 | `vave-engine`: `counts`, `recording`, `report`, the tables, and `voices` with tails, which exist. Also `context`, `note`, and empty modules for steps 9 to 11. `Pressure` came with the module `overload`, which needs only step 8. | 1, 3, 4 |
 | 9 | Module `synthesizer`, with takeover, glide, and unison, which exists | 6, 7, 8 |
 | 10 | Module `kit`, with the ring-down of `vave-dsp` and the drum models: their entries of `Sample`, the table of each model, and the shared oscillators, which exist | 6, 7, 8, 18, 19 |
 | 11 | Modules `sampler`, `chops`, and `waveform`, which exist | 6, 7, 8 |
 | 12 | Modules `insert` and `slot`, with the crossfade, which exist | 7, 8 |
-| 13 | Module `mixer`, with sends and limiter | 5, 8 |
+| 13 | Modules `audio`, `channel`, and `mixer`, with sends and limiter, which exist | 5, 8 |
 | 14 | Module `track`: the order of a tick, one instrument of each kind, the inserts, the channel, and the counters | 9 to 12. A first part needs only 9. |
-| 15 | Changes of modules and patches during playback, the overload levels, and what a `load` does while a tail sounds (Section 9) | 14, complete |
+| 15 | Changes of modules and patches during playback, the calls of `overload`, and what a `load` does while a tail sounds (Section 9) | 14, complete |
 | 16 | Module `engine`: the four tracks with the mixer, and the tests for any split | 13, 14. A first part needs 13 and the first part of 14. |
 | 17 | `vave-kernels`: the four kernels and their digests, and the engine as the full load of the benchmark | 15, 16 |
 | 18 | `vave-dsp`: the kernel `noise`, with the tests of Section 12.3, which exists. It has a late number so that the others stay as they are. | 6 |
@@ -1509,16 +1930,19 @@ Questions for the owner, which need listening or taste:
 | 8 | May a replaced chop end in the ring-down of Section 5.6, so that no chop is dropped for being too young? | Chops fade out as in Section 5.2 |
 | 12 | Do drum hits sound better with noise shaping, as the breaks have it (Section 4.2.1)? | No shaping |
 | 13 | Do drum hits sound good in 3 bits? | 4 bits |
+| 16 | Does a chop click in the ring-down when the budget ends it for a note on another track (Section 10.1)? The ring-down misses the limit for a release with a low synthesizer voice, at -38.5 and -37.7 dB against -44.5 dB. The owner heard no click in it there, but has not heard it with a chop. | The ring-down, once the owner has heard it |
+| 17 | Under overload, may a new note end only voices on the two tracks of its own core (Section 10.1)? The owner has been told this and has not confirmed it. | Yes |
 
 Questions for a measurement or a later design:
 
 | Number | Question | Default |
 | --- | --- | --- |
-| 5 | What do the creation of the kernels of new modules and an insert crossfade cost in the slowest block? Section 8.1 estimates the inserts. The instruments are open. | The design as it is, with the pressure of Section 10.1 |
+| 5 | What do the creation of the kernels of new modules and an insert crossfade cost in the slowest block? Section 8.1 estimates the inserts. The instruments are open. | The design as it is, with the budget and the pressure of Section 10.1 |
 | 6 | Does the decoder read flash directly, or from a RAM buffer that is filled ahead (question 4 in Section 5.2 of `docs/design/benchmark.md`)? A buffer changes `Recording` and its caller, and no other part. | Directly |
 | 7 | How do recordings get onto the unit (question 5 in Section 10 of `docs/design/architecture.md`)? | The tests make their own recordings |
 | 9 | Does the analogue output of the unit block a constant offset? No source of this project says so. | Nothing relies on it |
 | 10 | Does the master need a filter that removes an offset ahead of the limiter? The answer to question 9 decides. | No filter |
+| 18 | How far does the time of a block on the unit lie above its plan, with cache misses and flash reads? Above 9%, the pressure can stay too high (Section 10.1). | The costs of the table, and the pressure as it is |
 
 ## 17. Security Considerations
 

@@ -113,8 +113,8 @@ impl SlotState {
 /// let name = ProjectName::new("Harbour")?;
 /// let mut project = Project::new();
 /// project.set_name(name);
-/// if let SaveStart::Writing(mut save) = store.save(slot, None, &project)? {
-///     while save.step(&catalogue, &mut scratch)? == Progress::Working {}
+/// if let SaveStart::Writing(mut save) = store.save(slot, None, &project, &catalogue, &mut scratch)? {
+///     while save.step()? == Progress::Working {}
 /// }
 /// assert_eq!(store.slot(slot).content(), SlotContent::Ready(Some(name)));
 ///
@@ -127,14 +127,16 @@ impl SlotState {
 /// While a save goes on, nothing can read the store or write to it:
 ///
 /// ```compile_fail,E0502
-/// use vave_project::{Project, ProjectFlash, ProjectSlot, SaveError, Store};
+/// use vave_mod::Patch;
+/// use vave_project::{Catalogue, Project, ProjectFlash, ProjectSlot, SaveError, Store};
 ///
 /// fn save(
 ///     store: &mut Store<impl ProjectFlash>,
 ///     slot: ProjectSlot,
+///     (catalogue, scratch): (&Catalogue, &mut Patch),
 ///     project: &Project,
 /// ) -> Result<(), SaveError> {
-///     let save = store.save(slot, None, project)?;
+///     let save = store.save(slot, None, project, catalogue, scratch)?;
 ///     let state = store.slot(slot);
 ///     drop((save, state));
 ///     Ok(())
@@ -146,9 +148,9 @@ pub struct Store<F> {
     copies: [Option<Copy>; PLACES],
     /// The places in which a write has failed since the start.
     failed: [bool; PLACES],
-    /// The slot of the copy that the store has tried to erase in a place, as long as that
-    /// copy can still come back.
-    left_over: [Option<ProjectSlot>; PLACES],
+    /// The slot and the sequence number of the copy that the store has tried to erase in a
+    /// place, as long as that copy can still come back.
+    left_over: [Option<(ProjectSlot, u32)>; PLACES],
     /// Whether no place without a valid header can hold one that comes back.
     pub(crate) is_clean: bool,
     /// The place that the store has written to the end, until the next write
@@ -303,6 +305,12 @@ impl<F: ProjectFlash> Store<F> {
         self.copy(place).is_some()
     }
 
+    /// Returns whether the copy in a place is intact and confirmed.
+    pub(crate) fn has_sound_copy(&self, place: FlashPlace) -> bool {
+        let copy = self.copy(place);
+        copy.is_some_and(|copy| copy.is_intact && copy.is_confirmed)
+    }
+
     /// Returns whether a place holds a copy of a slot.
     pub(crate) fn has_copy_of(&self, slot: ProjectSlot, place: FlashPlace) -> bool {
         self.copies_of(slot).any(|(own, _)| own == place)
@@ -325,9 +333,10 @@ impl<F: ProjectFlash> Store<F> {
     /// Remembers which copy the erase of a place is about to remove. A copy whose
     /// header reads as invalid does not replace what is known from before.
     pub(crate) fn begin_erase(&mut self, place: FlashPlace) {
-        let owner = self.copy(place).map(|copy| copy.header.slot);
+        let copy = self.copy(place);
+        let copy = copy.map(|copy| (copy.header.slot, copy.header.sequence));
         if let Some(entry) = self.left_over.get_mut(usize::from(place.number())) {
-            *entry = owner.or(*entry);
+            *entry = copy.or(*entry);
         }
     }
 
@@ -342,12 +351,16 @@ impl<F: ProjectFlash> Store<F> {
     /// one.
     pub(crate) fn has_left_over(&self, slot: ProjectSlot, except: FlashPlace) -> bool {
         let mut places = FlashPlace::all().zip(self.left_over);
-        places.any(|(place, owner)| place != except && owner == Some(slot))
+        places.any(|(place, copy)| place != except && copy.is_some_and(|(owner, _)| owner == slot))
     }
 
-    /// Returns the highest sequence number in the headers of a slot.
+    /// Returns the highest sequence number in the headers of a slot and in what is known
+    /// of its old copies.
     pub(crate) fn highest_sequence(&self, slot: ProjectSlot) -> u32 {
         let numbers = self.copies_of(slot).map(|(_, copy)| copy.header.sequence);
+        let left_over = self.left_over.iter().flatten();
+        let left_over = left_over.filter(|(owner, _)| *owner == slot);
+        let numbers = numbers.chain(left_over.map(|(_, sequence)| *sequence));
         numbers.max().unwrap_or(0)
     }
 

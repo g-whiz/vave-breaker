@@ -1,0 +1,1 @@
+.github/workflows/pages.yml:2: the workflow that deploys may start only with on: workflow_dispatch

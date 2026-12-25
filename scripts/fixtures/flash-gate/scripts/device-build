@@ -2,10 +2,12 @@
 set -euo pipefail
 # shellcheck source=scripts/fixtures/flash-gate/fake.bash
 source "${FAKE_LIBRARY}"
-record "device-build $1"
-[[ "$(value device-build good)" == good ]] || exit 1
 device="$(dirname "$0")/../target/device"
+# Like Cargo, takes what an earlier build has left there.
+record "device-build $1 from $(cat -- "${device}/cargo" 2>/dev/null || cat -- "$(dirname "$0")/../tone")"
+[[ "$(value device-build good)" == good ]] || exit 1
 mkdir -p "${device}"
 printf 'linked %s\n' "$1" >"${device}/$1.elf"
 printf 'raw %s\n' "$1" >"${device}/$1.bin"
+printf 'record of %s\n' "$1" >"${device}/$1.record"
 printf 'core\n' >"${device}/vave-recovery-core.bin"

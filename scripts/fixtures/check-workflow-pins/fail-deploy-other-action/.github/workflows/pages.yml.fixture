@@ -1,0 +1,15 @@
+name: Pages
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    environment: github-pages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567
+      - uses: actions/deploy-pages@0123456789abcdef0123456789abcdef01234567
+      - uses: actions/deploy-pages-again@0123456789abcdef0123456789abcdef01234567
+      - uses: ./actions/deploy-pages

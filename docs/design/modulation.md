@@ -181,7 +181,7 @@ The ramps belong to `vave-engine` and are not part of `TrackModulation`, but the
 
 The `Patch` of CPU0 takes 944 more bytes per track, in the memory of the open project. A `TrackModulation` belongs in a static. A function that creates one at run time also puts temporary copies of its parts on the stack, and a single copy already exceeds the largest frame that Section 11.1 of `docs/design/engine.md` allows.
 
-The figures below are counted instructions and not measured cycles. They come from the image `vave-dsp-check` with the firmware profile (`opt-level = "s"`), which `just device-cost` runs in the emulator of `docs/design/device-toolchain.md` one instruction at a time.
+The figures below are counted instructions and not measured cycles. They come from the image `vave-dsp-check` with the whole image at `opt-level = "s"`, which `just device-cost` runs in the emulator of `docs/design/device-toolchain.md` one instruction at a time.
 
 Each figure is a quarter of the slowest block, which has 4 ticks. The differences between the kernels with different numbers of an item give its count.
 
@@ -225,7 +225,7 @@ A track with fewer than 4 voices takes more than 823 instructions for each of th
 
 Room for more voices would cost memory and almost no time. A trial with room for 8 took the same time as one with room for 4 in a track on which 4 sound, because a silent voice costs nothing.
 
-An instruction takes 2.3 cycles on average, because calls, branches, and loads are expensive. The calibrated estimate, whose error and limits are in Section 5.5 of `docs/design/benchmark.md`, gives 184,000 cycles per block for the full load. That is 20% of a block at 320 MHz and 25% of the budget of PROP-5. Cache misses add to it. With `opt-level = 3` for `vave-dsp` and `vave-mod`, the estimate is 163,000 cycles.
+An instruction takes 2.3 cycles on average, because calls, branches, and loads are expensive. The calibrated estimate, whose error and limits are in Section 5.5 of `docs/design/benchmark.md`, gives 184,000 cycles per block for the full load. That is 20% of a block at 320 MHz and 25% of the budget of PROP-5. Cache misses add to it. With `opt-level = 3` for the sound engine, as in the firmware, the estimate is 163,000 cycles.
 
 In a trial that left out no work, the same load with one more voice took 227,000 to 262,000 cycles at `"s"` and 184,000 to 213,000 at 3 by the low and the high value. These figures are the ones to plan with, because connections and lanes may move the parameters of every slot.
 

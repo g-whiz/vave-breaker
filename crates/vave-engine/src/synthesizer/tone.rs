@@ -13,7 +13,7 @@ use super::{
     settings::{Settings, Values},
     unison::Part,
 };
-use crate::{TickBuffer, context::limited, note::pan_gains, voices::NoteFrames};
+use crate::{TickBuffer, note::pan_gains, voices::NoteFrames};
 
 const TICK: usize = TICK_FRAMES as usize;
 
@@ -21,6 +21,8 @@ const TICK: usize = TICK_FRAMES as usize;
 #[derive(Clone, Debug)]
 pub(super) struct Tone {
     oscillators: [Oscillator; 2],
+    /// The pitches of the oscillators, as note numbers with a fraction.
+    pitches: [f32; 2],
     shapes: [Shape; 2],
     /// The share of the second oscillator.
     mix: Ramp,
@@ -94,7 +96,7 @@ impl Tone {
         let level = note_gain * values.level;
         let pan = pan_of(settings, values, part, note_pan);
         let [left, right] = pan_gains(pan, Amount::ZERO).map(|gain| gain * level);
-        let [first, second] = frequencies(&glide, settings, values, part);
+        let pitches = pitches(&glide, settings, values, part);
         let mut envelope = Envelope::new(
             settings.attack,
             settings.decay,
@@ -103,10 +105,9 @@ impl Tone {
         );
         envelope.start();
         Self {
-            oscillators: [
-                Oscillator::with_phase(first, part.phase()),
-                Oscillator::with_phase(second, part.phase()),
-            ],
+            oscillators: pitches
+                .map(|pitch| Oscillator::with_phase(frequency(pitch), part.phase())),
+            pitches,
             shapes: shapes(settings, values),
             mix: Ramp::new(values.mix),
             mix_target: values.mix,
@@ -126,15 +127,20 @@ impl Tone {
     }
 
     /// Moves to the parameters of a tick, or of the `frames` at its end.
+    #[expect(
+        clippy::float_cmp,
+        reason = "a pitch that differs at all needs a new frequency"
+    )]
     fn set(&mut self, settings: &Settings, values: &Values, frames: usize) {
         self.glide.advance(to_f32(frames), settings);
-        for (oscillator, frequency) in
-            self.oscillators
-                .iter_mut()
-                .zip(frequencies(&self.glide, settings, values, self.part))
+        let pitches = pitches(&self.glide, settings, values, self.part);
+        for ((oscillator, pitch), old) in self.oscillators.iter_mut().zip(pitches).zip(self.pitches)
         {
-            oscillator.set(frequency);
+            if pitch != old {
+                oscillator.set(frequency(pitch));
+            }
         }
+        self.pitches = pitches;
         self.shapes = shapes(settings, values);
         if (values.mix - self.mix_target).abs() > 0.0 {
             self.mix.set_target(values.mix, TICK_FRAMES);
@@ -241,13 +247,7 @@ impl Tone {
         {
             oscillator.render(shape, samples);
         }
-        if self.mix.is_ramping() {
-            let mix = &mut self.mix;
-            blend(output, second, || mix.advance());
-        } else {
-            let mix = self.mix.value();
-            blend(output, second, || mix);
-        }
+        self.mix.blend(output, second);
     }
 }
 
@@ -284,14 +284,6 @@ fn pan_of(settings: &Settings, values: &Values, part: Part, note: Amount) -> f32
     (values.pan + part.place() * settings.spread + note.to_f32()).clamp(-1.0, 1.0)
 }
 
-/// Moves each sample of `output` towards that of `second` by the share `mix`.
-#[inline]
-fn blend(output: &mut [f32], second: &[f32], mut mix: impl FnMut() -> f32) {
-    for (sample, second) in output.iter_mut().zip(second) {
-        *sample += mix() * (second - *sample);
-    }
-}
-
 fn shapes(settings: &Settings, values: &Values) -> [Shape; 2] {
     let [first, second] = settings.has_pulse;
     let [first_width, second_width] = values.widths;
@@ -304,12 +296,14 @@ fn shapes(settings: &Settings, values: &Values) -> [Shape; 2] {
     })
 }
 
-fn frequencies(glide: &Glide, settings: &Settings, values: &Values, part: Part) -> [Frequency; 2] {
+fn pitches(glide: &Glide, settings: &Settings, values: &Values, part: Part) -> [f32; 2] {
     let pitch = glide.semitones() + part.place() * settings.detune;
-    values.intervals.map(|interval| {
-        let octaves = (pitch + interval - 69.0) * (1.0 / 12.0);
-        limited!(Frequency, hertz, 440.0 * exp2(octaves))
-    })
+    values.intervals.map(|interval| pitch + interval)
+}
+
+fn frequency(pitch: f32) -> Frequency {
+    let octaves = (pitch - 69.0) * (1.0 / 12.0);
+    Frequency::limited(440.0 * exp2(octaves))
 }
 
 fn gain_of(note: NoteStart, part: Part) -> f32 {

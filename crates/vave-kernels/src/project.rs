@@ -1,39 +1,18 @@
+mod content;
+mod store;
+
 use core::num::NonZeroU32;
 
-use vave_engine::chops::{Chop, Chops};
-use vave_mod::{
-    Connection, ConnectionIndex, Interpolation, LaneIndex, Modulator, ModulatorKind,
-    ModuleDescriptor, ParameterIndex, Patch, PatchChange, Place, Scope, SlotIndex, Source,
-    StepIndex,
-};
+use vave_mod::Patch;
 use vave_project::{
-    Catalogue, Instrument, LoadError, ModuleLists, PLACE_BYTES, Project, ProjectName, ProjectSlot,
-    StoredCopy, write_copy,
-};
-use vave_seq::{
-    ClipId, ClipIndex, ClipStep, Edit, LaneSettings, Launch, MELODIC_EFFECTS, Note, OCTAVE,
-    PhantomStep, SceneIndex, TrackIndex, Tuning, TuningOffset, UserTuningIndex,
+    CATALOGUE, LoadError, PLACE_BYTES, Project, ProjectSlot, StoredCopy, write_copy,
 };
 
-use crate::{
-    Digest, Event, Memory,
-    modulation::{CHANNEL, INSTRUMENT, amount},
-    random::Random,
-};
+use crate::{Digest, Event, Memory, random::Random};
 
-static CATALOGUE: Catalogue = {
-    const INSTRUMENTS: &[Instrument] = &[Instrument::new(&INSTRUMENT, 4).with_chops()];
-    const NOTE_EFFECTS: &[&ModuleDescriptor] = &[&MELODIC_EFFECTS];
-    const CHANNELS: &[&ModuleDescriptor] = &[&CHANNEL];
-    let lists = ModuleLists::new()
-        .with_instruments(INSTRUMENTS)
-        .with_note_effects(NOTE_EFFECTS)
-        .with_channels(CHANNELS);
-    match Catalogue::new(lists) {
-        Ok(catalogue) => catalogue,
-        Err(_) => panic!("the lists have a fault"),
-    }
-};
+use content::{LARGEST, fill};
+
+pub(crate) use store::{State as StoreState, run_faults, run_largest, run_usual};
 
 const SEQUENCE: NonZeroU32 = NonZeroU32::MIN.saturating_add(76);
 
@@ -150,7 +129,7 @@ pub(crate) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
     let state: &mut State = memory.start().state;
     let emit = &mut |word| emit(Event::Result(word));
     let mut random = Random::new();
-    fill(&mut state.project, &mut random, emit);
+    emit(fill(&mut state.project, &LARGEST, &mut random));
     state.save(emit);
     state.load(emit);
     state.save(emit);
@@ -174,142 +153,4 @@ pub(crate) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
         state.check_corrected(length, &mut random, emit);
     }
     state.load(emit);
-}
-
-/// Fills the lists of the project. The project refuses some items, on the device
-/// the same ones as on the host.
-fn fill(project: &mut Project, random: &mut Random, emit: &mut dyn FnMut(u32)) {
-    project.set_name(ProjectName::new("Device check").unwrap_or(ProjectName::EMPTY));
-    let mut refused = 0;
-    let mut count = |is_taken: bool| refused += u32::from(!is_taken);
-    count(project.edit_song(&Edit::Reset).is_ok());
-    count(project.edit_song(&Edit::Seed(random.word())).is_ok());
-    let mut offsets = [TuningOffset::ZERO; OCTAVE];
-    for (entry, tenths) in offsets.iter_mut().zip((-600..).step_by(100)) {
-        *entry = TuningOffset::new(tenths).unwrap_or(TuningOffset::ZERO);
-    }
-    if let Some(index) = UserTuningIndex::all().last() {
-        count(
-            project
-                .edit_song(&Edit::Tuning(index, Tuning::new(offsets)))
-                .is_ok(),
-        );
-    }
-    for track in TrackIndex::all() {
-        fill_patch(project, track, random, &mut count);
-        for number in (0..=u8::MAX).take(Chops::COUNT) {
-            let start = random.word() >> 9;
-            let end = start + Chop::MIN_SAMPLES + u32::from(random.below(255));
-            let chop = Chop::new(random.below(64), start, end);
-            let chops = project.chops_mut(track);
-            count(chop.is_ok_and(|chop| chops.set(number, Some(chop)).is_ok()));
-        }
-        for (index, scene) in ClipIndex::all().zip(SceneIndex::all()) {
-            let launch = Edit::Launch(scene, track, Launch::Start(index));
-            count(project.edit_song(&launch).is_ok());
-            let clip = ClipId::new(track, index);
-            for step in ClipStep::all() {
-                let pitch = random.below(128);
-                let note = [step.number(), 240, 0, pitch, 0, 0, 100, 0, 0, 100, 0, 1];
-                let note = Note::from_bytes(note).map(|note| Edit::Note(clip, note));
-                count(note.is_ok_and(|note| project.edit_song(&note).is_ok()));
-            }
-            for lane in LaneIndex::all() {
-                let parameter = parameter(project, track, Place::Instrument, lane.number());
-                let Some(parameter) = parameter else {
-                    continue;
-                };
-                let last = PhantomStep::Value(random.norm());
-                let settings = LaneSettings::new(parameter, Interpolation::Smooth, last);
-                count(
-                    project
-                        .edit_song(&Edit::Lane(clip, lane, Some(settings)))
-                        .is_ok(),
-                );
-                for step in ClipStep::all().step_by(5) {
-                    let value = Edit::Value(clip, lane, step, Some(random.norm()));
-                    count(project.edit_song(&value).is_ok());
-                }
-            }
-        }
-    }
-    emit(refused);
-}
-
-fn fill_patch(
-    project: &mut Project,
-    track: TrackIndex,
-    random: &mut Random,
-    count: &mut dyn FnMut(bool),
-) {
-    let modules = [
-        (Place::Instrument, &INSTRUMENT),
-        (Place::NoteEffects, &MELODIC_EFFECTS),
-        (Place::Channel, &CHANNEL),
-    ];
-    for (place, module) in modules {
-        count(
-            project
-                .change_patch(track, &PatchChange::Module(place, Some(module)))
-                .is_ok(),
-        );
-        set_values((project, track), place, module, random, count);
-    }
-    for (number, kind) in (0..).zip(ModulatorKind::ALL) {
-        let Ok(slot) = SlotIndex::new(number) else {
-            continue;
-        };
-        let modulator = Modulator::new(kind, Scope::Voice);
-        count(
-            project
-                .change_patch(track, &PatchChange::Slot(slot, Some(modulator)))
-                .is_ok(),
-        );
-        set_values(
-            (project, track),
-            Place::Slot(slot),
-            kind.descriptor(),
-            random,
-            count,
-        );
-        for step in StepIndex::all() {
-            let step = PatchChange::Step(slot, step, amount(random));
-            count(project.change_patch(track, &step).is_ok());
-        }
-    }
-    for index in ConnectionIndex::all() {
-        let target = parameter(project, track, Place::Instrument, random.below(6));
-        let source = SlotIndex::new(random.below(4)).map(Source::Slot);
-        let (Some(target), Ok(source)) = (target, source) else {
-            continue;
-        };
-        let connection = Connection::new(source, target, amount(random));
-        let connection = PatchChange::Connection(index, Some(connection));
-        count(project.change_patch(track, &connection).is_ok());
-    }
-}
-
-fn set_values(
-    (project, track): (&mut Project, TrackIndex),
-    place: Place,
-    module: &ModuleDescriptor,
-    random: &mut Random,
-    count: &mut dyn FnMut(bool),
-) {
-    for descriptor in module.parameters() {
-        if let Some(parameter) = parameter(project, track, place, descriptor.number()) {
-            let base = PatchChange::Base(parameter, random.norm());
-            count(project.change_patch(track, &base).is_ok());
-        }
-    }
-}
-
-fn parameter(
-    project: &Project,
-    track: TrackIndex,
-    place: Place,
-    number: u8,
-) -> Option<ParameterIndex> {
-    let patch = project.patches().get(usize::from(track.number()))?;
-    patch.parameter(place, number)
 }

@@ -25,7 +25,8 @@ fn play(entry: u8, frame: usize) -> Vec<f32> {
     left
 }
 
-/// A model ends with a tick, so the last frames below -80 dB can be missing.
+/// A hit ends with a tick and leaves the rest to the ring-down, so the last frames near -80 dB
+/// can differ.
 #[test]
 fn a_hit_sounds_the_same_from_any_frame_on() {
     for entry in [0, 1, 2].into_iter().chain(NOISE..81) {
@@ -35,9 +36,12 @@ fn a_hit_sounds_the_same_from_any_frame_on() {
             let shifted = play(entry, frame);
             assert!(shifted[..frame].iter().all(|sample| *sample == 0.0));
             let sound = &shifted[frame..][..FRAMES];
-            let end = sound.iter().rposition(|sample| *sample != 0.0).unwrap();
-            assert_eq!(sound[..end], expected[..end], "{entry}, {frame}");
-            assert!(largest(&expected[end + 1..FRAMES]) < 0.000_1);
+            let pairs = || sound.iter().zip(&expected);
+            let end = pairs().position(|(actual, expected)| actual.to_bits() != expected.to_bits());
+            let end = end.unwrap_or(FRAMES);
+            assert!(largest(&expected[end..]) < 0.000_2, "{entry}, {frame}");
+            let errors = pairs().map(|(actual, expected)| (actual - expected).abs());
+            assert!(errors.fold(0.0, f32::max) < 0.000_1, "{entry}, {frame}");
         }
     }
 }

@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'USAGE'
+usage: emulator-page build | serve [PORT]
+
+Shows target/device/vave-prototype.bin in the web version of the emulator.
+  build         build the page from the commit of fm1-emu that the emulator
+                runner pins, pack the image for it, and write both into
+                target/prototype/page. Installs the WebAssembly target of the
+                Rust toolchain when it is missing.
+  serve [PORT]  serve that directory on 127.0.0.1 only, at port 8642 unless
+                PORT is given, until Ctrl+C
+
+The page lists only this image. The server tells the browser to connect to
+nothing else, so the page neither downloads other firmware nor sends the image
+anywhere.
+USAGE
+}
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+output="${root}/target/prototype"
+package=vave-emulator-only.fwsc
+
+build() {
+    local manifest="${root}/tools/vave-emulator-runner/Cargo.toml" url revision source built
+    url="$(sed -n 's/^fm1-core = .*git = "\([^"]*\)".*/\1/p' "${manifest}")"
+    revision="$(sed -n 's/^fm1-core = .*rev = "\([^"]*\)".*/\1/p' "${manifest}")"
+    source="${output}/fm1-emu"
+    built="${output}/built-${revision}"
+
+    if [[ ! -d "${built}" ]]; then
+        rm -rf -- "${source:?}"
+        # The commit is a hash of all files, so it also checks the download.
+        git init --quiet -- "${source}"
+        git -C "${source}" fetch --quiet --depth 1 -- "${url}" "${revision}"
+        git -C "${source}" checkout --quiet --detach "${revision}"
+        rustup target add wasm32-unknown-unknown
+        # The variable names a toolchain that does not exist, so that the build
+        # uses the installed one.
+        RUSTUP_TC=/nonexistent "${source}/web/build.sh" "${built}.incomplete"
+        mv --no-target-directory -- "${built}.incomplete" "${built}"
+        rm -rf -- "${source:?}"
+    fi
+
+    rm -rf -- "${output:?}/page"
+    cp -R -- "${built}" "${output}/page"
+    # These parts of the emulator's site belong to another device and to its authors.
+    rm -rf -- "${output:?}"/page/{smk37,dev,shots}
+    "${root}/scripts/emulator-runner" run -- emulator-package \
+        "${root}/target/device/vave-prototype.bin" "${output}/page/${package}"
+    cat >"${output}/page/firmwares.json" <<JSON
+{
+  "note": "",
+  "default": "vave-breaker",
+  "skipped": {},
+  "firmwares": [
+    {
+      "id": "vave-breaker",
+      "name": "vave-breaker, for the emulator only",
+      "version": "",
+      "author": "vave-breaker",
+      "license": "GPL-3.0-or-later",
+      "about": "The interface of vave-breaker. Never flash this image.",
+      "repo": "https://github.com/g-whiz/vave-breaker",
+      "package": "${package}"
+    }
+  ]
+}
+JSON
+    printf 'emulator-page: wrote %s\n' "${output}/page/${package}"
+}
+
+serve() {
+    [[ -e "${output}/page/${package}" ]] || {
+        printf 'emulator-page: there is no page yet, run: just emulator-page\n' >&2
+        exit 1
+    }
+    exec "${root}/scripts/serve-page" "${output}/page" "$1" "?mhz=200"
+}
+
+case "${1:-}" in
+    -h | --help) usage ;;
+    build)
+        [[ $# -eq 1 ]] || { usage >&2; exit 2; }
+        build
+        ;;
+    serve)
+        [[ $# -le 2 && "${2:-8642}" =~ ^[0-9]+$ ]] || { usage >&2; exit 2; }
+        serve "${2:-8642}"
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac

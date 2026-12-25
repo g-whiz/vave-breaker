@@ -18,7 +18,7 @@ fn emit_results(_: Board) -> ! {
     let memory = MEMORY.take();
     emulator_log::write_line("vave-dsp-check: results follow");
     RESULTS_START.into_iter().for_each(emulator_log::write_word);
-    for kernel in Kernel::ALL {
+    for kernel in &Kernel::ALL {
         kernel.run(memory, &mut emulator_log::write_word);
     }
     RESULTS_END.into_iter().for_each(emulator_log::write_word);

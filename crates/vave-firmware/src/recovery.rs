@@ -12,7 +12,7 @@ use vave_recovery::{
 mod image {
     #![expect(
         unsafe_code,
-        reason = "the linker places both items by the names of their sections"
+        reason = "the linker places these items by the names of their sections"
     )]
 
     use vave_recovery::Parameters;
@@ -24,6 +24,18 @@ mod image {
     static EMBEDDED_CORE: [u8; CORE.len()] = {
         let mut bytes = [0; CORE.len()];
         bytes.copy_from_slice(CORE);
+        bytes
+    };
+
+    #[used]
+    #[unsafe(link_section = ".build_features")]
+    static NAMED_FEATURES: [u8; 96] = {
+        let features = env!("BUILD_FEATURES").as_bytes();
+        let mut bytes = [0; 96];
+        let (marker, names) = bytes.split_at_mut(4);
+        marker.copy_from_slice(b"VBFL");
+        let (names, _) = names.split_at_mut(features.len());
+        names.copy_from_slice(features);
         bytes
     };
 

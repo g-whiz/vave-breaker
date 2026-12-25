@@ -1,4 +1,5 @@
 use vave_mod::TrackModulation;
+use vave_project::{PLACE_BYTES, PLACES};
 
 use crate::{
     LINE_SAMPLES,
@@ -13,8 +14,13 @@ macro_rules! states {
     ($($name:ident($state:ty),)+) => {
         /// One of the states. A parameter stands for the type of each, so that the lint on
         /// the sizes of variants, whose result would change with each new state, is silent.
+        ///
+        /// The first variant has the tag 0, so that a new memory consists of zeros and takes
+        /// no flash in an image.
         #[derive(Clone, Debug)]
+        #[repr(u8)]
         enum AnyState<$($name),+> {
+            Empty,
             $($name($name),)+
         }
 
@@ -22,8 +28,8 @@ macro_rules! states {
 
         $(impl Shared for $state {
             fn replace(state: &mut State) {
-                const NEW: $state = <$state>::new();
-                *state = State::$name(NEW);
+                const NEW: State = State::$name(<$state>::new());
+                *state = NEW;
             }
 
             fn find(state: &mut State) -> Option<&mut Self> {
@@ -42,9 +48,11 @@ states! {
     Track(TrackModulation),
     Sequencer(sequencer::State),
     Project(project::State),
+    Store(project::StoreState),
     Instruments(engine::State),
     Kit(kit::State),
     Inserts(engine::InsertState),
+    Mixer(engine::mixer::State),
 }
 
 /// A state of a kernel that shares its memory with the others.
@@ -59,19 +67,26 @@ trait Shared: Sized + 'static {
     fn find(state: &mut State) -> Option<&mut Self>;
 }
 
-/// What a kernel gets for its run: its own state as new, and both lines empty.
+/// The flash places of a store that keeps its projects in RAM.
+pub(crate) type StorePlaces = [[u8; PLACE_BYTES]; PLACES];
+
+/// What a kernel gets for its run: its own state as new, and the rest empty.
 #[derive(Debug)]
 pub(crate) struct Lent<'a, S> {
     pub(crate) state: &'a mut S,
     pub(crate) line: &'a mut [i16; LINE_SAMPLES],
     pub(crate) delay: &'a mut [i16; DELAY_SAMPLES],
+    pub(crate) places: &'a mut StorePlaces,
 }
 
 /// The memory that a caller lends to the kernels.
 ///
 /// Only one kernel runs at a time, so the states of all kernels share one place, which
 /// is as large as the largest of them. Each start of a kernel replaces the whole state
-/// and empties the lines.
+/// and empties the lines and the places of the store.
+///
+/// The places are no part of a state. Each state has a constant as large as the largest
+/// one, so they would take their size in flash once for each kernel.
 ///
 /// A device image keeps the memory in a static, because its stack is far smaller and
 /// lies above that of the interrupts.
@@ -80,6 +95,7 @@ pub struct Memory {
     state: State,
     line: [i16; LINE_SAMPLES],
     delay: [i16; DELAY_SAMPLES],
+    places: StorePlaces,
 }
 
 impl Memory {
@@ -91,16 +107,19 @@ impl Memory {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            state: State::Load(FullLoad::new()),
+            state: State::Empty,
             line: [0; LINE_SAMPLES],
             delay: [0; DELAY_SAMPLES],
+            places: [[0; PLACE_BYTES]; PLACES],
         }
     }
 
     /// Lends the parts that the kernels of blocks and of the module [`load`](crate::load)
     /// use. Everything that the memory held before is gone.
     pub fn engine(&mut self) -> EngineMemory<'_> {
-        let Lent { state, line, delay } = self.start();
+        let Lent {
+            state, line, delay, ..
+        } = self.start();
         EngineMemory::new(state, line, delay)
     }
 
@@ -113,6 +132,9 @@ impl Memory {
         S::replace(&mut self.state);
         clear(&mut self.line);
         clear(&mut self.delay);
+        for place in &mut self.places {
+            place.fill(0);
+        }
         #[expect(
             clippy::unreachable,
             reason = "the table gives each type one variant, which the line above stored"
@@ -124,6 +146,7 @@ impl Memory {
             state,
             line: &mut self.line,
             delay: &mut self.delay,
+            places: &mut self.places,
         }
     }
 }

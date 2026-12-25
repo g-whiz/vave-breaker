@@ -46,12 +46,11 @@ impl Insert {
         }
     }
 
-    /// Returns whether this effect can go on as the one of `kind` with the present
-    /// parameters. A filter with another `Type` counts as another effect.
-    pub(crate) fn goes_on(&self, kind: Option<ModuleKind>, context: &TickContext<'_>) -> bool {
+    /// Returns whether this is the effect of `kind`.
+    pub(crate) fn is(&self, kind: Option<ModuleKind>) -> bool {
         match self {
             Self::Empty => kind.is_none(),
-            Self::Filter(filter) => kind == Some(FILTER.kind()) && filter.keeps_type(context),
+            Self::Filter(_) => kind == Some(FILTER.kind()),
             Self::Distortion(_) => kind == Some(DISTORTION.kind()),
         }
     }

@@ -3,6 +3,8 @@
 
 use core::{f32::consts::PI, mem};
 
+mod fixed;
+
 use crate::{
     SAMPLE_RATE, TICK_FRAMES,
     gain::{FADE_SHAPE, POINT_FRAMES},
@@ -10,6 +12,8 @@ use crate::{
     ramp::Ramps,
     tan,
 };
+
+pub use fixed::{BandPass, FixedFilter, HighPass};
 
 parameter! {
     /// The frequency at which a filter starts to act, from 20 to 20,000 Hz.
@@ -65,6 +69,8 @@ pub struct Filter {
     /// The tangent of half the angle that the cutoff turns in one sample, and the
     /// damping 1/Q.
     shape: Ramps<2, TICK_FRAMES>,
+    /// The parameters from which the targets of `shape` come.
+    parameters: (Cutoff, Resonance),
     output: OutputFade,
     states: [[f32; 2]; 2],
 }
@@ -75,6 +81,7 @@ impl Filter {
     pub fn new(output: Output, cutoff: Cutoff, resonance: Resonance) -> Self {
         Self {
             shape: Ramps::new(shape(cutoff, resonance)),
+            parameters: (cutoff, resonance),
             output: OutputFade::new(output),
             states: [[0.0; 2]; 2],
         }
@@ -88,7 +95,10 @@ impl Filter {
     /// time waits until it is over, and then only the newest one counts. None of this
     /// clicks. The function is safe to call in the audio path.
     pub fn set(&mut self, output: Output, cutoff: Cutoff, resonance: Resonance) {
-        self.shape.set_target(shape(cutoff, resonance));
+        if (cutoff, resonance) != self.parameters {
+            self.shape.set_target(shape(cutoff, resonance));
+            self.parameters = (cutoff, resonance);
+        }
         self.output.wanted = output;
     }
 
@@ -166,73 +176,6 @@ impl Filter {
                 coefficients.filter(samples, states, mix(done));
             }
             done += count;
-        }
-    }
-}
-
-/// A [`Filter`] for one channel and one use, which takes half the memory.
-#[derive(Clone, Debug)]
-pub(crate) struct Mono {
-    shape: Ramps<2, TICK_FRAMES>,
-    states: [f32; 2],
-}
-
-impl Mono {
-    /// Creates a filter at rest.
-    pub(crate) fn new(cutoff: Cutoff, resonance: Resonance) -> Self {
-        Self {
-            shape: Ramps::new(shape(cutoff, resonance)),
-            states: [0.0; 2],
-        }
-    }
-
-    /// Moves to the state in which the filter rests while the input stays at `level`.
-    ///
-    /// A signal that starts at this level then gives no step at its first sample.
-    pub(crate) const fn settle(&mut self, level: f32) {
-        self.states = [0.0, level];
-    }
-
-    /// Changes the parameters as [`Filter::set`] does.
-    pub(crate) fn set(&mut self, cutoff: Cutoff, resonance: Resonance) {
-        self.shape.set_target(shape(cutoff, resonance));
-    }
-
-    /// Calls `put` for each frame of `output` with the input and the band-pass, which saves
-    /// a loop of its own.
-    #[inline]
-    pub(crate) fn band_into(
-        &mut self,
-        input: &[f32],
-        output: &mut [f32],
-        mut put: impl FnMut(&mut f32, f32, f32),
-    ) {
-        let (mut input, mut output) = (input, output);
-        while !input.is_empty() && !output.is_empty() {
-            let wanted = input.len().min(output.len());
-            let (count, values) = self.shape.advance_group(wanted);
-            let (group, later_input) = input.split_at(count);
-            let (target, later_output) = output.split_at_mut(count);
-            let coefficients = Coefficients::new(values);
-            let mut states = self.states;
-            for (output, sample) in target.iter_mut().zip(group) {
-                let [_, band] = coefficients.step(*sample, &mut states);
-                put(output, *sample, band);
-            }
-            self.states = states;
-            (input, output) = (later_input, later_output);
-        }
-    }
-
-    /// Replaces `samples` by their high-pass.
-    pub(crate) fn high(&mut self, samples: &mut [f32]) {
-        let mut rest = samples;
-        while !rest.is_empty() {
-            let (count, values) = self.shape.advance_group(rest.len());
-            let (group, later) = rest.split_at_mut(count);
-            let high = |input, low, band| input - low - band;
-            Coefficients::new(values).filter(group, &mut self.states, high);
-            rest = later;
         }
     }
 }

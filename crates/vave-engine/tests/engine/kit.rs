@@ -1,8 +1,12 @@
 mod chokes;
+mod comparisons;
 mod divisions;
+mod endings;
 mod extremes;
 mod levels;
 mod models;
 mod parts;
+mod plans;
+mod reference;
 mod replacements;
 mod stage;

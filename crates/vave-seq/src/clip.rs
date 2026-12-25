@@ -201,6 +201,19 @@ impl Lane {
     }
 }
 
+/// The largest number of steps in a part of a page.
+const STEPS_PER_PART: usize = 6;
+
+pub(crate) const PARTS_PER_PAGE: usize = STEPS_PER_PAGE.div_ceil(STEPS_PER_PART);
+
+/// The values of a page on neighbouring steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PagePart([u16; STEPS_PER_PART]);
+
+impl PagePart {
+    pub(crate) const EMPTY: Self = Self([Page::NO_VALUE; STEPS_PER_PART]);
+}
+
 /// The values of a lane on some of its steps.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Page([u16; STEPS_PER_PAGE]);
@@ -240,6 +253,34 @@ impl Page {
 
     const fn position(step: ClipStep) -> usize {
         step.number() as usize % STEPS_PER_PAGE
+    }
+
+    /// Returns the place of the part for `step` in its page.
+    pub(crate) const fn part_position(step: ClipStep) -> usize {
+        Self::position(step) / STEPS_PER_PART
+    }
+
+    /// Returns the values of a part. The last part has fewer steps than the others.
+    pub(crate) fn part(&self, position: usize) -> PagePart {
+        let mut part = PagePart::EMPTY;
+        if let Some(values) = self.0.chunks(STEPS_PER_PART).nth(position) {
+            for (to, value) in part.0.iter_mut().zip(values) {
+                *to = *value;
+            }
+        }
+        part
+    }
+
+    /// Exchanges the values of a part, and returns whether it has none afterwards.
+    pub(crate) fn exchange_part(&mut self, position: usize, part: &mut PagePart) -> bool {
+        let mut is_empty = true;
+        if let Some(values) = self.0.chunks_mut(STEPS_PER_PART).nth(position) {
+            for (value, other) in values.iter_mut().zip(&mut part.0) {
+                is_empty &= *other == Self::NO_VALUE;
+                core::mem::swap(value, other);
+            }
+        }
+        is_empty
     }
 }
 

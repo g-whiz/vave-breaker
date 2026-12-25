@@ -4,13 +4,17 @@
 //! [`Loops`] holds their sum in advance, [`Oscillators`] plays it once for a whole kit,
 //! and each [`Metal`] is one hit that shapes it.
 
-use core::f32::consts::FRAC_2_PI;
+use core::{f32::consts::FRAC_2_PI, mem, ops::Range};
 
-use super::{Amount, Fall, FallTime, Line, Segment, Shift, WORD, cut_off, segment_factor, shifted};
+use super::{
+    Amount, Changes, Fall, FallTime, Line, Segment, Shift, WORD, cut_off, ratio, segment_factor,
+    shifted,
+};
 use crate::{
-    filter::{Mono, Resonance},
+    filter::{BandPass, HighPass, Resonance},
     noise::Random,
     sine,
+    unrolled::each_with,
 };
 
 const TICK: usize = crate::TICK_FRAMES as usize;
@@ -190,12 +194,9 @@ impl Oscillators {
     /// to call in the audio path.
     pub fn render(&mut self, loops: Loops<'_>, pair: &mut [f32], all: &mut [f32]) {
         let frames = pair.len().min(all.len());
-        let (pair, all) = (&mut pair[..frames], &mut all[..frames]);
-        let ([first, second, third], [one, two, three]) = (loops.narrow(), &mut self.places);
-        play(first, one, pair, |output, sample| *output = sample);
-        all.copy_from_slice(pair);
-        play(second, two, all, |output, sample| *output += sample);
-        play(third, three, all, |output, sample| *output += sample);
+        self.for_parts(loops.narrow(), frames, |part, samples| {
+            add_up_with_pair(samples, &mut pair[part.clone()], &mut all[part]);
+        });
     }
 
     /// Writes the sum of all six oscillators over `all`, with the wide squares.
@@ -204,30 +205,113 @@ impl Oscillators {
     /// for the same frames calls one of them on a clone. The function is safe to call in
     /// the audio path.
     pub fn render_wide(&mut self, loops: Loops<'_>, all: &mut [f32]) {
-        let ([first, second, third], [one, two, three]) = (loops.wide(), &mut self.places);
-        play(first, one, all, |output, sample| *output = sample);
-        play(second, two, all, |output, sample| *output += sample);
-        play(third, three, all, |output, sample| *output += sample);
+        self.for_parts(loops.wide(), all.len(), |part, samples| {
+            add_up(samples, &mut all[part]);
+        });
+    }
+
+    /// Moves on by `frames` frames. `run` gets each range of frames in which no loop starts
+    /// again, with the samples of the loops for it.
+    #[inline]
+    fn for_parts(
+        &mut self,
+        [first, second, third]: [&[i16]; 3],
+        frames: usize,
+        mut run: impl FnMut(Range<usize>, [&[i16]; 3]),
+    ) {
+        let [one, two, three] = &mut self.places;
+        let mut done = 0;
+        while done < frames {
+            let [first, second, third] = [
+                rest_of_loop(first, one),
+                rest_of_loop(second, two),
+                rest_of_loop(third, three),
+            ];
+            let count = first.len().min(second.len()).min(third.len());
+            let count = count.min(frames - done);
+            run(
+                done..done + count,
+                [&first[..count], &second[..count], &third[..count]],
+            );
+            for place in [&mut *one, &mut *two, &mut *three] {
+                *place += count;
+            }
+            done += count;
+        }
     }
 }
 
-#[inline]
-fn play(samples: &[i16], place: &mut usize, output: &mut [f32], put: impl Fn(&mut f32, f32)) {
-    let mut rest = output;
-    while !rest.is_empty() {
-        let later = samples.get(*place..).unwrap_or_default();
-        let frames = later.len().min(rest.len());
-        if frames == 0 {
-            *place = 0;
-            continue;
-        }
-        let (part, others) = rest.split_at_mut(frames);
-        for (output, sample) in part.iter_mut().zip(later) {
-            put(output, f32::from(*sample) * (1.0 / FULL_SCALE));
-        }
-        *place += frames;
-        rest = others;
+/// Returns the samples from `place` to the end of a loop. At the end, `place` goes back to
+/// the start.
+fn rest_of_loop<'a>(samples: &'a [i16], place: &mut usize) -> &'a [i16] {
+    if let Some(rest @ [_, ..]) = samples.get(*place..) {
+        rest
+    } else {
+        *place = 0;
+        samples
     }
+}
+
+/// Writes the samples of the first loop over `pair` and the sums of all over `all`. All
+/// slices have the same length.
+#[inline]
+fn add_up_with_pair(samples: [&[i16]; 3], pair: &mut [f32], all: &mut [f32]) {
+    let (pairs, pair) = pair.as_chunks_mut::<4>();
+    let (sums, all) = all.as_chunks_mut::<4>();
+    let (groups, rest) = in_fours(samples);
+    for ((pair, all), samples) in pairs.iter_mut().zip(sums).zip(groups) {
+        for place in 0..4 {
+            let [first, second, third] = samples.map(|samples| from_sample(samples[place]));
+            pair[place] = first;
+            all[place] = first + second + third;
+        }
+    }
+    for ((pair, all), samples) in pair.iter_mut().zip(all).zip(rest) {
+        let [first, second, third] = samples.map(from_sample);
+        *pair = first;
+        *all = first + second + third;
+    }
+}
+
+/// Writes the sums of the samples over `all`. All slices have the same length.
+#[inline]
+fn add_up(samples: [&[i16]; 3], all: &mut [f32]) {
+    let (sums, all) = all.as_chunks_mut::<4>();
+    let (groups, rest) = in_fours(samples);
+    for (all, samples) in sums.iter_mut().zip(groups) {
+        for place in 0..4 {
+            let [first, second, third] = samples.map(|samples| from_sample(samples[place]));
+            all[place] = first + second + third;
+        }
+    }
+    for (all, samples) in all.iter_mut().zip(rest) {
+        let [first, second, third] = samples.map(from_sample);
+        *all = first + second + third;
+    }
+}
+
+/// Returns the samples of three loops in groups of 4, and those that are left.
+#[inline]
+fn in_fours(
+    [first, second, third]: [&[i16]; 3],
+) -> (
+    impl Iterator<Item = [&[i16; 4]; 3]>,
+    impl Iterator<Item = [i16; 3]>,
+) {
+    let (firsts, first) = first.as_chunks::<4>();
+    let (seconds, second) = second.as_chunks::<4>();
+    let (thirds, third) = third.as_chunks::<4>();
+    let groups = firsts.iter().zip(seconds).zip(thirds);
+    let rest = first.iter().zip(second).zip(third);
+    (
+        groups.map(|((first, second), third)| [first, second, third]),
+        rest.map(|((first, second), third)| [*first, *second, *third]),
+    )
+}
+
+#[inline]
+fn from_sample(sample: i16) -> f32 {
+    f32::from(sample) * (1.0 / FULL_SCALE)
 }
 
 /// The sound that the constants of a [`Metal`] belong to.
@@ -277,6 +361,13 @@ pub struct Settings {
     pub swell_time: FallTime,
 }
 
+const DECAY: u8 = 1 << 0;
+const SECOND_DECAY: u8 = 1 << 1;
+const TONE: u8 = 1 << 2;
+const LOW_CUT: u8 = 1 << 3;
+const ATTACK_TIME: u8 = 1 << 4;
+const SWELL_TIME: u8 = 1 << 5;
+
 /// What the settings leave out, because it is the same for all sounds of a circuit.
 #[derive(Clone, Copy, Debug)]
 struct Constants {
@@ -310,11 +401,6 @@ struct Dirt {
 }
 
 impl Constants {
-    /// Returns the cutoffs of both high-passes. Without a second one, both are the same.
-    fn low_cuts(&self) -> [f32; 2] {
-        [self.low_cut, self.second_low_cut.unwrap_or(self.low_cut)]
-    }
-
     /// What the hi-hats have in common with the cowbell.
     const PLAIN: Self = Self {
         hertz: [0.0; 2],
@@ -405,6 +491,24 @@ impl Rates {
             swell: segment_factor(settings.swell_time.seconds()),
         }
     }
+
+    /// Moves to new settings, and computes only what has changed.
+    fn follow(&mut self, changes: Changes, settings: &Settings) {
+        if changes.contains(DECAY) {
+            let decay = settings.decay.seconds();
+            self.falls[0] = segment_factor(decay);
+            self.fast = segment_factor(FAST * decay);
+        }
+        if changes.contains(SECOND_DECAY) {
+            self.falls[1] = segment_factor(settings.second_decay.seconds());
+        }
+        if changes.contains(ATTACK_TIME) {
+            self.attack = segment_factor(settings.attack_time.seconds());
+        }
+        if changes.contains(SWELL_TIME) {
+            self.swell = segment_factor(settings.swell_time.seconds());
+        }
+    }
 }
 
 /// How far each part of a hit has fallen.
@@ -488,13 +592,14 @@ impl Falls {
 pub struct Metal {
     constants: &'static Constants,
     settings: Settings,
-    /// Whether `rates` still belong to earlier settings.
-    has_changed: bool,
+    changes: Changes,
     rates: Rates,
     segment: Segment,
     falls: Falls,
     bands: [Band; 2],
-    high_passes: [Mono; 2],
+    bite: Line,
+    high_pass: HighPass,
+    second_high_pass: Option<HighPass>,
     noise: Random,
     /// Whether no sample has passed yet.
     is_new: bool,
@@ -503,8 +608,7 @@ pub struct Metal {
 #[derive(Clone, Debug)]
 struct Band {
     level: Line,
-    bite: Line,
-    filter: Mono,
+    filter: BandPass,
 }
 
 impl Metal {
@@ -512,28 +616,31 @@ impl Metal {
     /// [cymbal](Kind::Cymbal) has one.
     ///
     /// The function is safe to call in the audio path.
+    #[inline]
     #[must_use]
     pub fn new(kind: Kind, seed: u32, settings: Settings) -> Self {
         let constants = kind.constants();
         let levels = Falls::START.levels(&settings, constants);
+        let band_ratio = ratio(settings.tone.semitones());
+        let cut_ratio = ratio(settings.low_cut.semitones());
+        let high_pass = |hertz| HighPass::new(shifted(hertz, cut_ratio), resonance(FLAT));
         Self {
             constants,
             settings,
-            has_changed: false,
+            changes: Changes::NONE,
             rates: Rates::new(&settings),
             segment: Segment::NEW,
             falls: Falls::START,
             bands: [0, 1].map(|band| Band {
                 level: Line::new(levels[band]),
-                bite: Line::new(constants.bites[band] * FULL_BITE * settings.bite.value()),
-                filter: Mono::new(
-                    shifted(constants.hertz[band], settings.tone),
+                filter: BandPass::new(
+                    shifted(constants.hertz[band], band_ratio),
                     resonance(constants.resonances[band]),
                 ),
             }),
-            high_passes: constants
-                .low_cuts()
-                .map(|hertz| Mono::new(shifted(hertz, settings.low_cut), resonance(FLAT))),
+            bite: Line::new(FULL_BITE * settings.bite.value()),
+            high_pass: high_pass(constants.low_cut),
+            second_high_pass: constants.second_low_cut.map(high_pass),
             noise: Random::new(seed),
             is_new: true,
         }
@@ -542,8 +649,15 @@ impl Metal {
     /// Changes the settings from the next segment on.
     ///
     /// The function is safe to call in the audio path.
+    #[inline]
     pub fn set(&mut self, settings: Settings) {
-        self.has_changed |= settings != self.settings;
+        let old = &self.settings;
+        self.changes.0 |= Changes::of(DECAY, settings.decay != old.decay)
+            | Changes::of(SECOND_DECAY, settings.second_decay != old.second_decay)
+            | Changes::of(TONE, settings.tone != old.tone)
+            | Changes::of(LOW_CUT, settings.low_cut != old.low_cut)
+            | Changes::of(ATTACK_TIME, settings.attack_time != old.attack_time)
+            | Changes::of(SWELL_TIME, settings.swell_time != old.swell_time);
         self.settings = settings;
     }
 
@@ -574,9 +688,30 @@ impl Metal {
     /// The function is safe to call in the audio path.
     #[must_use]
     pub fn level(&self) -> f32 {
-        let [first, second] = &self.bands;
-        let level = |band: &Band| band.level.value.max(0.0) * (1.0 + band.bite.value);
-        level(first) + level(second)
+        self.largest(self.bands.each_ref().map(|band| band.level.value))
+    }
+
+    /// Returns about the largest level that the hit can still reach while its second band
+    /// [swells](Settings::swell) in, which can start at 0.
+    ///
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub fn level_after_swell(&self) -> f32 {
+        let settings = Settings {
+            swell: Amount::MIN,
+            ..self.settings
+        };
+        let [first, second] = self.bands.each_ref().map(|band| band.level.value);
+        let [_, full] = self.falls.levels(&settings, self.constants);
+        self.largest([first, second.max(full)])
+    }
+
+    /// Returns the largest sample that the bands can give together at these levels.
+    fn largest(&self, levels: [f32; 2]) -> f32 {
+        let bands = levels.into_iter().zip(self.constants.bites);
+        bands
+            .map(|(level, strength)| level.max(0.0) * (1.0 + strength * self.bite.value))
+            .sum()
     }
 
     /// Returns whether the decays of all bands have ended.
@@ -585,52 +720,55 @@ impl Metal {
     #[must_use]
     pub fn is_finished(&self) -> bool {
         let Constants { levels, cuts, .. } = self.constants;
-        let mut bands = self
-            .bands
-            .iter()
-            .zip(self.falls.bands)
-            .zip(levels.iter().zip(cuts));
+        let bands = self.bands.iter().zip(self.falls.bands);
+        let mut bands = bands.zip(levels.iter().zip(cuts));
         bands.all(|((band, fall), (level, cut))| {
             *level == 0.0 || cut_off(fall.0, *cut) == 0.0 && band.level.is_silent()
         })
     }
 
-    /// Moves the filters to the settings.
-    fn tune(&mut self) {
+    /// Moves the filters and the falls to the settings, and computes only what has changed.
+    ///
+    /// A band without a level does not exist, so its filter stays as it is.
+    fn follow_settings(&mut self) {
+        let changes = mem::replace(&mut self.changes, Changes::NONE);
         let (settings, constants) = (&self.settings, self.constants);
-        let shapes = constants.hertz.into_iter().zip(constants.resonances);
-        for (band, (hertz, quality)) in self.bands.iter_mut().zip(shapes) {
-            band.filter
-                .set(shifted(hertz, settings.tone), resonance(quality));
+        self.rates.follow(changes, settings);
+        if changes.contains(TONE) {
+            let ratio = ratio(settings.tone.semitones());
+            for (number, band) in self.bands.iter_mut().enumerate() {
+                if constants.levels[number] != 0.0 {
+                    band.filter.set(
+                        shifted(constants.hertz[number], ratio),
+                        resonance(constants.resonances[number]),
+                    );
+                }
+            }
         }
-        let used = 1 + usize::from(constants.second_low_cut.is_some());
-        let high_passes = self.high_passes.iter_mut().zip(constants.low_cuts());
-        for (filter, hertz) in high_passes.take(used) {
-            filter.set(shifted(hertz, settings.low_cut), resonance(FLAT));
+        if changes.contains(LOW_CUT) {
+            let ratio = ratio(settings.low_cut.semitones());
+            self.high_pass
+                .set(shifted(constants.low_cut, ratio), resonance(FLAT));
+            if let (Some(filter), Some(hertz)) =
+                (&mut self.second_high_pass, constants.second_low_cut)
+            {
+                filter.set(shifted(hertz, ratio), resonance(FLAT));
+            }
         }
     }
 
     fn start_segment(&mut self) {
-        if self.has_changed {
-            self.has_changed = false;
-            self.rates = Rates::new(&self.settings);
-            self.tune();
-        }
+        self.follow_settings();
         self.falls.advance(&self.rates);
         let levels = self.falls.levels(&self.settings, self.constants);
-        let bite = FULL_BITE * self.settings.bite.value();
-        let strengths = self.constants.bites;
-        for (band, (level, strength)) in
-            self.bands.iter_mut().zip(levels.into_iter().zip(strengths))
-        {
+        for (band, level) in self.bands.iter_mut().zip(levels) {
             band.level.start(level);
-            band.bite.start(strength * bite);
         }
+        self.bite.start(FULL_BITE * self.settings.bite.value());
     }
 
     /// Renders a part of a segment.
     fn render_part(&mut self, squares: &[f32], output: &mut [f32]) {
-        output.fill(0.0);
         let mut memory;
         let squares = match self.constants.dirt {
             Some(dirt) => {
@@ -639,23 +777,35 @@ impl Metal {
             }
             None => squares,
         };
-        let constants = self.constants;
+        let Constants { open, bites, .. } = *self.constants;
+        let bites = bites.map(|strength| (self.bite, strength));
         let [first, second] = &mut self.bands;
-        let [high_pass, second_high_pass] = &mut self.high_passes;
-        first.render(squares, output, constants.open);
-        if constants.second_low_cut.is_some() {
-            high_pass.high(output);
-            let mut memory = [0.0; TICK];
-            let (part, _) = memory.split_at_mut(output.len().min(TICK));
-            second.render(squares, part, 0.0);
-            second_high_pass.high(part);
-            for (output, sample) in output.iter_mut().zip(part) {
-                *output += *sample;
-            }
+        if first.level.is_silent() {
+            output.fill(0.0);
         } else {
-            second.render(squares, output, constants.open);
-            high_pass.high(output);
+            self.bite = first.render(squares, output, open, bites[0], |output, sample| {
+                *output = sample;
+            });
         }
+        let Some(second_high_pass) = &mut self.second_high_pass else {
+            if !second.level.is_silent() {
+                self.bite = second.render(squares, output, open, bites[1], |output, sample| {
+                    *output += sample;
+                });
+            }
+            self.high_pass.process(output);
+            return;
+        };
+        self.high_pass.process(output);
+        let mut memory = [0.0; TICK];
+        let (part, _) = memory.split_at_mut(output.len().min(TICK));
+        if !second.level.is_silent() {
+            self.bite = second.render(squares, part, open, bites[1], |output, sample| {
+                *output = sample;
+            });
+        }
+        second_high_pass.process(part);
+        each_with(output, part, |output, sample| *output += sample);
     }
 
     /// Writes `squares` with `dirt` to `memory`, and returns the part that it wrote.
@@ -665,10 +815,11 @@ impl Metal {
     /// chance, once louder and once softer.
     fn shape<'a>(&mut self, dirt: Dirt, squares: &[f32], memory: &'a mut [f32; TICK]) -> &'a [f32] {
         let (part, _) = memory.split_at_mut(squares.len().min(TICK));
-        self.noise.fill(part, WORD * dirt.noise);
-        for (output, sample) in part.iter_mut().zip(squares) {
-            *output += sample + dirt.square * sample * sample;
-        }
+        let (mut noise, gain) = (self.noise, WORD * dirt.noise);
+        each_with(part, squares, |output, sample| {
+            *output = noise.advance() * gain + (sample + dirt.square * sample * sample);
+        });
+        self.noise = noise;
         if self.is_new
             && let Some(first) = part.first()
         {
@@ -682,19 +833,38 @@ impl Metal {
 }
 
 impl Band {
-    /// Adds the band of `squares` to `output`, with its level and its bite.
+    /// Filters `squares` and gives `put` the result with its level. `bite`
+    /// bends it, with a strength. Returns the state of `bite` after these frames.
     #[inline]
-    fn render(&mut self, squares: &[f32], output: &mut [f32], open: f32) {
-        if self.level.is_silent() {
-            return;
-        }
-        let (mut level, mut bite) = (self.level, self.bite);
-        self.filter
-            .band_into(squares, output, |output, square, sample| {
-                let sample = sample + open * square;
-                *output += level.advance() * (sample + bite.advance() * sample.abs());
-            });
-        (self.level, self.bite) = (level, bite);
+    fn render(
+        &mut self,
+        squares: &[f32],
+        output: &mut [f32],
+        open: f32,
+        (mut bite, strength): (Line, f32),
+        put: impl Fn(&mut f32, f32),
+    ) -> Line {
+        let mut level = self.level;
+        let mut put = |output: &mut f32, sample: f32| {
+            put(
+                output,
+                level.advance() * (sample + strength * bite.advance() * sample.abs()),
+            );
+        };
+        self.filter.for_groups(output.len(), |frames, band| {
+            let (squares, output) = (&squares[frames.clone()], &mut output[frames]);
+            if open == 0.0 {
+                each_with(output, squares, |output, square| {
+                    put(output, band.advance(square));
+                });
+            } else {
+                each_with(output, squares, |output, square| {
+                    put(output, band.advance(square) + open * square);
+                });
+            }
+        });
+        self.level = level;
+        bite
     }
 }
 

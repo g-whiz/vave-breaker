@@ -7,14 +7,16 @@ use vave_dsp::{
         snare::Snare,
     },
 };
-use vave_mod::{Amount, Norm, hash};
+use vave_mod::{Amount, Norm, TrackModulation, hash};
 use vave_seq::NoteStart;
 
 use super::{
     parts::Parts,
-    settings::{HitParameters, number},
+    settings::{HitParameters, moves_level, number},
 };
-use crate::{Recording, TickBuffer, note::pan_gains, tables::models::Model};
+use crate::{
+    Recording, TickBuffer, note::pan_gains, overload::costs::VoiceKind, tables::models::Model,
+};
 
 /// What a hit needs of its note.
 #[derive(Clone, Copy, Debug)]
@@ -62,6 +64,9 @@ pub(super) struct Squares {
     pub(super) wide: TickBuffer,
 }
 
+/// The level below which nobody hears a hit, -80 dB below full scale.
+const INAUDIBLE: f32 = 0.000_1;
+
 /// A sounding hit.
 #[derive(Clone, Debug)]
 pub(super) struct Hit {
@@ -75,6 +80,8 @@ pub(super) struct Hit {
     entry: u8,
     /// The choke group with which the hit started, or 0 for none.
     group: u8,
+    /// Whether the hit has sounded in more ticks than the one of its start.
+    has_sounded: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -89,6 +96,19 @@ enum Sound {
     /// The cowbell, which plays from the pair of oscillators.
     Cowbell(Metal),
     Clap(Clap),
+}
+
+impl Sound {
+    /// Returns the present level ahead of all gains of the hit.
+    fn level(&self) -> f32 {
+        match self {
+            Self::Parts(parts) => parts.level(),
+            Self::Kick(kick) => kick.level(),
+            Self::Snare(snare) => snare.level(),
+            Self::Metal(metal) | Self::Cymbal(metal) | Self::Cowbell(metal) => metal.level(),
+            Self::Clap(clap) => clap.level(),
+        }
+    }
 }
 
 /// What the other hits need to know of a hit before it starts.
@@ -160,6 +180,7 @@ impl Hit {
             note,
             entry,
             group: parameters.choice(number::CHOKE),
+            has_sounded: false,
         }
     }
 
@@ -168,10 +189,14 @@ impl Hit {
     /// The sound keeps its settings while `Sample` names another entry than the one with which
     /// the hit started, because they can belong to another sound.
     pub(super) fn set(&mut self, parameters: &HitParameters<'_>, recordings: &[Recording<'_>]) {
+        self.has_sounded = true;
         let (level, [left, right]) = gains(&self.note, parameters);
         self.level = level;
         self.gain.set(left, right);
         if parameters.choice(number::SAMPLE) != self.entry {
+            if let Sound::Parts(parts) = &mut self.sound {
+                parts.go_on();
+            }
             return;
         }
         let pitch = parameters.pitch() + self.note.offset;
@@ -188,11 +213,14 @@ impl Hit {
 
     /// Writes the frames from `start` to the end of a tick over `output`, ahead of the gain,
     /// and silence before them. Returns whether a recording failed.
+    ///
+    /// `memory` may hold anything before and after.
     pub(super) fn render(
         &mut self,
         start: usize,
         recordings: &[Recording<'_>],
         squares: Option<&Squares>,
+        memory: &mut TickBuffer,
         output: &mut TickBuffer,
     ) -> bool {
         let (before, output) = output.split_at_mut(start);
@@ -201,7 +229,9 @@ impl Hit {
         }
         match &mut self.sound {
             Sound::Parts(parts) => {
-                return parts.render(self.entry, recordings, output).is_err();
+                return parts
+                    .render(self.entry, recordings, memory, output)
+                    .is_err();
             }
             Sound::Kick(kick) => kick.render(output),
             Sound::Snare(snare) => snare.render(output),
@@ -232,8 +262,30 @@ impl Hit {
         &mut self.gain
     }
 
+    /// Returns whether the hit has sounded in more ticks than the one of its start.
+    pub(super) const fn has_sounded(&self) -> bool {
+        self.has_sounded
+    }
+
     pub(super) const fn number(&self) -> u8 {
         self.note.hit
+    }
+
+    /// Returns the choke group with which the hit started, or 0 for none.
+    pub(super) const fn group(&self) -> u8 {
+        self.group
+    }
+
+    pub(super) fn kind(&self) -> VoiceKind {
+        match &self.sound {
+            Sound::Parts(parts) => parts.kind(),
+            Sound::Kick(_) => VoiceKind::Kick,
+            Sound::Snare(_) => VoiceKind::Snare,
+            Sound::Metal(_) => VoiceKind::Hat,
+            Sound::Cymbal(_) => VoiceKind::Cymbal,
+            Sound::Cowbell(_) => VoiceKind::Cowbell,
+            Sound::Clap(_) => VoiceKind::Clap,
+        }
     }
 
     pub(super) const fn is_metal(&self) -> bool {
@@ -249,17 +301,31 @@ impl Hit {
 
     /// Returns the present level with all gains but that of the pan.
     pub(super) fn loudness(&self) -> f32 {
-        let level = match &self.sound {
-            Sound::Parts(parts) => parts.level(),
-            Sound::Kick(kick) => kick.level(),
-            Sound::Snare(snare) => snare.level(),
-            Sound::Metal(metal) | Sound::Cymbal(metal) | Sound::Cowbell(metal) => metal.level(),
-            Sound::Clap(clap) => clap.level(),
-        };
-        level * self.level
+        self.sound.level() * self.level
     }
 
-    pub(super) fn is_over(&self) -> bool {
+    /// Returns the level that the hit can reach again when a hand or a modulator moves
+    /// `Level`, or the `Balance` of a [`Snare`], or when the second band of a [`Metal`]
+    /// swells in.
+    fn level_within_reach(&self) -> f32 {
+        let level = match &self.sound {
+            Sound::Snare(snare) => snare.level_at_any_balance(),
+            Sound::Cymbal(metal) | Sound::Cowbell(metal) => metal.level_after_swell(),
+            Sound::Parts(_) | Sound::Kick(_) | Sound::Metal(_) | Sound::Clap(_) => {
+                self.sound.level()
+            }
+        };
+        level * self.note.gain
+    }
+
+    /// Returns whether nothing is left of the hit, or whether no more than
+    /// [`INAUDIBLE`] is left and nothing in `modulation` can raise it again.
+    pub(super) fn is_over(&self, modulation: &TrackModulation) -> bool {
+        self.has_died_away()
+            || self.level_within_reach() < INAUDIBLE && !moves_level(modulation, self.note.hit)
+    }
+
+    fn has_died_away(&self) -> bool {
         match &self.sound {
             Sound::Parts(parts) => parts.is_finished(),
             Sound::Kick(kick) => kick.is_finished(),

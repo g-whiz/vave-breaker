@@ -11,12 +11,16 @@ contribute to the machine code of the recovery core and of the firmware code
 that it depends on. TREE holds one line for each package of the firmware build:
 its name, its version, a bar, and its activated features.
 
-Lints, the list of members, the profiles dev and test, and entries for crates
-that neither the board support crate nor vave-recovery uses are left out,
-because they change often and change no code of these crates. A profile that the
+Every crate from outside the workspace is included, because it may hold unsafe
+code. Lints, the list of members, the profiles dev and test, and entries for the
+other crates of the workspace are left out, because they change often. The build
+is checked for unsafe code of these crates. A profile that the
 profile of the firmware inherits from is never left out. Everything else is kept, also a table that
-this program does not know. Exits 1 when the source of a crate is not pinned."""
+this program does not know. Exits 1 when the source of a crate is not pinned, or
+when a crate of the workspace names one below the board support crate as its
+dependency, because safe functions there give access to every register."""
 
+FIRMWARE = "vave-firmware"
 FIRMWARE_PROFILE = "firmware"
 HOST_PROFILES = ("dev", "test")
 ROOTS = ("fm1", "vave-recovery")
@@ -32,9 +36,9 @@ def read(path):
         return tomllib.load(file)
 
 
-def closure(packages):
+def closure(packages, roots):
     names = set()
-    pending = list(ROOTS)
+    pending = list(roots)
     while pending:
         name = pending.pop()
         if name in names:
@@ -48,6 +52,17 @@ def closure(packages):
                 sys.exit(f"recovery-build-inputs: Cargo.lock pins no source for {name}")
             pending += [dependency.split()[0] for dependency in package.get("dependencies", [])]
     return names
+
+
+def check_access(packages, built, hardware):
+    for package in packages:
+        if "source" in package or package["name"] not in built:
+            continue
+        direct = {dependency.split()[0] for dependency in package.get("dependencies", [])}
+        allowed = set(ROOTS) if package["name"] == FIRMWARE else {"vave-recovery"}
+        forbidden = sorted((direct & hardware) - allowed)
+        if forbidden:
+            sys.exit(f"recovery-build-inputs: {package['name']} may not depend on {forbidden[0]}")
 
 
 def used(dependencies, names):
@@ -77,7 +92,12 @@ def main(argv):
         return 0 if argv and argv[0] in ("-h", "--help") else 2
     root = Path(argv[0])
     packages = read(root / "Cargo.lock")["package"]
-    names = closure(packages)
+    lines = [line for line in sys.stdin.read().splitlines() if line]
+    built = {line.split()[0] for line in lines}
+    outside = {package["name"] for package in packages if "source" in package and package["name"] in built}
+    hardware = closure(packages, ROOTS)
+    check_access(packages, built, hardware)
+    names = hardware | closure(packages, outside)
 
     workspace = read(root / "Cargo.toml")
     del workspace["workspace"]["lints"], workspace["workspace"]["members"]
@@ -92,7 +112,7 @@ def main(argv):
         manifests[path] = manifest
 
     features = set()
-    for line in filter(None, sys.stdin.read().splitlines()):
+    for line in lines:
         package, _, activated = line.partition("|")
         name, version = package.split()[:2]
         if name in names:

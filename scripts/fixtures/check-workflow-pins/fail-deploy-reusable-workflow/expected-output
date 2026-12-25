@@ -1,0 +1,2 @@
+.github/workflows/pages.yml:10: the job that deploys may not have the key uses
+.github/workflows/pages.yml:11: the job that deploys may not have the key secrets

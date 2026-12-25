@@ -43,6 +43,24 @@ impl Instrument {
             ..self
         }
     }
+
+    /// Returns the module.
+    #[must_use]
+    pub const fn module(&self) -> &'static ModuleDescriptor {
+        self.module
+    }
+
+    /// Returns the number of tracks that may use the instrument at once.
+    #[must_use]
+    pub const fn tracks(&self) -> usize {
+        self.tracks
+    }
+
+    /// Returns whether the instrument plays chops.
+    #[must_use]
+    pub const fn has_chops(&self) -> bool {
+        self.has_chops
+    }
 }
 
 /// The modules of a firmware by the places that take them.
@@ -108,6 +126,36 @@ impl ModuleLists {
     #[must_use]
     pub const fn with_shared(self, shared: [Modules; SHARED_PLACES]) -> Self {
         Self { shared, ..self }
+    }
+
+    /// Returns the instruments.
+    #[must_use]
+    pub const fn instruments(&self) -> &'static [Instrument] {
+        self.instruments
+    }
+
+    /// Returns the insert effects.
+    #[must_use]
+    pub const fn inserts(&self) -> &'static [&'static ModuleDescriptor] {
+        self.inserts
+    }
+
+    /// Returns the modules for the note effects of a track.
+    #[must_use]
+    pub const fn note_effects(&self) -> &'static [&'static ModuleDescriptor] {
+        self.note_effects
+    }
+
+    /// Returns the channels.
+    #[must_use]
+    pub const fn channels(&self) -> &'static [&'static ModuleDescriptor] {
+        self.channels
+    }
+
+    /// Returns the modules for each place that all tracks share.
+    #[must_use]
+    pub const fn shared(&self) -> &[&'static [&'static ModuleDescriptor]; SHARED_PLACES] {
+        &self.shared
     }
 }
 
@@ -218,6 +266,12 @@ impl Catalogue {
     #[must_use]
     pub const fn largest_body(&self) -> usize {
         self.largest_body
+    }
+
+    /// Returns the lists, from which a screen can offer the modules.
+    #[must_use]
+    pub const fn lists(&self) -> &ModuleLists {
+        &self.lists
     }
 
     /// Returns the module of a kind for a place of a track that is not a slot.

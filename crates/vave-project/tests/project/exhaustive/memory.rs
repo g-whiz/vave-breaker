@@ -6,8 +6,8 @@ use std::{
 
 use vave_mod::Patch;
 use vave_project::{
-    FlashError, FlashPlace, PAGE_BYTES, PLACE_BYTES, PROJECTS, PageIndex, ProjectFlash,
-    ProjectSlot, SaveStart, SectorIndex, Store,
+    FlashError, FlashPlace, PAGE_BYTES, PLACE_BYTES, PageIndex, ProjectFlash, SaveStart,
+    SectorIndex, Store,
 };
 
 use super::{
@@ -21,8 +21,8 @@ use crate::{flash::slot, modules::CATALOGUE};
 #[derive(Default)]
 pub(super) struct Memories {
     pub(super) stores: Vec<Store<Current>>,
-    /// The slots that each store remembers.
-    pub(super) slots: Vec<Vec<u8>>,
+    /// The slot and the sequence number of each old copy that a store remembers.
+    pub(super) notes: Vec<Vec<(u8, u8)>>,
     pub(super) numbers: HashMap<Store<Current>, usize>,
 }
 
@@ -116,24 +116,28 @@ pub(super) fn memory_of(mut store: Store<Current>) -> usize {
     let next = memories.stores.len();
     let number = *memories.numbers.entry(store.clone()).or_insert(next);
     if number == next {
-        memories.slots.push(remembered_slots(&store));
+        memories.notes.push(notes_in(&store));
         memories.stores.push(store);
     }
     number
 }
 
-/// Returns the slots that a store remembers after a look at blank flash. Only its debug
-/// text shows them.
-fn remembered_slots(store: &Store<Current>) -> Vec<u8> {
+/// Returns the slot and the sequence number of each old copy that a store remembers
+/// after a look at blank flash. Only its debug text shows them.
+fn notes_in(store: &Store<Current>) -> Vec<(u8, u8)> {
     let text = format!("{store:?}");
-    let slots = (0..u8::try_from(PROJECTS).unwrap()).map(slot);
-    let slots = slots.filter(|slot| text.contains(&format!("{slot:?}")));
-    slots.map(ProjectSlot::number).collect()
+    let notes = text.split("(ProjectSlot(").skip(1).map(|note| {
+        let (slot, rest) = note.split_once("), ").expect("a slot without a number");
+        let (sequence, _) = rest.split_once(')').expect("a note without an end");
+        (slot.parse().unwrap(), sequence.parse().unwrap())
+    });
+    notes.collect()
 }
 
-/// Returns the slots that the store with this number remembers.
-pub(super) fn slots_of(memory: usize) -> Vec<u8> {
-    MEMORIES.read().unwrap().slots[memory].clone()
+/// Returns the slot and the sequence number of each old copy that the store with this
+/// number remembers.
+pub(super) fn notes_of(memory: usize) -> Vec<(u8, u8)> {
+    MEMORIES.read().unwrap().notes[memory].clone()
 }
 
 /// Begins a save of another project and drops it. This removes what the store
@@ -141,13 +145,15 @@ pub(super) fn slots_of(memory: usize) -> Vec<u8> {
 /// search has none, so the states with and without it behave alike.
 pub(super) fn forget_last_write(store: &mut Store<Current>) {
     use_blank();
-    let save = store.save(slot(0), None, project(Label::New)).unwrap();
+    let mut scratch = Patch::new();
+    let project = project(Label::New);
+    let save = store.save(slot(0), None, project, &CATALOGUE, &mut scratch);
+    let save = save.unwrap();
     let SaveStart::Writing(mut save) = save else {
         panic!("the project has changed");
     };
-    let mut scratch = Patch::new();
     for _ in 0..2 {
-        save.step(&CATALOGUE, &mut scratch).unwrap();
+        save.step().unwrap();
     }
 }
 

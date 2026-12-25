@@ -199,7 +199,13 @@ impl Random {
     )]
     #[inline]
     pub(crate) fn advance(&mut self) -> f32 {
-        self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        self.skip();
         self.0.cast_signed() as f32
+    }
+
+    /// Leaves out the next sample.
+    #[inline]
+    pub(crate) const fn skip(&mut self) {
+        self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
     }
 }

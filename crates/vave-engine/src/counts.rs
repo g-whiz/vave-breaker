@@ -20,8 +20,9 @@ pub const SYNTHESIZER_VOICES: usize = VOICES;
 /// holds for the screen.
 pub const SHOWN_PARAMETERS: usize = 8;
 
-/// The most memory that an instrument may take.
-pub(crate) const INSTRUMENT_BYTES: usize = 2816;
+/// The most memory that an instrument may take. A computer with addresses of 64 bits needs a
+/// little more than the device.
+pub(crate) const INSTRUMENT_BYTES: usize = if usize::BITS == 32 { 2816 } else { 2912 };
 
 /// The most memory that a slot for an insert may take, with the insert that leaves it.
 pub(crate) const INSERT_SLOT_BYTES: usize = 512;

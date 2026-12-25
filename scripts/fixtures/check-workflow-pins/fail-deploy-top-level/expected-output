@@ -1,0 +1,2 @@
+.github/workflows/pages.yml:5: top-level permission 'pages: write' grants more than read access
+.github/workflows/pages.yml:6: top-level permission 'id-token: write' grants more than read access

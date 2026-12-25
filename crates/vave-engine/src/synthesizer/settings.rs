@@ -7,7 +7,7 @@ use vave_dsp::{
 use vave_mod::{TrackModulation, VoiceIndex};
 
 use super::Table;
-use crate::context::{filter_output, limited};
+use crate::context::filter_output;
 
 /// The numbers of the parameters.
 pub(super) mod number {
@@ -69,10 +69,10 @@ impl Settings {
         Self {
             has_pulse: number::SHAPES.map(|number| !is_first(number)),
             output: filter_output(value(number::FILTER)),
-            attack: limited!(Attack, seconds, value(number::ATTACK)),
-            decay: limited!(Decay, seconds, value(number::DECAY)),
-            sustain: limited!(Sustain, value, value(number::SUSTAIN)),
-            release: limited!(Release, seconds, value(number::RELEASE)),
+            attack: Attack::limited(value(number::ATTACK)),
+            decay: Decay::limited(value(number::DECAY)),
+            sustain: Sustain::limited(value(number::SUSTAIN)),
+            release: Release::limited(value(number::RELEASE)),
             is_legato: !is_first(number::RETRIGGER),
             glide_rate: 1.0 / (value(number::GLIDE_TIME) * SAMPLE_RATE),
             glide_curve: if is_first(number::GLIDE_CURVE) {
@@ -105,11 +105,11 @@ impl Values {
         let value = |number| table.voice_value(modulation, number, voice);
         let pitch = value(number::PITCH);
         Self {
-            widths: number::WIDTHS.map(|number| limited!(Width, value, value(number))),
+            widths: number::WIDTHS.map(|number| Width::limited(value(number))),
             intervals: [pitch, pitch + value(number::INTERVAL)],
             mix: value(number::MIX),
-            cutoff: limited!(Cutoff, hertz, value(number::CUTOFF)),
-            resonance: limited!(Resonance, value, value(number::RESONANCE)),
+            cutoff: Cutoff::limited(value(number::CUTOFF)),
+            resonance: Resonance::limited(value(number::RESONANCE)),
             level: value(number::LEVEL),
             pan: value(number::PAN),
         }

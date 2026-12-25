@@ -6,8 +6,8 @@ usage() {
 usage: ram-timing-build LEVEL
 
 Builds the timing program for the RAM of a unit in download mode, with the
-pinned toolchain and the optimization level s. LEVEL 3 raises that of the sound
-engine, which is vave-dsp and vave-mod. Writes it to
+pinned toolchain. LEVEL is 3, as in the firmware, or s, which lowers the
+optimization level of the sound engine to that of the rest. Writes it to
 target/device/ram-timing-LEVEL.elf and, as the raw bytes that M-Flasher uploads
 to 0x01C31000, to target/device/ram-timing-LEVEL.bin.
 EOT
@@ -58,12 +58,12 @@ mkdir -p "${output}"
 exec 9>"${output}/ram-timing-lock"
 flock 9
 
-# Level 3 is for the sound engine alone, as in the estimates of the loads. The rest
-# keeps the level of the firmware.
+# The profile of the firmware builds the sound engine at level 3. The other level is
+# for comparing the two.
 options=()
-if [[ "${level}" == 3 ]]; then
-    for package in vave-dsp vave-mod; do
-        options+=(--config "profile.firmware.package.${package}.opt-level=3")
+if [[ "${level}" == s ]]; then
+    for package in vave-dsp vave-engine vave-mod; do
+        options+=(--config "profile.firmware.package.${package}.opt-level=\"s\"")
     done
 fi
 mkdir -p "${output}/ram-timing"

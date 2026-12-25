@@ -9,6 +9,10 @@ scripts/device-pins.bash
 scripts/device-toolchain.bash
 scripts/toolchain-install
 scripts/device-build
+scripts/build-record
+scripts/check-build-record
+scripts/expand-crate
+scripts/check-crates
 crates/vave-firmware/build.rs
 crates/vave-firmware/image.ld
 crates/vave-firmware/stacks.ld

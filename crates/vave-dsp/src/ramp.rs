@@ -66,10 +66,56 @@ impl Ramp {
         self.target - self.step * f32::from(self.remaining)
     }
 
+    /// Moves each sample of `output` towards that of `other`, by a share that is the next
+    /// value of the ramp.
+    ///
+    /// The slices have the same length. The result is the same as with one call of
+    /// [`advance`](Self::advance) for each sample, and the function is faster.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_dsp::Ramp;
+    ///
+    /// let mut share = Ramp::new(0.0);
+    /// share.set_target(1.0, 2);
+    /// let mut output = [0.0; 3];
+    /// share.blend(&mut output, &[8.0; 3]);
+    /// assert_eq!(output, [4.0, 8.0, 8.0]);
+    /// ```
+    pub fn blend(&mut self, output: &mut [f32], other: &[f32]) {
+        let moving = output.len().min(self.remaining.into());
+        let (first, rest) = output.split_at_mut(moving);
+        let (other_first, other_rest) = other.split_at(moving.min(other.len()));
+        let (target, step) = (self.target, self.step);
+        let mut remaining = f32::from(self.remaining);
+        blend(first, other_first, || {
+            remaining -= 1.0;
+            target - step * remaining
+        });
+        self.remaining -= u16::try_from(moving).unwrap_or(self.remaining);
+        blend(rest, other_rest, || target);
+    }
+
     /// Returns whether the value has yet to reach its target.
     #[must_use]
     pub const fn is_ramping(&self) -> bool {
         self.remaining > 0
+    }
+}
+
+#[inline]
+fn blend(output: &mut [f32], other: &[f32], mut share: impl FnMut() -> f32) {
+    let (groups, rest) = output.as_chunks_mut::<4>();
+    let (other_groups, other_rest) = other.as_chunks::<4>();
+    for ([a, b, c, d], [e, f, g, h]) in groups.iter_mut().zip(other_groups) {
+        *a += share() * (e - *a);
+        *b += share() * (f - *b);
+        *c += share() * (g - *c);
+        *d += share() * (h - *d);
+    }
+    for (sample, other) in rest.iter_mut().zip(other_rest) {
+        *sample += share() * (other - *sample);
     }
 }
 

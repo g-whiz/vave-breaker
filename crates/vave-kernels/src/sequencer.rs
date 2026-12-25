@@ -2,7 +2,7 @@ mod player;
 mod song;
 
 use vave_mod::Patch;
-use vave_seq::{BlockOutput, Edit, Sequencer, Song, TRACKS};
+use vave_seq::{BlockOutput, Edit, History, Sequencer, Song, TRACKS};
 
 use crate::{Event, Memory};
 
@@ -10,6 +10,7 @@ use crate::{Event, Memory};
 #[derive(Clone, Debug)]
 pub(crate) struct State {
     song: Song,
+    history: History,
     pub(crate) patches: [Patch; TRACKS],
     pub(crate) sequencer: Sequencer,
     pub(crate) output: BlockOutput,
@@ -20,6 +21,7 @@ impl State {
     pub(crate) const fn new() -> Self {
         Self {
             song: Song::new(),
+            history: History::new(),
             patches: [const { Patch::new() }; TRACKS],
             sequencer: Sequencer::new(),
             output: BlockOutput::new(),
@@ -34,6 +36,7 @@ impl State {
         self.reset_song();
         self.sequencer = SEQUENCER;
         self.block_count = 0;
+        self.history.clear();
         self.patches.fill(PATCH);
     }
 
@@ -51,7 +54,7 @@ impl State {
 pub(crate) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
     let state: &mut State = memory.start().state;
     let emit = &mut |word| emit(Event::Result(word));
-    song::run(&mut state.song, emit);
+    song::run(&mut state.song, &mut state.history, emit);
     state.reset_song();
     player::run(state, emit);
 }

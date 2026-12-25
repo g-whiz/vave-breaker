@@ -158,7 +158,7 @@ fn a_scene_starts_stops_and_leaves_clips_and_sets_the_mode() {
     stage.edit(Edit::SceneMode(scene, Some((key, Mode::NaturalMinor))));
     stage.play(4);
     stage.blocks(100);
-    let command = Command::Scene(*stage.song.scene(scene));
+    let command = Command::Scene(scene, *stage.song.scene(scene));
     stage.sequencer.command(command);
     let [first, second, third, ..] = stage.blocks(blocks_until(BAR));
     assert_eq!(first.notes(), [(frame(BAR), 40)]);
@@ -243,6 +243,31 @@ fn shared_notes_of_two_triads_on_a_step_start_once() {
     assert_eq!(numbers, [60, 64, 67, 71]);
     assert_eq!(played.ends.len(), 4);
     assert_eq!(stage.sounding_count(), 0);
+}
+
+/// A save sorts the notes, so a loaded song has them in another order.
+#[test]
+fn the_order_in_which_notes_were_added_changes_nothing() {
+    let notes = [67, 60, 72, 64].map(|number| note(0, 1, number));
+    let degree = Pitch::Degree(Degree::new(4).unwrap());
+    let degree = Note::new(notes[0].step(), NoteLength::new(100).unwrap(), degree);
+    let play = |notes: &[Note]| {
+        let mut stage = Stage::new();
+        stage.sequencer.command(Command::Mode(Key::C, Mode::Major));
+        stage.add_notes(0, 0, notes.iter().copied());
+        stage.play(1);
+        let [played, ..] = stage.block();
+        played
+    };
+    let [first, second, third, fourth] = notes;
+    let expected = play(&[second, fourth, first, third, degree]);
+    assert_eq!(expected.numbers(), [60, 64, 72, 67]);
+    for notes in [
+        [degree, first, second, third, fourth],
+        [third, degree, fourth, second, first],
+    ] {
+        assert_eq!(play(&notes), expected);
+    }
 }
 
 #[test]
@@ -350,7 +375,7 @@ fn a_reset_keeps_the_settings_and_forgets_the_fill_and_the_scene() {
         stage.sequencer.command(command);
     }
     stage.block();
-    let waiting = Command::Scene(*stage.song.scene(scene));
+    let waiting = Command::Scene(scene, *stage.song.scene(scene));
     stage.sequencer.command(waiting);
     stage.sequencer.reset();
     stage.block();
@@ -379,7 +404,7 @@ fn a_scene_that_waits_for_a_start_brings_its_mode() {
     stage.edit(Edit::Launch(scene, track(0), Launch::Start(clip(1))));
     stage.edit(Edit::SceneMode(scene, Some((Key::C, Mode::NaturalMinor))));
     stage.blocks(20);
-    let scene = Command::Scene(*stage.song.scene(scene));
+    let scene = Command::Scene(scene, *stage.song.scene(scene));
     stage.sequencer.command(scene);
     stage.blocks(20);
     stage.sequencer.command(Command::Start);

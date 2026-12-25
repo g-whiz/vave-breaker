@@ -1,0 +1,14 @@
+name: Pages
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    environment: github-pages
+    uses: someone/workflows/.github/workflows/deploy.yml@0123456789abcdef0123456789abcdef01234567
+    secrets: inherit
+    permissions:
+      pages: write
+      id-token: write

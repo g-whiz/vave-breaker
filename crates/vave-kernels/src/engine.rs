@@ -1,5 +1,7 @@
 mod inserts;
 pub(crate) mod kit;
+pub(crate) mod mixer;
+mod plan;
 mod sampler;
 mod waveform;
 
@@ -10,8 +12,8 @@ use vave_engine::{
     synthesizer::Synthesizer,
 };
 use vave_mod::{
-    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, ModuleDescriptor, Norm,
-    PatchChange, Place, SLOTS, Scope, SlotIndex, Source, TrackModulation,
+    Amount, CONNECTIONS, Connection, ConnectionIndex, Modulator, ModulatorKind, ModuleDescriptor,
+    Norm, PatchChange, Place, SLOTS, Scope, SlotIndex, Source, TrackModulation,
 };
 use vave_seq::{
     BLOCK_FRAMES, Event as TrackEvent, Frames, Level, LiveNote, MELODIC_EFFECTS, NoteEnd,
@@ -25,24 +27,46 @@ pub(crate) use inserts::State as InsertState;
 pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_state(
         "synthesizer",
-        |memory, emit| run(memory, VOICES, emit),
+        |memory, emit| run(memory, &SET_UP, VOICES, emit),
         (80, 0x66a5_08ee_7618_0a20),
     ),
     Kernel::from_state(
         "synthesizer-unison",
-        |memory, emit| run(memory, 1, emit),
+        |memory, emit| run(memory, &SET_UP, 1, emit),
         (80, 0xcacb_6813_4ad3_3821),
     ),
+    Kernel::from_state(
+        "synthesizer-plain",
+        |memory, emit| run(memory, &PLAIN, VOICES, emit),
+        (80, 0xbea0_e0c8_2ffd_c6d2),
+    ),
     Kernel::from_state("sampler", sampler::run, (80, 0x41ee_2afe_7949_0813)),
+    Kernel::from_state(
+        "sampler-plain",
+        sampler::run_plain,
+        (80, 0x6812_d742_7e21_c93e),
+    ),
     Kernel::from_state("inserts", inserts::run, (160, 0xbf58_dbe8_a779_c323)),
     Kernel::from_state("waveform", waveform::run, (33, 0x512c_b617_817f_5d56)),
-    Kernel::from_state("kit-models", kit::run_models, (80, 0x0718_16b1_5aef_ac68)),
-    Kernel::from_state("kit-plain", kit::run_plain, (80, 0x480b_aa97_86cc_4c18)),
+    Kernel::from_state("kit-models", kit::run_models, (82, 0x1b8c_1f4c_b654_9ac7)),
+    Kernel::from_state("kit-plain", kit::run_plain, (82, 0x8824_0b8f_99cf_54cd)),
     Kernel::from_state(
         "kit-recordings",
         kit::run_recordings,
-        (80, 0xa3b9_5fa6_f5e9_889c),
+        (82, 0xb10e_13f5_88eb_da61),
     ),
+    Kernel::from_state(
+        "kit-recordings-4-bit",
+        kit::run_four_bit,
+        (82, 0x3bae_22c4_00a1_be6e),
+    ),
+    Kernel::from_state("voice-plan", plan::run, (48, 0xc803_32e8_6609_0b81)),
+    Kernel::from_state(
+        "voice-plan-quiet",
+        plan::run_quiet,
+        (48, 0x9fb9_7756_a260_4775),
+    ),
+    Kernel::from_state("mixer", mixer::run, (336, 0xf94e_a6d4_e79c_6bb3)),
 ];
 
 const BLOCKS: u32 = 8;
@@ -60,6 +84,9 @@ const BLOCK: usize = BLOCK_FRAMES as usize;
 /// What a kernel sets in the patch of its track.
 struct SetUp {
     module: &'static ModuleDescriptor,
+    modulators: &'static [(ModulatorKind, Scope)],
+    /// The number of connections. They use one slot after another.
+    connections: usize,
     /// The parameters with a value for each voice.
     voice_parameters: &'static [u8],
     /// The other parameters that a modulator can move.
@@ -68,10 +95,20 @@ struct SetUp {
     settings: &'static [(u8, Norm)],
 }
 
+/// Every slot with a modulator for each voice.
+const EVERY_MODULATOR: [(ModulatorKind, Scope); SLOTS] = [
+    (ModulatorKind::Lfo, Scope::Voice),
+    (ModulatorKind::Envelope, Scope::Voice),
+    (ModulatorKind::Steps, Scope::Voice),
+    (ModulatorKind::Random, Scope::Voice),
+];
+
 /// A pulse beside the saw, and a long glide that settles. The parameters of the track are
 /// the times and the sustain level of the envelope, and the time of the glide.
 const SET_UP: SetUp = SetUp {
     module: &SYNTHESIZER,
+    modulators: &EVERY_MODULATOR,
+    connections: CONNECTIONS,
     voice_parameters: &[1, 3, 4, 5, 6, 8, 9, 19, 20],
     track_parameters: &[10, 11, 12, 13, 16],
     settings: &[
@@ -80,6 +117,20 @@ const SET_UP: SetUp = SetUp {
         (17, Norm::ONE),
         (9, Norm::saturating(12_000)),
     ],
+};
+
+/// The chords of a usual patch: an LFO of the track moves the width of the pulse, and an
+/// envelope for each voice opens the filter.
+const PLAIN: SetUp = SetUp {
+    module: &SYNTHESIZER,
+    modulators: &[
+        (ModulatorKind::Lfo, Scope::Track),
+        (ModulatorKind::Envelope, Scope::Voice),
+    ],
+    connections: 2,
+    voice_parameters: &[3, 8],
+    track_parameters: &[],
+    settings: &[(2, Norm::ONE), (9, Norm::saturating(12_000))],
 };
 
 /// An instrument as a track plays it.
@@ -169,9 +220,10 @@ impl State {
     }
 }
 
-/// Plays chords of `notes` notes, or a note in unison if this is 1. Before them comes a block
-/// that no event reports, because the first tick of a new patch costs more than any other.
-fn run(memory: &mut Memory, notes: u8, emit: &mut dyn FnMut(Event)) {
+/// Plays chords of `notes` notes, or a note in unison if this is 1. Before them comes a
+/// block that no event reports, because the first tick of a new patch costs more than any
+/// other.
+fn run(memory: &mut Memory, kind: &SetUp, notes: u8, emit: &mut dyn FnMut(Event)) {
     let State {
         modulation,
         sequencer,
@@ -179,7 +231,7 @@ fn run(memory: &mut Memory, notes: u8, emit: &mut dyn FnMut(Event)) {
         block,
         ..
     } = memory.start().state;
-    set_up(&SET_UP, modulation, sequencer);
+    set_up(kind, modulation, sequencer);
     if notes == 1
         && let Some(unison) = modulation.patch().parameter(Place::Instrument, UNISON)
     {
@@ -216,15 +268,8 @@ fn set_up(set_up: &SetUp, modulation: &mut TrackModulation, state: &mut sequence
         Some(&MELODIC_EFFECTS),
     ));
     apply(PatchChange::Module(Place::Instrument, Some(set_up.module)));
-    let kinds = [
-        ModulatorKind::Lfo,
-        ModulatorKind::Envelope,
-        ModulatorKind::Steps,
-        ModulatorKind::Random,
-    ];
-    for (slot, kind) in SlotIndex::all().zip(kinds.into_iter().cycle()) {
-        let modulator = Modulator::new(kind, Scope::Voice);
-        apply(PatchChange::Slot(slot, Some(modulator)));
+    for (slot, (kind, scope)) in SlotIndex::all().zip(set_up.modulators) {
+        apply(PatchChange::Slot(slot, Some(Modulator::new(*kind, *scope))));
     }
     for (number, value) in set_up.settings {
         if let Some(parameter) = modulation.patch().parameter(Place::Instrument, *number) {
@@ -241,12 +286,11 @@ fn change(modulation: &mut TrackModulation, state: &mut sequencer::State, change
     let _is_accepted = patch.apply(&change).is_ok();
 }
 
-/// Moves every parameter that a modulator can move, with all connections of the track, of
-/// which half may go to parameters of the voices.
+/// Moves the parameters of `set_up`, with at most 16 connections to those of the voices.
 fn connect(set_up: &SetUp, modulation: &mut TrackModulation, state: &mut sequencer::State) {
     let of_voices = set_up.voice_parameters.iter().cycle().take(16);
     let targets = of_voices.chain(set_up.track_parameters.iter().cycle());
-    for (place, number) in ConnectionIndex::all().zip(targets) {
+    for (place, number) in ConnectionIndex::all().zip(targets).take(set_up.connections) {
         if let Some(target) = modulation.patch().parameter(Place::Instrument, *number)
             && let Some(slot) = SlotIndex::all().nth(usize::from(place.number()) % SLOTS)
             && let Ok(amount) = Amount::new(black_box(1500))

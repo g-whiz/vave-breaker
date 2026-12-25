@@ -440,3 +440,26 @@ fn a_frame_directly_after_the_last_sample_is_silent() {
     assert!(output[2].abs() > 0.0);
     assert_eq!(output[3], 0.0);
 }
+
+#[test]
+fn a_recording_is_played_as_soon_as_the_next_frame_lies_behind_its_last_sample() {
+    let data = random_blocks(3);
+    for count in [1011, 1012, 1013, 1300, 1514, 1515] {
+        let samples = first_samples(&data, count);
+        for start in [0, 504, 505, 1010, count - 1] {
+            let mut decoder = decoder(1.0);
+            decoder.start_at(start);
+            let mut left = count - start;
+            while left > 0 {
+                assert!(!decoder.has_played(&samples), "{count} {start} {left}");
+                let frames = left.min(7);
+                let mut output = vec![0.0; usize::try_from(frames).unwrap()];
+                decoder.render_samples(&samples, &mut output).unwrap();
+                left -= frames;
+            }
+            assert!(decoder.has_played(&samples), "{count} {start}");
+            decoder.render_samples(&samples, &mut [0.0; 3000]).unwrap();
+            assert!(decoder.has_played(&samples), "{count} {start}");
+        }
+    }
+}

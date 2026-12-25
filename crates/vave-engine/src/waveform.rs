@@ -1,10 +1,8 @@
 //! A picture of a part of a recording, for the screen.
 
-use vave_dsp::three_bit::BLOCK_SAMPLES;
+use vave_dsp::three_bit::{BLOCK_SAMPLES, block_of};
 
 use crate::{Recording, chops::place_of_part};
-
-const SAMPLES_PER_BLOCK: u32 = to_u32(BLOCK_SAMPLES);
 
 /// The lowest and the highest sample of one column of a picture, in 8 bits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,9 +98,9 @@ impl Waveform {
     pub fn add_block(&mut self, recording: &Recording<'_>, columns: &mut [Column]) -> bool {
         let count = to_u32(columns.len());
         let mut block = [0; BLOCK_SAMPLES];
-        let decoded = recording.decode_block(self.next / SAMPLES_PER_BLOCK, &mut block);
-        let first = (self.next % SAMPLES_PER_BLOCK) as usize;
-        let mut samples = block.get(first..decoded).unwrap_or_default();
+        let (number, first) = block_of(self.next);
+        let decoded = recording.decode_block(number, &mut block);
+        let mut samples = block.get(first as usize..decoded).unwrap_or_default();
         while !samples.is_empty() {
             let Some(column) = columns.get_mut(self.column) else {
                 return false;

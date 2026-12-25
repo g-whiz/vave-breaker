@@ -1,0 +1,148 @@
+#!/usr/bin/env -S python3 -I
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tarfile
+import tomllib
+from pathlib import Path
+
+USAGE = """usage: check-crates [RECORD ...]
+
+Checks that the crates from outside the workspace are the ones that Cargo.lock pins.
+Cargo compares a crate with its checksum only when it unpacks it, so it would build a
+file that somebody changed later. Looks at each copy of a crate that Cargo.lock or the
+lock file of the emulator runner names, in the CARGO_HOME of the device toolchain:
+
+  - An archive of the registry has the pinned checksum, and its unpacked files are
+    those of the archive, with none missing and none added.
+  - The files of a git checkout, and of the repositories inside it, are those of the
+    pinned revision.
+
+Each outside crate in a RECORD of device-build must start in one of these directories.
+Exits 1 after a violation. Downloads nothing."""
+
+# Cargo writes this file when a crate is complete, and git the other.
+MARKS = (".cargo-ok", ".git")
+
+
+class Rejected(Exception):
+    pass
+
+
+def git(directory, *arguments):
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    command = ["git", "-C", directory, *arguments]
+    return subprocess.run(command, check=True, capture_output=True, env=environment).stdout
+
+
+def contents(directory, inner=()):
+    """The bytes of each file, without the directories in inner."""
+    found = {}
+    for folder, folders, names in os.walk(directory):
+        place = Path(folder)
+        if place == directory:
+            names = [name for name in names if name not in MARKS]
+            folders[:] = [name for name in folders if name not in MARKS]
+        links = [name for name in folders if (place / name).is_symlink()]
+        folders[:] = [name for name in folders if name not in links and place / name not in inner]
+        for path in (place / name for name in names + links):
+            found[str(path.relative_to(directory))] = os.readlink(path).encode() if path.is_symlink() else path.read_bytes()
+    return found
+
+
+def compare(directory, found, expected):
+    if changed := sorted(name for name in found.keys() | expected.keys() if found.get(name) != expected.get(name)):
+        raise Rejected(f"{directory / changed[0]} is not the file of the pinned crate")
+
+
+def check_archive(archive, checksum, directory):
+    if not archive.is_file() or hashlib.sha256(archive.read_bytes()).hexdigest() != checksum:
+        raise Rejected(f"{archive} does not have the checksum of the lock file")
+    with tarfile.open(archive) as members:
+        expected = {
+            str(Path(member.name).relative_to(directory.name)): members.extractfile(member).read()
+            for member in members
+            if not member.isdir()
+        }
+    compare(directory, contents(directory), expected)
+
+
+def check_checkout(directory, revision):
+    expected = {}
+    inner = {}
+    for entry in git(directory, "ls-tree", "-r", "-z", revision).decode().split("\0")[:-1]:
+        about, _, name = entry.partition("\t")
+        _, kind, identifier = about.split()
+        if kind == "commit":
+            inner[directory / name] = identifier
+        else:
+            expected[name] = identifier
+    found = {
+        name: hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
+        for name, data in contents(directory, inner).items()
+    }
+    compare(directory, found, expected)
+    for place, identifier in inner.items():
+        check_checkout(place, identifier)
+
+
+def check_package(home, package):
+    """Checks each copy of the package and returns their directories."""
+    kind, _, address = package["source"].partition("+")
+    if kind == "git":
+        revision = address.rpartition("#")[2]
+        copies = [path for path in home.glob("git/checkouts/*/*") if revision.startswith(path.name)]
+        for directory in copies:
+            check_checkout(directory, revision)
+        return copies
+    name = f"{package['name']}-{package['version']}"
+    copies = list(home.glob(f"registry/src/*/{name}"))
+    for directory in copies:
+        archive = home / "registry/cache" / directory.parent.name / f"{name}.crate"
+        check_archive(archive, package["checksum"], directory)
+    return copies
+
+
+def check(root, home, records):
+    places = {}
+    checked = set()
+    for lock in (root / "Cargo.lock", root / "tools/vave-emulator-runner/Cargo.lock"):
+        for package in tomllib.loads(lock.read_text(encoding="utf-8"))["package"]:
+            if "source" not in package:
+                continue
+            # The crates of one repository share a checkout.
+            pin = package["source"] if package["source"].startswith("git+") else (package["name"], package["version"])
+            if pin not in checked:
+                checked.add(pin)
+                places[pin] = check_package(home, package)
+    known = [place for copies in places.values() for place in copies]
+    for record in records:
+        for line in record.read_text(encoding="utf-8").splitlines():
+            entry = json.loads(line)
+            if entry.get("source") == "outside" and not any((root / entry["file"]).is_relative_to(place) for place in known):
+                raise Rejected(f"{entry['crate']} comes from {entry['file']}, which no lock file pins")
+    if not known:
+        raise Rejected("there is no crate to look at")
+    return len(known)
+
+
+def main(argv):
+    if argv and argv[0] in ("-h", "--help"):
+        print(USAGE)
+        return 0
+    root = Path(__file__).resolve().parent.parent
+    common = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").decode().strip()
+    home = (Path(common).parent / ".toolchain/cargo").resolve()
+    try:
+        count = check(root, home, map(Path, argv))
+    except (Rejected, OSError, subprocess.CalledProcessError, tarfile.TarError) as reason:
+        print(f"check-crates: rejected, {reason}", file=sys.stderr)
+        return 1
+    print(f"the files of {count} outside crates and repositories are the pinned ones")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

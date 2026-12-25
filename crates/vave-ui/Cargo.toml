@@ -1,0 +1,17 @@
+[package]
+name = "vave-ui"
+description = "The screens and controls of the vave-breaker firmware."
+publish = false
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+vave-mod.workspace = true
+vave-seq.workspace = true
+
+[lints]
+workspace = true

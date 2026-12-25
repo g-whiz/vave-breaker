@@ -16,7 +16,7 @@ use super::stage::{
 const FIRST: u8 = 66;
 
 /// The preset with the default values of each entry of `Sample`, from the first model on.
-const PRESETS: [&Preset; 15] = [
+pub(super) const PRESETS: [&Preset; 15] = [
     &presets::KICK_808,
     &presets::KICK_909,
     &presets::LOW_TOM_808,
