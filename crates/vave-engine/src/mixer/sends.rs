@@ -1,12 +1,12 @@
 use vave_dsp::{
-    SAMPLE_RATE, TICK_FRAMES,
+    SAMPLE_RATE,
     delay::{Delay, Feedback, Time},
     reverb::{Decay, Reverb},
 };
-use vave_seq::{BlockOutput, TICKS, TickIndex};
+use vave_seq::{BlockOutput, TICKS};
 
 use super::{DELAY_SAMPLES, level::Level, values::Values};
-use crate::StereoBlock;
+use crate::{StereoBlock, tempo::Tempo};
 
 /// The length of each entry of `Delay note` in quarter notes, or 0 for the free time.
 const NOTES: [f32; 11] = [
@@ -30,8 +30,7 @@ const TOLERANCE: f32 = 0.25;
 #[derive(Clone, Debug)]
 pub struct DelaySend {
     pub(super) values: Values<0, 4>,
-    /// The tempo of the last block, which is that of a new sequencer at first.
-    quarter_notes_per_frame: f32,
+    tempo: Tempo,
     time: Time,
     effect: Option<Effect<Delay>>,
     output: StereoBlock,
@@ -64,7 +63,7 @@ impl DelaySend {
     pub(super) const fn new() -> Self {
         Self {
             values: Values::new(),
-            quarter_notes_per_frame: 120.0 / (60.0 * SAMPLE_RATE),
+            tempo: Tempo::FIRST,
             time: Time::MIN,
             effect: None,
             output: StereoBlock::SILENT,
@@ -83,10 +82,8 @@ impl DelaySend {
         line: &mut [i16; DELAY_SAMPLES],
     ) {
         let [note, seconds, feedback, level] = self.values.get();
-        if let Some(tempo) = quarter_notes_per_frame(events) {
-            self.quarter_notes_per_frame = tempo;
-        }
-        let frames = delay_frames(note, seconds, self.quarter_notes_per_frame);
+        self.tempo.follow(events);
+        let frames = delay_frames(note, seconds, self.tempo.quarter_notes_per_frame());
         if (frames - self.time.frames()).abs() > TOLERANCE {
             let frames = frames.clamp(Time::MIN.frames(), Time::MAX.frames());
             self.time = Time::new(frames).unwrap_or(Time::MIN);
@@ -166,19 +163,4 @@ fn delay_frames(note: f32, seconds: f32, quarter_notes_per_frame: f32) -> f32 {
         frames *= 0.5;
     }
     frames
-}
-
-/// Returns the tempo from the first to the last tick of a block, or `None` if the position
-/// does not move.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "the relative error is far below that of a tempo that can be heard"
-)]
-fn quarter_notes_per_frame(events: &BlockOutput) -> Option<f32> {
-    const FRAMES: f32 = ((TICKS - 1) * TICK_FRAMES as usize) as f32;
-    const WHOLE: f32 = 4_294_967_296.0;
-    let fraction = |tick| events.position(tick).fraction();
-    let first = TickIndex::all().next().map(fraction)?;
-    let moved = TickIndex::all().last().map(fraction)?.wrapping_sub(first);
-    (moved > 0).then_some(moved as f32 * (1.0 / (WHOLE * FRAMES)))
 }

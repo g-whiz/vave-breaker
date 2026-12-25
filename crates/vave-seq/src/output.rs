@@ -142,6 +142,7 @@ impl TrackOutput {
             })
     }
 
+    #[inline]
     fn events(&self, tick: TickIndex) -> impl Iterator<Item = Event> {
         let lanes = self
             .lane_changes()
@@ -286,6 +287,7 @@ impl BlockOutput {
     /// lanes come first and count for the whole tick. The ends and starts of notes
     /// follow in the order of their frames, and an end comes before a start in the
     /// same frame. The function is safe to call in the audio path.
+    #[inline]
     pub fn events(&self, track: TrackIndex, tick: TickIndex) -> impl Iterator<Item = Event> {
         let is_first = tick == TickIndex::FIRST;
         let seed = self.seed_change(track).filter(|_| is_first);

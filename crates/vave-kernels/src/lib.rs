@@ -222,6 +222,10 @@ impl Kernel {
     /// - The kernels of `vave-engine`, each named after a module of that crate: an
     ///   instrument or another part while all its parameters move. A suffix names a
     ///   further setting.
+    /// - `song-slowest`, `song-busy`: Four tracks with the whole mixer of `vave-engine`,
+    ///   with every voice taken over while everything moves, and with a usual patch for each
+    ///   instrument. `-cpu0` and `-cpu1` report the share of each core. A stage stands for a
+    ///   whole track.
     /// - `load`: The full load of the module [`load`] on one core.
     /// - `load-cpu0`, `load-cpu1`: The share of each core when both render it.
     /// - `load-busy`, `load-busy-cpu0`, `load-busy-cpu1`: The same for one track of

@@ -20,6 +20,9 @@ pub const SYNTHESIZER_VOICES: usize = VOICES;
 /// holds for the screen.
 pub const SHOWN_PARAMETERS: usize = 8;
 
+/// The largest number of single changes that a track takes in a block.
+pub const PATCH_CHANGES: usize = 32;
+
 /// The most memory that an instrument may take.
 pub(crate) const INSTRUMENT_BYTES: usize = 2816;
 
