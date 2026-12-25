@@ -64,27 +64,13 @@ impl RingModulator {
     ///
     /// The function is safe to call in the audio path.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
-        let frames = left.len().min(right.len());
-        let moving = self.mix.moving_frames(frames);
-        let (moving_left, left) = left[..frames].split_at_mut(moving);
-        let (moving_right, right) = right[..frames].split_at_mut(moving);
-        let mut line = self.mix.line();
-        self.multiply(moving_left, moving_right, || line.advance());
-        self.mix.skip(frames);
-        let mix = self.mix.values();
-        self.multiply(left, right, || mix);
-    }
-
-    #[inline]
-    fn multiply(&mut self, left: &mut [f32], right: &mut [f32], mut mix: impl FnMut() -> [f32; 1]) {
         let (mut phase, increment) = (self.phase, self.increment);
-        for (left, right) in left.iter_mut().zip(right) {
+        self.mix.each_frame(left, right, |left, right, [mix]| {
             phase = phase.wrapping_add(increment);
-            let [mix] = mix();
             let gain = 1.0 + mix * (sine(phase) - 1.0);
             *left *= gain;
             *right *= gain;
-        }
+        });
         self.phase = phase;
     }
 }

@@ -1,5 +1,7 @@
 use core::array;
 
+use crate::unrolled;
+
 /// A parameter value that moves to its target in a straight line, one step
 /// for each sample.
 ///
@@ -139,6 +141,7 @@ impl<const COUNT: usize, const FRAMES: u16, const GROUP: u16> Ramps<COUNT, FRAME
     pub(crate) const fn new(values: [f32; COUNT]) -> Self {
         const {
             assert!(FRAMES > 0, "a ramp needs at least one frame");
+            assert!(GROUP > 0, "a group needs at least one frame");
         }
         Self {
             target: values,
@@ -170,6 +173,28 @@ impl<const COUNT: usize, const FRAMES: u16, const GROUP: u16> Ramps<COUNT, FRAME
     pub(crate) fn scale(&mut self, factor: f32) {
         self.target = self.target.map(|target| target * factor);
         self.step = self.step.map(|step| step * factor);
+    }
+
+    /// Calls `put` with both samples of each frame and the values of the frame, and moves
+    /// as many frames ahead. The shorter channel sets their number.
+    #[inline]
+    pub(crate) fn each_frame(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        mut put: impl FnMut(&mut f32, &mut f32, [f32; COUNT]),
+    ) {
+        let frames = left.len().min(right.len());
+        let moving = self.moving_frames(frames);
+        let (moving_left, left) = left[..frames].split_at_mut(moving);
+        let (moving_right, right) = right[..frames].split_at_mut(moving);
+        let mut line = self.line();
+        unrolled::each_frame(moving_left, moving_right, |left, right| {
+            put(left, right, line.advance());
+        });
+        self.skip(frames);
+        let values = self.values();
+        unrolled::each_frame(left, right, |left, right| put(left, right, values));
     }
 
     /// Returns the current values.
@@ -209,6 +234,12 @@ impl<const COUNT: usize, const FRAMES: u16, const GROUP: u16> Ramps<COUNT, FRAME
     /// [`advance_group`](Self::advance_group).
     #[inline]
     pub(crate) fn group_start(&self) -> [f32; COUNT] {
+        const {
+            assert!(
+                FRAMES.is_multiple_of(GROUP),
+                "the first group starts with the ramp"
+            );
+        }
         self.values_before_end(self.remaining.next_multiple_of(GROUP))
     }
 

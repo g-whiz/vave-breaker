@@ -80,15 +80,11 @@ impl StereoGain {
     /// The lengths follow the same rule as in [`render`](Self::render). The function
     /// is safe to call in the audio path.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
-        let frames = left.len().min(right.len());
-        let moving = self.0.moving_frames(frames);
-        let (moving_left, left) = left[..frames].split_at_mut(moving);
-        let (moving_right, right) = right[..frames].split_at_mut(moving);
-        let mut line = self.0.line();
-        multiply(moving_left, moving_right, || line.advance());
-        self.0.skip(frames);
-        let gains = self.0.values();
-        multiply(left, right, || gains);
+        self.0
+            .each_frame(left, right, |left, right, [left_gain, right_gain]| {
+                *left *= left_gain;
+                *right *= right_gain;
+            });
     }
 
     /// Writes what [`add`](Self::add) would give on two silent channels, which saves the time
@@ -402,26 +398,6 @@ fn run_with(
     }
     for ((input, left), right) in input.iter().zip(left).zip(right) {
         put_frame(*input, left, right);
-    }
-}
-
-#[inline]
-fn multiply(left: &mut [f32], right: &mut [f32], mut gains: impl FnMut() -> [f32; 2]) {
-    let mut multiply_frame = |left: &mut f32, right: &mut f32| {
-        let [left_gain, right_gain] = gains();
-        *left *= left_gain;
-        *right *= right_gain;
-    };
-    let (lefts, left) = left.as_chunks_mut::<4>();
-    let (rights, right) = right.as_chunks_mut::<4>();
-    for ([a, b, c, d], [e, f, g, h]) in lefts.iter_mut().zip(rights) {
-        multiply_frame(a, e);
-        multiply_frame(b, f);
-        multiply_frame(c, g);
-        multiply_frame(d, h);
-    }
-    for (left, right) in left.iter_mut().zip(right) {
-        multiply_frame(left, right);
     }
 }
 

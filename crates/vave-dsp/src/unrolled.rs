@@ -30,6 +30,27 @@ pub(crate) fn each_in_pairs(samples: &mut [f32], mut put: impl FnMut(&mut f32)) 
     }
 }
 
+/// Calls `put` with both samples of each frame, up to the end of the shorter channel.
+#[inline]
+pub(crate) fn each_frame(
+    left: &mut [f32],
+    right: &mut [f32],
+    mut put: impl FnMut(&mut f32, &mut f32),
+) {
+    let frames = left.len().min(right.len());
+    let (lefts, left) = left[..frames].as_chunks_mut::<4>();
+    let (rights, right) = right[..frames].as_chunks_mut::<4>();
+    for ([a, b, c, d], [e, f, g, h]) in lefts.iter_mut().zip(rights) {
+        put(a, e);
+        put(b, f);
+        put(c, g);
+        put(d, h);
+    }
+    for (left, right) in left.iter_mut().zip(right) {
+        put(left, right);
+    }
+}
+
 /// Calls `put` with each sample of `output` and the one of `input`, up to the end of the
 /// shorter one.
 #[inline]
