@@ -243,7 +243,10 @@ impl Catalogue {
             Ok(size) => TRACKS * size,
             Err(error) => return Err(error),
         };
-        size += TRACKS * FORMAT_SLOTS * largest_slot();
+        size += match largest_slot() {
+            Ok(size) => TRACKS * FORMAT_SLOTS * size,
+            Err(error) => return Err(error),
+        };
         let mut rest: &[Modules] = &lists.shared;
         while let [first, others @ ..] = rest {
             size += match largest_record(first, SHARED_PARAMETERS) {
@@ -347,14 +350,26 @@ const fn record(module: &ModuleDescriptor, capacity: usize) -> Result<usize, Cat
     }
 }
 
+/// Checks that two modules for the same place have different kinds.
+const fn check_kinds(
+    first: &ModuleDescriptor,
+    second: &ModuleDescriptor,
+) -> Result<(), CatalogueError> {
+    if first.kind().number() == second.kind().number() {
+        Err(CatalogueError::DuplicateKind)
+    } else {
+        Ok(())
+    }
+}
+
 const fn largest_record(modules: Modules, capacity: usize) -> Result<usize, CatalogueError> {
     let mut largest = 0;
     let mut rest = modules;
     while let [first, others @ ..] = rest {
         let mut following = others;
         while let [second, remaining @ ..] = following {
-            if first.kind().number() == second.kind().number() {
-                return Err(CatalogueError::DuplicateKind);
+            if let Err(error) = check_kinds(first, second) {
+                return Err(error);
             }
             following = remaining;
         }
@@ -377,8 +392,8 @@ const fn largest_instruments(instruments: &[Instrument]) -> Result<usize, Catalo
     while let [first, others @ ..] = rest {
         let mut following = others;
         while let [second, remaining @ ..] = following {
-            if first.module.kind().number() == second.module.kind().number() {
-                return Err(CatalogueError::DuplicateKind);
+            if let Err(error) = check_kinds(first.module, second.module) {
+                return Err(error);
             }
             following = remaining;
         }
@@ -391,14 +406,7 @@ const fn largest_instruments(instruments: &[Instrument]) -> Result<usize, Catalo
         }
         let mut track = 0;
         while track < first.tracks && track < TRACKS {
-            let mut inserted = size;
-            let mut place = 0;
-            while place < TRACKS {
-                if inserted > largest[place] {
-                    (inserted, largest[place]) = (largest[place], inserted);
-                }
-                place += 1;
-            }
+            largest = insert_largest(largest, size);
             track += 1;
         }
         rest = others;
@@ -412,14 +420,26 @@ const fn largest_instruments(instruments: &[Instrument]) -> Result<usize, Catalo
     Ok(sum)
 }
 
-const fn largest_slot() -> usize {
+/// Inserts a size into sizes that descend, and drops the smallest one.
+const fn insert_largest(mut largest: [usize; TRACKS], mut size: usize) -> [usize; TRACKS] {
+    let mut place = 0;
+    while place < TRACKS {
+        if size > largest[place] {
+            (size, largest[place]) = (largest[place], size);
+        }
+        place += 1;
+    }
+    largest
+}
+
+const fn largest_slot() -> Result<usize, CatalogueError> {
     let mut largest = 0;
     let mut rest: &[ModulatorKind] = &ModulatorKind::ALL;
     while let [kind, others @ ..] = rest {
-        let mut size = SLOT_RECORD;
-        if let Ok(values) = value_bytes(kind.descriptor()) {
-            size += values;
-        }
+        let mut size = match value_bytes(kind.descriptor()) {
+            Ok(values) => SLOT_RECORD + values,
+            Err(error) => return Err(error),
+        };
         if matches!(kind, ModulatorKind::Steps) {
             size += STEP_VALUES;
         }
@@ -428,5 +448,5 @@ const fn largest_slot() -> usize {
         }
         rest = others;
     }
-    largest
+    Ok(largest)
 }
