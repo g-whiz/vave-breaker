@@ -2,7 +2,6 @@ use crate::{
     ClipSettings, ClipView, Note, STEP_NOTES, SongTime, StepLength,
     list::List,
     playing::{Playing, Step},
-    repeats::NoteTime,
 };
 
 const _: () = assert!(size_of::<Reader>() == 148);
@@ -115,14 +114,13 @@ impl Reader {
         (self.next().is_some() && self.is_due(now) && !is_replaced).then_some(self.step)
     }
 
-    /// Takes the next note if it is due at `now`.
-    pub(crate) fn take(&mut self, now: SongTime) -> Option<(Note, NoteTime)> {
+    /// Takes the next note if it is due at `now`, with the pulses for which it sounds.
+    pub(crate) fn take(&mut self, now: SongTime) -> Option<(Note, u16)> {
         let note = *self.next().filter(|_| self.is_due(now))?;
-        let lead = Shift::of(&note, self.settings).lead;
         self.played += 1;
         self.heard.push(note.pitch().to_byte());
         self.set_due();
-        Some((note, NoteTime::new(note, self.settings, lead)))
+        Some((note, note.length().number().min(self.settings.pulses())))
     }
 
     /// Returns the time of the step whose notes wait.
@@ -148,7 +146,7 @@ impl Reader {
     fn set_due(&mut self) {
         let shift = self
             .next()
-            .map(|note| Shift::of(note, self.settings).pulses);
+            .map(|note| shift(note, self.settings.step_length()));
         let shift = shift.unwrap_or_else(|| self.half_step().cast_signed());
         self.due = if shift < 0 {
             self.step.start.minus(shift.unsigned_abs())
@@ -181,8 +179,8 @@ impl Reader {
     /// Adds a note in its order, unless it lies earlier than `earliest` pulses after
     /// the step.
     fn insert(&mut self, note: Note, earliest: i32) {
-        let settings = self.settings;
-        let new = order(&note, settings);
+        let step_length = self.settings.step_length();
+        let new = order(&note, step_length);
         if new.0 < earliest {
             return;
         }
@@ -191,7 +189,7 @@ impl Reader {
         while let Some([before, last]) = place
             .checked_sub(2)
             .and_then(|first| self.notes.as_mut_slice().get_mut(first..place))
-            && new < order(before, settings)
+            && new < order(before, step_length)
         {
             core::mem::swap(before, last);
             place -= 1;
@@ -199,33 +197,35 @@ impl Reader {
     }
 }
 
-/// How far a note lies from its step.
-#[derive(Clone, Copy, Debug)]
-struct Shift {
-    /// The pulses from the step to the note, less than half a step.
-    pulses: i32,
-    /// The pulses by which the note would come later without this limit.
-    lead: u16,
+/// Returns the pulses in `units` of 1/256 of a step, rounded down.
+pub(crate) fn micro_timing_pulses(units: i32, step_length: StepLength) -> i32 {
+    (units * i32::from(step_length.pulses())) >> 8
 }
 
-impl Shift {
-    /// Adds the swing of a note to its micro-timing.
-    fn of(note: &Note, clip: ClipSettings) -> Self {
-        let step_length = clip.step_length().pulses();
-        let delay = note.swing().delay_of_step(note.step(), step_length);
-        let step_length = i32::from(step_length);
-        let micro_timing = (i32::from(note.micro_timing()) * step_length) >> 8;
-        let sum = micro_timing + delay.cast_signed();
-        let pulses = sum.min(step_length / 2 - 1);
-        Self {
-            pulses,
-            lead: u16::try_from(sum - pulses).unwrap_or_default(),
-        }
+/// Returns the micro-timing that moves a note the nearest to `pulses` from its step.
+///
+/// For up to half a step, the result is at most 128, which is the first one of the next
+/// step.
+pub(crate) fn nearest_micro_timing(pulses: i32, step_length: StepLength) -> i32 {
+    let length = i32::from(step_length.pulses());
+    let below = (pulses * 256)
+        .checked_div_euclid(length)
+        .unwrap_or_default();
+    let distance = |units: i32| (micro_timing_pulses(units, step_length) - pulses).abs();
+    if distance(below + 1) < distance(below) {
+        below + 1
+    } else {
+        below
     }
+}
+
+/// Returns the pulses from the step of a note to the note.
+fn shift(note: &Note, step_length: StepLength) -> i32 {
+    micro_timing_pulses(note.micro_timing().into(), step_length)
 }
 
 /// Returns the key by which the notes of a step are sorted, which decides their
 /// order in a frame.
-fn order(note: &Note, clip: ClipSettings) -> (i32, u8) {
-    (Shift::of(note, clip).pulses, note.pitch().to_byte())
+fn order(note: &Note, step_length: StepLength) -> (i32, u8) {
+    (shift(note, step_length), note.pitch().to_byte())
 }

@@ -4,11 +4,10 @@
 //! A [`Clock`] counts musical time in pulses, of which a quarter note has
 //! [`PULSES_PER_QUARTER`], and tells on which frame of a block each pulse falls.
 //! A [`Song`] holds the clips, the scenes, the tunings that the user edited, and
-//! the seed of all random values, and accepts only an [`Edit`] that fits. The
-//! [`Swing`] of a note delays it on every second step, and [`LaneView::span`] finds the part of
-//! an automation lane that sounds now, as a segment for `vave-mod`. A [`History`]
-//! takes edits back and does them again. A
-//! [`Tuning`] turns a note into a [`TunedPitch`].
+//! the seed of all random values, and accepts only an [`Edit`] that fits. One of
+//! them moves the notes of a clip by a [`Swing`]. [`LaneView::span`] finds the part of an
+//! automation lane that sounds now, as a segment for `vave-mod`. A [`History`] takes
+//! edits back and does them again. A [`Tuning`] turns a note into a [`TunedPitch`].
 //!
 //! A [`Sequencer`] plays the clips and the notes of the user. For each block, it
 //! fills a [`BlockOutput`], whose [`events`](BlockOutput::events) an engine
@@ -78,6 +77,6 @@ pub use scene::{Launch, Scene};
 pub use song::{ClipId, ClipView, Edit, EditError, LaneView, OTHER_BYTES, Other, Song};
 pub use span::LaneSpan;
 pub use status::{ClipPosition, Status, TrackStatus};
-pub use swing::Swing;
+pub use swing::{Swing, SwingGrid};
 pub use time::{BlockTime, Clock, SongTime, Tempo, TickTime};
 pub use tuning::{BuiltInTuning, TunedPitch, Tuning, TuningOffset};

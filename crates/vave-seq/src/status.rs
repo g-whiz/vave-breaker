@@ -165,9 +165,10 @@ impl TrackStatus {
 
 /// A place in a clip that plays.
 ///
-/// It leaves out the swing and the micro-timing of the notes, so all steps have the
-/// same length. A change of the step length or of the number of steps gives the clip another grid at once. Until the next step plays, the
-/// place can then go back or name a step that did not play.
+/// It leaves out the micro-timing of the notes, so all steps have the same length. A
+/// change of the step length or of the number of steps gives the clip another grid at
+/// once. Until the next step plays, the place can then go back or name a step that did
+/// not play.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClipPosition {
     pub(crate) step: ClipStep,

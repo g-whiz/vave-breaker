@@ -1,6 +1,6 @@
 use vave_mod::{Amount, Norm};
 
-use crate::{ClipStep, OCTAVE, RangeError, Swing};
+use crate::{ClipStep, OCTAVE, RangeError};
 
 /// The number of semitones in an octave, for signed arithmetic.
 pub(crate) const SEMITONES: i32 = 12;
@@ -90,6 +90,13 @@ impl NoteNumber {
             128.. => LAST_OCTAVE + (number - LAST_OCTAVE) % SEMITONES,
         };
         Self(u8::try_from(number).unwrap_or_default())
+    }
+}
+
+impl NoteLength {
+    /// Returns the length that is the nearest to a number of pulses.
+    pub(crate) fn nearest(pulses: i32) -> Self {
+        Self(u16::try_from(pulses.clamp(1, 61_440)).unwrap_or(1))
     }
 }
 
@@ -351,9 +358,6 @@ impl RepeatLevel {
 
 const _: () = assert!(size_of::<Note>() == Note::BYTES);
 
-/// The bits of a byte of a note that hold one less than the number of its repeats.
-const COUNT_BITS: u8 = 0x07;
-
 /// A note of a clip.
 ///
 /// The step and the pitch identify a note, so a clip holds no two notes that
@@ -384,8 +388,7 @@ pub struct Note {
     engine_value: Balance,
     chance: Chance,
     condition: u8,
-    /// One less than the number of repeats in the lower 3 bits, and above them the
-    /// swing.
+    /// One less than the number of repeats.
     repeats: u8,
 }
 
@@ -396,8 +399,8 @@ impl Note {
     pub(crate) const UNUSED: Self =
         Self::new(ClipStep::FIRST, NoteLength(1), Pitch::Note(NoteNumber(0)));
 
-    /// Creates a note at full level that always plays, once, without swing, and
-    /// exactly on its step.
+    /// Creates a note at full level that always plays, once, and exactly on
+    /// its step.
     #[must_use]
     pub const fn new(step: ClipStep, length: NoteLength, pitch: Pitch) -> Self {
         Self {
@@ -441,9 +444,6 @@ impl Note {
 
     /// Sets the distance from the step, in units of 1/256 of a step. A negative
     /// one makes the note early.
-    ///
-    /// The swing adds to it, and together they move the note by less than half a
-    /// step.
     #[must_use]
     pub const fn with_micro_timing(self, micro_timing: i8) -> Self {
         Self {
@@ -494,17 +494,7 @@ impl Note {
         Self {
             step: self.step & ClipStep::BITS
                 | repeats.level.to_bits() << ClipStep::BITS.count_ones(),
-            repeats: self.repeats & !COUNT_BITS | (repeats.count - 1),
-            ..self
-        }
-    }
-
-    /// Sets the swing, which also moves the repeats and the end of the note.
-    #[must_use]
-    pub const fn with_swing(self, swing: Swing) -> Self {
-        let bits = (swing.share() - Swing::STRAIGHT.share()) << COUNT_BITS.count_ones();
-        Self {
-            repeats: self.repeats & COUNT_BITS | bits,
+            repeats: repeats.count - 1,
             ..self
         }
     }
@@ -576,21 +566,11 @@ impl Note {
     #[must_use]
     pub const fn repeats(self) -> Repeats {
         Repeats {
-            count: (self.repeats & COUNT_BITS) + 1,
+            count: self.repeats + 1,
             level: match RepeatLevel::from_bits(self.step >> ClipStep::BITS.count_ones()) {
                 Ok(level) => level,
                 Err(_) => RepeatLevel::Stays,
             },
-        }
-    }
-
-    /// Returns the swing.
-    #[must_use]
-    pub const fn swing(self) -> Swing {
-        let bits = self.repeats >> COUNT_BITS.count_ones();
-        match Swing::new(Swing::STRAIGHT.share() + bits) {
-            Ok(swing) => swing,
-            Err(_) => Swing::STRAIGHT,
         }
     }
 
@@ -599,8 +579,7 @@ impl Note {
     /// The bytes are the step, the length with its low byte first, the pitch, the
     /// fine offset, the micro-timing, the level, the pan, the engine value, the
     /// chance, the condition, and the number of repeats less 1. The two upper bits of
-    /// the step hold how the level of the repeats goes on, and the five upper bits of
-    /// the repeats the swing less 50.
+    /// the step hold how the level of the repeats goes on.
     #[must_use]
     pub const fn to_bytes(self) -> [u8; Self::BYTES] {
         let [low, high] = self.length.0.to_le_bytes();
@@ -649,12 +628,9 @@ impl Note {
             .with_engine_value(Balance::new(engine_value.cast_signed())?)
             .with_chance(Chance::new(chance)?)
             .with_condition(Condition::from_byte(condition)?)
-            .with_repeats(Repeats {
-                count: (repeats & COUNT_BITS) + 1,
-                level: RepeatLevel::from_bits(step >> ClipStep::BITS.count_ones())?,
-            })
-            .with_swing(Swing::new(
-                Swing::STRAIGHT.share() + (repeats >> COUNT_BITS.count_ones()),
+            .with_repeats(Repeats::new(
+                repeats.saturating_add(1),
+                RepeatLevel::from_bits(step >> ClipStep::BITS.count_ones())?,
             )?);
         Ok(note)
     }

@@ -1,7 +1,6 @@
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
-use std::collections::HashSet;
 
 use vave_mod::{
     Interpolation, LaneIndex, Modulator, ModulatorKind, Norm, ParameterIndex, Patch, PatchChange,
@@ -11,7 +10,7 @@ use vave_seq::{
     CLIP_NOTES, Changed, ClipId, ClipIndex, ClipSettings, ClipStep, Edit, EditError, History,
     HistoryError, Key, LaneSettings, Launch, Level, MELODIC_EFFECTS, Mode, Note, NoteLength,
     NoteNumber, Other, PhantomStep, Pitch, SceneIndex, Song, StepCount, StepLength, Swing,
-    TrackIndex, Tuning, TuningOffset, UserTuningIndex,
+    SwingGrid, TrackIndex, Tuning, TuningOffset, UserTuningIndex,
 };
 
 use crate::{
@@ -142,7 +141,7 @@ impl Model {
                 let (_, notes, lanes) = clip_content(&self.song, clip);
                 notes.len() + 13 * lanes.iter().flatten().count() + 1
             }
-            Edit::Swing(clip, _) => clip_content(&self.song, clip).1.len() + 1,
+            Edit::Swing { clip, .. } => clip_content(&self.song, clip).1.len() + 1,
             Edit::Lane(_, _, None) => 13,
             _ => 2,
         };
@@ -311,7 +310,11 @@ fn random_edit(random: &mut Random) -> Edit {
     let scene = SceneIndex::new(random.byte_below(4)).unwrap();
     match random.below(64) {
         0 => Edit::Clear(clip),
-        1 => Edit::Swing(clip, Swing::new(50 + random.byte_below(3)).unwrap()),
+        1 => Edit::Swing {
+            clip,
+            grid: random.item(&[SwingGrid::Eighth, SwingGrid::Sixteenth]),
+            amount: Swing::new(50 + random.byte_below(26)).unwrap(),
+        },
         2..4 => {
             let steps = StepCount::new(1 + random.byte_below(64)).unwrap();
             let length = random.item(&[StepLength::Eighth, StepLength::Sixteenth]);
@@ -494,32 +497,6 @@ fn the_fullest_clip_is_cleared_and_comes_back_in_one_step() {
     }
     assert!(model.undo());
     assert!(model.undo());
-}
-
-#[test]
-fn a_new_swing_of_a_clip_is_undone_for_each_note() {
-    let mut model = Model::new(full_song());
-    let share = |song: &Song, on: u8| {
-        let notes = song.clip(id(on, 0)).notes();
-        notes
-            .map(|note| note.swing().share())
-            .collect::<HashSet<_>>()
-    };
-    let one = note(0, 100, 1).with_swing(Swing::new(58).unwrap());
-    model.apply(&Edit::Note(id(0, 0), one)).unwrap();
-    model.end_step();
-    let swing = Edit::Swing(id(0, 0), Swing::new(66).unwrap());
-    model.apply(&swing).unwrap();
-    assert_eq!(share(&model.song, 0), HashSet::from([66]));
-    assert_eq!(share(&model.song, 1), HashSet::from([50]));
-    assert!(model.undo());
-    assert_eq!(share(&model.song, 0), HashSet::from([50, 58]));
-    assert!(model.redo());
-    assert_eq!(share(&model.song, 0), HashSet::from([66]));
-    assert!(model.undo());
-    let same = Edit::Swing(id(1, 0), Swing::STRAIGHT);
-    model.apply(&same).unwrap();
-    assert!(model.redo(), "an edit without an effect keeps the redo");
 }
 
 /// Changes 256 notes of a full song in one step, and returns the song before it.

@@ -5,16 +5,18 @@ use vave_mod::{LaneIndex, Modulator, Norm, Patch, PatchChange, PatchError, Place
 use crate::{
     CLIP_NOTES, CLIPS, ClipIndex, ClipSettings, ClipStep, Key, LANE_PAGES, LaneSettings, Launch,
     Mode, NOTE_CHUNKS, NOTES_PER_CHUNK, Note, NoteLength, Pitch, SCENES, STEP_NOTES,
-    STEPS_PER_PAGE, Scene, SceneIndex, Swing, TRACKS, TrackIndex, Tuning, USER_TUNINGS,
+    STEPS_PER_PAGE, Scene, SceneIndex, Swing, SwingGrid, TRACKS, TrackIndex, Tuning, USER_TUNINGS,
     UserTuningIndex,
     clip::{Clip, Lane, Page},
     pool::{Pool, PoolIndex},
 };
 
 mod location;
+mod swung;
 
 pub(crate) use location::{Content, Entry, Exchanged, Location, NoteCounts, Room, Touched};
 pub use location::{OTHER_BYTES, Other};
+pub(crate) use swung::SwungNotes;
 
 type Chunk = [Note; NOTES_PER_CHUNK];
 type Chunks = Pool<Chunk, NOTE_CHUNKS>;
@@ -69,8 +71,25 @@ pub enum Edit {
     Clear(ClipId),
     /// Adds a note, or replaces the one with the same step and pitch.
     Note(ClipId, Note),
-    /// Gives all notes of a clip the same swing, also those after its last step.
-    Swing(ClipId, Swing),
+    /// Moves the notes of a clip so that they swing.
+    ///
+    /// The grid divides the clip from its start into pairs of intervals. The first one
+    /// of each pair becomes as long as `amount` says, and the second one shorter. Every
+    /// note between them moves along with its end, so the notes keep their order, and
+    /// one that was played by hand stays as far from the others as before in proportion.
+    /// A pair that the end of the clip cuts stays as it is.
+    ///
+    /// The clip does not remember its swing. Another one moves the notes from the places
+    /// that they have then, and only an undo leads back. A note that moves by more than
+    /// half a step gets another step.
+    Swing {
+        /// The clip, of which the notes after the last step move too.
+        clip: ClipId,
+        /// The distance between the times that move apart.
+        grid: SwingGrid,
+        /// How far they move.
+        amount: Swing,
+    },
     /// Removes the note with this step and pitch, if there is one.
     RemoveNote(ClipId, ClipStep, Pitch),
     /// Ends the note with this pitch that sounds on the step there, and begins a
@@ -113,6 +132,10 @@ pub enum EditError {
     LanePoolFull,
     /// The clip has no such lane.
     NoLane,
+    /// The grid of the swing does not consist of whole steps of the clip.
+    UnfitGrid,
+    /// Two notes with the same pitch would get the same step.
+    PlaceTaken,
     /// Another lane of the clip moves the parameter.
     AlreadyAutomated,
     /// No module of the track has the parameter. Only a caller that knows the sound
@@ -129,6 +152,8 @@ impl core::fmt::Display for EditError {
             Self::NotePoolFull => "no room for notes in the song",
             Self::LanePoolFull => "no room for automation in the song",
             Self::NoLane => "no such lane",
+            Self::UnfitGrid => "steps too long for this swing",
+            Self::PlaceTaken => "two equal notes on one step",
             Self::AlreadyAutomated => "parameter already has a lane",
             Self::NoParameter => "no such parameter",
         })
@@ -237,7 +262,10 @@ impl Song {
                 .is_some_and(|clip| replace(&mut clip.settings, settings)),
             Edit::Clear(clip) => self.clear(clip),
             Edit::Note(clip, note) => self.set_note(clip, note)?,
-            Edit::Swing(clip, swing) => self.set_swing(clip, swing),
+            Edit::Swing { clip, grid, amount } => {
+                let swung = self.swung(clip, grid, amount)?;
+                self.move_notes(clip, &swung)
+            }
             Edit::RemoveNote(clip, step, pitch) => self.remove_note(clip, step, pitch),
             Edit::Split(clip, step, pitch) => self.split_note(clip, step, pitch)?,
             Edit::Lane(clip, lane, settings) => self.set_lane(clip, lane, settings)?,
@@ -460,20 +488,6 @@ impl Song {
             clip.note_count += 1;
         }
         Ok(true)
-    }
-
-    fn set_swing(&mut self, id: ClipId, swing: Swing) -> bool {
-        let Some(clip) = clip_mut(&mut self.clips, id) else {
-            return false;
-        };
-        let mut has_changed = false;
-        for place in 0..usize::from(clip.note_count) {
-            if let Some(entry) = note_mut(&mut self.chunks, clip, place) {
-                let note = entry.with_swing(swing);
-                has_changed |= replace(entry, note);
-            }
-        }
-        has_changed
     }
 
     fn remove_note(&mut self, id: ClipId, step: ClipStep, pitch: Pitch) -> bool {

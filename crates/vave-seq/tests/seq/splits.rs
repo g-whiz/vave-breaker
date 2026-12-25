@@ -1,7 +1,7 @@
 use vave_seq::{
     Balance, CLIP_NOTES, Chance, ClipId, ClipSettings, ClipStep, Command, Condition, Degree, Edit,
     EditError, FineOffset, Level, Note, NoteLength, Pitch, RepeatLevel, Repeats, Song, StepCount,
-    StepLength, Swing,
+    StepLength,
 };
 
 use crate::{
@@ -62,22 +62,17 @@ fn sound(played: &Played, from: u32) -> (Vec<(u32, u32)>, Vec<u32>) {
 
 #[test]
 fn both_parts_sound_exactly_as_long_as_the_note_did() {
-    let swing = Swing::new(71).unwrap();
     let passes = 700;
     for start in [0, 3, 14] {
         for pulses in [2 * STEP, 5 * STEP + 100, BAR - 1] {
-            let whole = note(start, pulses, 60).with_swing(swing);
+            let whole = note(start, pulses, 60);
             let play = |at: Option<u8>| {
                 let mut stage = Stage::new();
                 stage.add_notes(0, 0, [whole]);
                 if let Some(at) = at {
                     split(&mut stage.song, at, whole).unwrap();
                 }
-                stage.add_notes(
-                    1,
-                    0,
-                    (0..16).map(|step| note(step, 1, step).with_swing(swing)),
-                );
+                stage.add_notes(1, 0, (0..16).map(|step| note(step, 1, step)));
                 stage.play(2);
                 stage.blocks(3 * passes)
             };
@@ -112,8 +107,7 @@ fn both_parts_keep_every_value() {
     .with_engine_value(Balance::new(21).unwrap())
     .with_chance(Chance::new(42).unwrap())
     .with_condition(Condition::Fill)
-    .with_repeats(Repeats::new(3, RepeatLevel::Falls).unwrap())
-    .with_swing(Swing::new(63).unwrap());
+    .with_repeats(Repeats::new(3, RepeatLevel::Falls).unwrap());
     let mut song = song([whole]);
     split(&mut song, 5, whole).unwrap();
     let mut first = whole.to_bytes();

@@ -6,7 +6,7 @@ use vave_seq::{
     Condition, Degree, Edit, Event, Frames, Key, LaneSettings, Launch, LaunchQuantization, Level,
     LiveNote, MELODIC_EFFECTS, MidiChannel, Mode, Note, NoteLength, NoteNumber, NoteSource,
     PassCycle, PhantomStep, Pitch, RepeatLevel, Repeats, STEPS_PER_PAGE, SceneIndex, Song, Status,
-    StepCount, StepLength, Swing, Tempo, TickIndex, TrackIndex, Tuning, UserTuningIndex,
+    StepCount, StepLength, Tempo, TickIndex, TrackIndex, Tuning, UserTuningIndex,
 };
 
 use super::{
@@ -254,8 +254,7 @@ fn random_note(random: &mut Random) -> Option<Note> {
             .with_chance(chance)
             .with_condition(condition(random))
             .with_micro_timing(item(random, [0, timing]))
-            .with_repeats(repeats(random)?)
-            .with_swing(Swing::new(50 + random.below(26)).ok()?),
+            .with_repeats(repeats(random)?),
     )
 }
 
@@ -593,8 +592,6 @@ fn fill_dense_clip(state: &mut State, clip: ClipId, dense: Dense) {
     let step_length = StepLength::ThirtySecondTriplet;
     let settings = ClipSettings::new(steps, step_length);
     fill_lanes(state, clip, settings, &EVERY_STEP);
-    let shares = if is_chord { [50, 50] } else { [75, 51] };
-    let swings = shares.map(|share| Swing::new(share).unwrap_or(Swing::STRAIGHT));
     for step in ClipStep::all().take(steps.number().into()) {
         let odd = step.number() % 2;
         for note in 0..8_u8 {
@@ -611,8 +608,7 @@ fn fill_dense_clip(state: &mut State, clip: ClipId, dense: Dense) {
                 let note = Note::new(step, length, pitch)
                     .with_chance(chance)
                     .with_micro_timing(timing)
-                    .with_repeats(repeats)
-                    .with_swing(swings[usize::from(odd)]);
+                    .with_repeats(repeats);
                 let _is_accepted = state.song.apply(&Edit::Note(clip, note)).is_ok();
             }
         }

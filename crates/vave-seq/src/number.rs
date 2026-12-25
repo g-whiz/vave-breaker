@@ -170,6 +170,7 @@ pub struct StepCount(u8);
 
 impl StepCount {
     pub(crate) const BAR_OF_SIXTEENTHS: Self = Self(16);
+    pub(crate) const MAX: Self = Self(ClipStep::BITS + 1);
 
     /// Creates a number of steps.
     ///

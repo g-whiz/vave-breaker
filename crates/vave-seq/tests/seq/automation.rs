@@ -5,7 +5,7 @@ use vave_mod::{
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, ClipId, ClipSettings, ClipStep, Clock, Command, Degree, Edit, Event,
     Key, LaneSettings, Launch, LaunchQuantization, Mode, Note, NoteLength, NoteSource, PhantomStep,
-    Pitch, SceneIndex, SongTime, StepCount, StepLength, Swing, TICKS, Tempo, TickIndex,
+    Pitch, SceneIndex, SongTime, StepCount, StepLength, Swing, SwingGrid, TICKS, Tempo, TickIndex,
 };
 
 use crate::{
@@ -290,8 +290,12 @@ fn follow(seed: u32) {
                 stage.sequencer.command(Command::Tempo(tempo));
             }
             1 | 2 => {
-                let swing = Swing::new(50 + random.byte_below(26)).unwrap();
-                stage.edit(Edit::Swing(ClipId::new(track(0), clip(0)), swing));
+                let amount = Swing::new(50 + random.byte_below(26)).unwrap();
+                stage.edit(Edit::Swing {
+                    clip: ClipId::new(track(0), clip(0)),
+                    grid: SwingGrid::Quarter,
+                    amount,
+                });
             }
             3 => stage.launch(0, random.byte_below(2)),
             4 | 5 => {

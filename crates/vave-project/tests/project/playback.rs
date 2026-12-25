@@ -12,7 +12,7 @@ use vave_project::{CATALOGUE, Project, Settings, SharedModule, StoredCopy};
 use vave_seq::{
     Balance, BlockOutput, ClipIndex, ClipSettings, Command, Edit, Event, Key, LaneSettings, Launch,
     Level, MELODIC_EFFECTS, Mode, Note, NoteLength, NoteNumber, PhantomStep, Pitch, SceneIndex,
-    Sequencer, StepCount, StepLength, Swing, Tempo, TickIndex, TrackIndex,
+    Sequencer, StepCount, StepLength, Tempo, TickIndex, TrackIndex,
 };
 
 use crate::{
@@ -287,14 +287,14 @@ fn parameter(project: &Project, on: u8, place: Place, number: u8) -> ParameterIn
 
 /// Fills the first clip of a track.
 ///
-/// The notes of the sampler have no swing, because its filter becomes a high-pass at the
+/// The notes of the sampler are never late, because its filter becomes a high-pass at the
 /// second step and lets only the start of a sound through that begins there.
 fn fill_clip(project: &mut Project, on: u8) {
-    let swing = Swing::new(if on == 0 { 50 } else { 58 }).unwrap();
     let id = clip(on, 0);
     let settings = ClipSettings::new(StepCount::new(16).unwrap(), StepLength::ThirtySecond);
     edit(project, Edit::Settings(id, settings));
     for number in 0..16 {
+        let timing = if on == 0 || number % 2 == 0 { 0 } else { 40 };
         for (key, pan) in [(0, -40), (7, 0), (4, 40)] {
             let pitch = if on == 0 {
                 number
@@ -305,7 +305,7 @@ fn fill_clip(project: &mut Project, on: u8) {
             let note = Note::new(step(number), NoteLength::new(400).unwrap(), pitch)
                 .with_level(Level::new(100 + key).unwrap())
                 .with_pan(Balance::new(pan).unwrap())
-                .with_swing(swing);
+                .with_micro_timing(timing);
             edit(project, Edit::Note(id, note));
             if on == 0 {
                 break;

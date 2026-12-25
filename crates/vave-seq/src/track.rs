@@ -324,7 +324,7 @@ impl Track {
         let mode = context.shared.mode_at(self.reader.step_time());
         let effects = effects.effects(context.patch, mode);
         let seed = context.shared.song.seed();
-        while let Some((note, time)) = self.reader.take(pulse.time) {
+        while let Some((note, length)) = self.reader.take(pulse.time) {
             if !step.plays(note, id, seed, context.shared.fill) {
                 continue;
             }
@@ -338,10 +338,10 @@ impl Track {
                 .with_pan(note.pan())
                 .with_engine_value(note.engine_value());
             if note.repeats().count() > 1 {
-                let repeating = Repeating::new(start, note.repeats(), (pulse.count, time));
+                let repeating = Repeating::new(start, note.repeats(), (pulse.count, length));
                 self.notes.start_repeating(start, repeating, output);
             } else {
-                let until = Until::Pulse(pulse.count.wrapping_add(time.duration()));
+                let until = Until::Pulse(pulse.count.wrapping_add(length.into()));
                 let _id = self.notes.start(until, start, output);
             }
         }

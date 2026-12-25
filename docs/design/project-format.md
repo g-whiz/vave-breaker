@@ -273,7 +273,7 @@ Each record starts with its number, and the numbers in a section are strictly as
 - A clip that is missing has 16 steps of a sixteenth note and is empty, as after `Edit::Clear`.
 - A tuning in equal temperament and a scene that changes nothing are empty items.
 - In the step bits of a lane, bit s modulo 8 of byte s / 8 stands for step s. Notes and values after the last step of a clip are stored too, because the `Song` keeps them.
-- Two bytes of a note hold two values each. In the first byte, bits 0 to 5 are the step, and bits 6 and 7 say how the level of the repeats goes on: 0 stays, 1 falls, 2 rises. In the last byte, bits 0 to 2 are the number of repeats less 1, and bits 3 to 7 the swing less 50%, from 0 to 25. This is how each note has a swing (OD-120) without a 13th byte.
+- The first byte of a note holds two values. Bits 0 to 5 are the step, and bits 6 and 7 say how the level of the repeats goes on: 0 stays, 1 falls, 2 rises. The last byte is the number of repeats less 1, from 0 to 7, so its bits 3 to 7 are 0. No swing is stored (OD-120).
 - The pitch byte holds a note or a scale degree, and the next byte of the note the fine offset, as PROP-13 asks.
 - The count n of a module is its highest parameter number plus 1. The value at place i belongs to parameter number i. A number that the module does not have holds `0xFFFF`, which no value uses.
 - The order of the notes in a clip has no meaning in `Song`, so sorting them loses nothing.
@@ -674,13 +674,13 @@ The firmware holds a second `Project` in RAM. It loads the next project there be
 | Memory | Bytes |
 | --- | --- |
 | Room for the open project, 48 KiB | 49,152 |
-| Song, patches, and state of `vave-seq`, with 4,156 bytes for the history of the undo | 30,556 |
+| Song, patches, and state of `vave-seq`, with 4,156 bytes for the history of the undo | 32,892 |
 | Name, settings, chops, and shared modules of the open project | 1,028 |
 | Scratch `Patch` of a check | 944 |
 | Second `Project` | 15,060 |
-| Left for the state of the screen | 1,564 |
+| Missing, without the state of the screen | 772 |
 
-The sizes are calculated for the device. The history belongs to the open project and is emptied by a switch. A second history of 4,156 bytes would not fit.
+The sizes are calculated for the device. The second `Project` therefore needs more than this room. The reserve of 24 KiB (Section 7.1 of `docs/design/architecture.md`) could give it the missing bytes and those for the state of the screen (proposal). The history belongs to the open project and is emptied by a switch, so it needs no second one.
 
 1. **Load in steps.** One call of `Store::load` takes an estimated 5 ms of a whole core for the usual project and 19 ms for the largest one (Section 9), and a block lasts 2.9 ms. The main loop therefore reads a few records at a time in the time that the engine leaves. The reader can go on in another call, as the check of a save does, but `Store::load` has no such form yet. The second `Project` is not playing, so one pass that empties it after a fault can replace the check and the transfer.
 2. **Switch.** At the launch time, the sequencer takes the song and the settings of the second project, and the engine takes its patches. It takes at most one patch per block, so the 4 tracks need 4 blocks, or 11.6 ms. All voices of the old project end, while the tails of the delay and the reverb go on. The first notes of a track can be late by up to 4 blocks, and by one more fade length if its instrument is of another kind (Section 9 of `docs/design/engine.md`).
@@ -986,7 +986,7 @@ Technical questions:
 
 Later question for the owner:
 
-11. Shall projects be switched without a gap during playback, as Section 7.9 proposes? It takes almost all the memory that is left for the open project, and an old project with changes blocks the next switch until playback stops. The alternative is a short pause for each load.
+11. Shall projects be switched without a gap during playback, as Section 7.9 proposes? It needs about 0.8 KiB more than the room for the open project, and more for the state of the screen, which the reserve would have to give. Also, an old project with changes blocks the next switch until playback stops. The alternative is a short pause for each load.
 
 ## 13. Security Considerations
 

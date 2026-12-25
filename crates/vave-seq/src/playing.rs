@@ -11,8 +11,8 @@ const COUNT: u32 = 2;
 
 /// A clip that plays, and its next step.
 ///
-/// The steps play one after the other, each once. The swing and the micro-timing of
-/// a note move neither the steps nor the lanes.
+/// The steps play one after the other, each once. The micro-timing of a note
+/// moves neither the steps nor the lanes.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Playing {
     pub(crate) clip: ClipIndex,

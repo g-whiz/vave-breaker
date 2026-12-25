@@ -4,7 +4,7 @@ use vave_mod::{Interpolation, LaneIndex, ParameterIndex};
 use vave_seq::{
     BuiltInTuning, ClipId, ClipIndex, ClipSettings, ClipStep, Clock, Edit, History, Key,
     LaneSettings, Note, Other, PhantomStep, Pitch, Song, SongTime, StepCount, StepLength, Swing,
-    Tempo, TickIndex, TrackIndex, Tuning,
+    SwingGrid, Tempo, TickIndex, TrackIndex, Tuning,
 };
 
 use crate::{Digest, bits, random::Random};
@@ -54,7 +54,11 @@ fn edit(random: &mut Random) -> Option<Edit> {
     let step = ClipStep::new(random.below(64)).ok()?;
     Some(match random.below(128) {
         0 => Edit::Clear(clip),
-        1 | 2 => Edit::Swing(clip, Swing::new(50 + random.below(26)).ok()?),
+        1 | 2 => {
+            let amount = Swing::new(50 + random.below(26)).ok()?;
+            let grid = item(random, [SwingGrid::Eighth, SwingGrid::Sixteenth]);
+            Edit::Swing { clip, grid, amount }
+        }
         3..8 => {
             let steps = StepCount::new(random.below(65)).ok()?;
             let step_length = item(random, STEP_LENGTHS);

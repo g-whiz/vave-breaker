@@ -9,7 +9,7 @@ use vave_seq::{
     Balance, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, Condition, Degree, Edit,
     FineOffset, Key, LaneSettings, Launch, LaunchQuantization, Level, MELODIC_EFFECTS, Mode, Note,
     NoteLength, NoteNumber, PassCycle, PhantomStep, Pitch, RepeatLevel, Repeats, SceneIndex,
-    StepCount, StepLength, Swing, Tempo, TrackIndex, Tuning, TuningOffset, UserTuningIndex,
+    StepCount, StepLength, Tempo, TrackIndex, Tuning, TuningOffset, UserTuningIndex,
 };
 
 use crate::{
@@ -632,7 +632,6 @@ fn random_note(random: &mut Random) -> Note {
         .with_engine_value(balance(random))
         .with_chance(Chance::new(1 + random.byte_below(100)).unwrap())
         .with_condition(random.item(&conditions))
-        .with_swing(Swing::new(50 + random.byte_below(26)).unwrap())
         .with_repeats(random_repeats(random))
 }
 

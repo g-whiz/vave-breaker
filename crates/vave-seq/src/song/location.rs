@@ -2,10 +2,10 @@
 
 use vave_mod::{LANES, LaneIndex};
 
-use super::{LaneView, Song, clip_mut, release_page};
+use super::{LaneView, Song, SwungNotes, clip_mut, release_page};
 use crate::{
     CLIP_NOTES, CLIPS, ClipId, ClipSettings, ClipStep, Edit, Key, LaneSettings, Launch, Mode,
-    NOTES_PER_CHUNK, Note, PAGES_PER_LANE, Pitch, SceneIndex, Swing, TRACKS, TrackIndex,
+    NOTES_PER_CHUNK, Note, PAGES_PER_LANE, Pitch, SceneIndex, Swing, SwingGrid, TRACKS, TrackIndex,
     TuningOffset, UserTuningIndex,
     clip::{Clip, Lane, PARTS_PER_PAGE, Page, PagePart},
 };
@@ -168,18 +168,20 @@ pub(crate) enum Touched {
     /// At most two places.
     Few([Option<Location>; 2]),
     /// Some of the cells of a clip. No limit of the song refuses the edit.
-    Cells(ClipId, Content),
+    Cells(ClipId, Content<'static>),
+    /// The notes of a clip that a swing moves.
+    Swung(ClipId, SwingGrid, Swing),
     /// The whole song.
     Everything,
 }
 
 /// The part of a clip that an edit can change.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Content {
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Content<'a> {
     /// All that the clip has.
     All,
-    /// The notes with another swing than this one.
-    Unlike(Swing),
+    /// The notes that get another place or length.
+    Moved(&'a SwungNotes),
     /// A lane with its values.
     Lane(LaneIndex),
 }
@@ -238,7 +240,7 @@ impl Song {
             Edit::Reset => Touched::Everything,
             Edit::Clear(clip) => Touched::Cells(clip, Content::All),
             Edit::Lane(clip, lane, None) => Touched::Cells(clip, Content::Lane(lane)),
-            Edit::Swing(clip, swing) => Touched::Cells(clip, Content::Unlike(swing)),
+            Edit::Swing { clip, grid, amount } => Touched::Swung(clip, grid, amount),
             Edit::Settings(clip, _) => one(cell(clip, Some(Cell::SETTINGS))),
             Edit::Lane(clip, lane, Some(_)) => one(cell(clip, Cell::lane_settings(lane))),
             Edit::Value(clip, lane, step, _) => one(cell(clip, Cell::value(lane, step))),
@@ -312,26 +314,26 @@ impl Song {
     pub(crate) fn visit_content(
         &self,
         id: ClipId,
-        content: Content,
+        content: Content<'_>,
         mut visit: impl FnMut(Cell, Entry),
     ) {
         let view = self.clip(id);
         for (place, note) in view.notes().enumerate() {
             let is_visited = match content {
                 Content::All => true,
-                Content::Unlike(swing) => note.swing() != swing,
+                Content::Moved(swung) => swung.moved(place, note) != note,
                 Content::Lane(_) => false,
             };
             if is_visited && let Some(cell) = Cell::note(place) {
                 visit(cell, Entry::Note(id, cell, note));
             }
         }
-        if content == Content::All && view.settings() != Clip::EMPTY.settings {
+        if matches!(content, Content::All) && view.settings() != Clip::EMPTY.settings {
             visit(Cell::SETTINGS, Entry::Settings(id, view.settings()));
         }
         let is_visited = |index: &LaneIndex| match content {
             Content::All => true,
-            Content::Unlike(_) => false,
+            Content::Moved(_) => false,
             Content::Lane(lane) => lane == *index,
         };
         for index in LaneIndex::all().filter(is_visited) {

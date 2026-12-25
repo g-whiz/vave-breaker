@@ -180,6 +180,14 @@ impl History {
                 }
                 is_fitting
             }
+            Touched::Swung(clip, grid, amount) => {
+                let swung = song.swung(clip, grid, amount)?;
+                let is_fitting = self.keep_content(song, clip, Content::Moved(&swung));
+                if is_fitting {
+                    song.move_all(clip, &swung);
+                }
+                is_fitting
+            }
             Touched::Everything => {
                 song.apply(edit)?;
                 self.clear();
@@ -359,7 +367,7 @@ impl History {
 
     /// Adds the part of a clip that an edit can change.
     /// If the step has no room for it, adds nothing and returns `false`.
-    fn keep_content(&mut self, song: &Song, clip: ClipId, content: Content) -> bool {
+    fn keep_content(&mut self, song: &Song, clip: ClipId, content: Content<'_>) -> bool {
         let kept = self.kept_cells(clip);
         if self.open > 0 {
             let mut missing = 0;

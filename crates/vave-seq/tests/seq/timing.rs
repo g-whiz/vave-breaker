@@ -5,7 +5,7 @@ use vave_seq::{
     BLOCK_FRAMES, Balance, Chance, ClipId, ClipSettings, ClipStep, Command, Condition, Degree,
     Edit, FineOffset, Key, LaneSettings, LaunchQuantization, Level, Mode, Note, NoteLength,
     NoteNumber, NoteSource, PassCycle, PhantomStep, Pitch, PreviousNote, RepeatLevel, Repeats,
-    SceneIndex, StepCount, StepLength, Swing, Tempo,
+    SceneIndex, StepCount, StepLength, Swing, SwingGrid, Tempo,
 };
 
 use crate::{
@@ -50,31 +50,10 @@ impl Rhythm {
         i64::from(self.steps) * i64::from(self.step_length.pulses())
     }
 
-    /// Returns the pulses by which something at the pulse `time` of a clip, or of the
-    /// pass after it, comes later with the swing of a note.
-    fn delay(self, note: Note, time: i64) -> i64 {
+    /// Returns the pulses from the step of a note to its start.
+    fn shift(self, note: Note) -> i64 {
         let step = i64::from(self.step_length.pulses());
-        let time = time % self.pulses();
-        if time >= i64::from(self.steps / 2 * 2) * step {
-            return 0;
-        }
-        let place = time % (2 * step);
-        let distance = if place < step {
-            place
-        } else {
-            2 * step - place
-        };
-        let share = i64::from(note.swing().share());
-        (2 * distance * (share - 50) + 50) / 100
-    }
-
-    /// Returns the pulses from the step of a note to its start, first as its swing and
-    /// its micro-timing say, and then with the limit of less than half a step.
-    fn shifts(self, note: Note) -> (i64, i64) {
-        let step = i64::from(self.step_length.pulses());
-        let start = i64::from(note.step().number()) * step;
-        let own = (i64::from(note.micro_timing()) * step).div_euclid(256) + self.delay(note, start);
-        (own, own.min(step / 2 - 1))
+        (i64::from(note.micro_timing()) * step).div_euclid(256)
     }
 }
 
@@ -157,13 +136,7 @@ fn sounds(run: &Run<'_>, until: i64) -> Vec<Vec<Sound>> {
             let step = run.origin
                 + pass * rhythm.pulses()
                 + i64::from(note.step().number()) * i64::from(rhythm.step_length.pulses());
-            let offset = step - run.origin - pass * rhythm.pulses();
-            let (own, limited) = rhythm.shifts(*note);
-            let swung = |passed: i64| {
-                let moved = rhythm.delay(*note, offset + passed) - rhythm.delay(*note, offset);
-                own + passed + moved - limited
-            };
-            let mut start = (step + limited).max(run.origin);
+            let mut start = (step + rhythm.shift(*note)).max(run.origin);
             if let Some((given, taken_back)) = run.wait
                 && start >= given
                 && start < taken_back
@@ -176,7 +149,7 @@ fn sounds(run: &Run<'_>, until: i64) -> Vec<Vec<Sound>> {
             }
             let length = i64::from(note.length().number()).min(rhythm.pulses());
             let count = i64::from(note.repeats().count());
-            let end = start + swung(length).max(1);
+            let end = start + length;
             let first_count = hash(2, &[word, u32::try_from(pass).unwrap()]);
             let mut repeats: Vec<Sound> = Vec::new();
             for index in 0..count {
@@ -187,7 +160,7 @@ fn sounds(run: &Run<'_>, until: i64) -> Vec<Vec<Sound>> {
                 };
                 let start = match index {
                     0 => start,
-                    _ => start + swung(index * length / count),
+                    _ => start + index * length / count,
                 };
                 let is_apart = repeats.last().is_none_or(|last| last.start < start);
                 if !is_apart || (index > 0 && start >= end) {
@@ -245,7 +218,7 @@ fn mix(runs: &[Run<'_>], until: i64) -> Vec<Sound> {
 }
 
 /// Returns the first frame at or after a pulse at `tempo`.
-fn frame(pulse: i64, tempo: Tempo) -> i64 {
+pub(crate) fn frame(pulse: i64, tempo: Tempo) -> i64 {
     let units = pulse * 4_687_500;
     let per_frame = 17 * i64::from(tempo.hundredths());
     (units + per_frame - 1) / per_frame
@@ -302,11 +275,6 @@ fn assert_plays(played: &Played, runs: &[Run<'_>], blocks: u32, tempo: Tempo, na
     assert_eq!(heard.len(), expected.len(), "{name}");
 }
 
-fn random_swing(random: &mut Random) -> Swing {
-    let share = 50 + random.byte_below(26);
-    Swing::new(random.item(&[50, 75, share])).unwrap()
-}
-
 fn random_notes(random: &mut Random, steps: u8, lowest: u8) -> Vec<Note> {
     let mut notes: Vec<Note> = Vec::new();
     for _ in 0..=random.below(14) {
@@ -340,8 +308,7 @@ fn random_notes(random: &mut Random, steps: u8, lowest: u8) -> Vec<Note> {
         .with_chance(Chance::new(random.item(&[100, 60])).unwrap())
         .with_condition(random.item(&conditions))
         .with_micro_timing(random.item(&timings))
-        .with_repeats(random.item(&[Repeats::ONCE, repeats]))
-        .with_swing(random_swing(random));
+        .with_repeats(random.item(&[Repeats::ONCE, repeats]));
         let is_taken = |other: &Note| (other.step(), other.pitch()) == (note.step(), note.pitch());
         if !notes.iter().any(is_taken) {
             notes.push(note);
@@ -468,7 +435,7 @@ fn notes_between(run: &Run<'_>, (from, until): (i64, i64)) -> Vec<(i64, u8)> {
     for step in 0..60 {
         let place = step % i64::from(run.rhythm.steps);
         for note in run.notes {
-            let (_, shift) = run.rhythm.shifts(*note);
+            let shift = run.rhythm.shift(*note);
             let pulse = (run.origin + step * step_length + shift).max(run.origin);
             let is_heard = (from..until).contains(&pulse);
             if i64::from(note.step().number()) == place && is_heard {
@@ -490,9 +457,7 @@ fn change_grid(seed: u32) {
     let notes: Vec<Note> = (0..old.steps)
         .map(|step| {
             let timing = random.word().to_le_bytes()[0].cast_signed();
-            note(step, 1, 40 + step)
-                .with_micro_timing(random.item(&[0, i8::MIN, timing]))
-                .with_swing(random_swing(&mut random))
+            note(step, 1, 40 + step).with_micro_timing(random.item(&[0, i8::MIN, timing]))
         })
         .collect();
     let id = ClipId::new(track(0), clip(0));
@@ -699,17 +664,6 @@ fn a_stop_ends_the_repeats() {
     let now = stage.frame;
     let [played, ..] = stage.blocks(150);
     assert_eq!((played.notes(), played.end_frames()), (vec![], vec![now]));
-}
-
-#[test]
-fn repeats_that_the_swing_moves_onto_one_pulse_play_once() {
-    let swing = Swing::new(74).unwrap();
-    let mut stage = four_steps([note(1, 3, 60).with_repeats(repeated(3)).with_swing(swing)]);
-    stage.play(1);
-    let [played, ..] = stage.blocks(blocks_until(900));
-    let expected = [355, 356].map(|pulse| (frame_of(pulse), 60));
-    assert_eq!(played.notes(), expected);
-    assert_eq!(played.end_frames().last(), Some(&frame_of(357)));
 }
 
 #[test]
@@ -929,6 +883,15 @@ fn a_repeat_steals_no_note_and_counts_as_the_latest_one() {
     assert!(played.numbers().contains(&60), "the repeats go on");
 }
 
+/// Returns the edit that swings the sixteenths of the first clip.
+fn swing(share: u8) -> Edit {
+    Edit::Swing {
+        clip: ClipId::new(track(0), clip(0)),
+        grid: SwingGrid::Sixteenth,
+        amount: Swing::new(share).unwrap(),
+    }
+}
+
 #[test]
 fn a_new_swing_leaves_repeats_that_have_begun_alone() {
     let mut stage = four_steps([note(0, 960, 60)
@@ -936,8 +899,7 @@ fn a_new_swing_leaves_repeats_that_have_begun_alone() {
         .with_condition(Condition::FirstPass)]);
     stage.play(1);
     stage.block();
-    let swing = Swing::new(75).unwrap();
-    stage.edit(Edit::Swing(ClipId::new(track(0), clip(0)), swing));
+    stage.edit(swing(75));
     stage.add_notes(0, 0, [note(0, 1, 60)]);
     let [played, ..] = stage.blocks(blocks_until(900));
     let expected = [240, 480, 720].map(|pulse| (frame_of(pulse), 60));
@@ -950,11 +912,13 @@ fn a_new_swing_moves_the_notes_that_have_not_played() {
     let mut stage = four_steps(notes);
     stage.play(1);
     let [before, ..] = stage.blocks(blocks_until(650));
-    let swing = Swing::new(75).unwrap();
-    stage.edit(Edit::Swing(ClipId::new(track(0), clip(0)), swing));
+    stage.edit(swing(75));
     let [after, ..] = stage.blocks(blocks_until(1_400) - blocks_until(650));
     assert_eq!(before.notes(), [(frame_of(240), 61)]);
-    let expected = [(frame_of(720 + 119), 63), (frame_of(960 + 240 + 119), 61)];
+    let expected = [
+        (frame_of(720 + 120 + 30), 63),
+        (frame_of(960 + 240 + 119), 61),
+    ];
     assert_eq!(after.notes(), expected);
 }
 
