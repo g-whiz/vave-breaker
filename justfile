@@ -464,7 +464,7 @@ unit-build:
 interface-screens DIRECTORY:
     @cargo run --quiet --locked --package vave-ui --example screens -- "$1"
 
-# Play the demonstration song on the host into DIRECTORY, as a WAV file and a table of what enters when
+# Play the demonstration song on the host into DIRECTORY, as song.wav, as track-1.wav to track-4.wav with one track each, and as song.md, a table of what enters when
 [group('host')]
 music DIRECTORY:
     @cargo run --quiet --locked --release --package vave-project --example music -- "$1"

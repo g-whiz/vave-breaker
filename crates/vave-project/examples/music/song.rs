@@ -1,8 +1,9 @@
 use core::fmt::Write as _;
 
+use vave_dsp::decibels_to_gain;
 use vave_engine::{CHANNEL, DISTORTION, FILTER, KIT, MIXER, SYNTHESIZER};
 use vave_mod::{
-    InsertIndex, Interpolation, LaneIndex, ModulatorKind, Norm, Place, Scope, SlotIndex, Source,
+    InsertIndex, Interpolation, LaneIndex, ModulatorKind, Place, Scope, SlotIndex, Source,
 };
 use vave_project::{Project, ProjectName, SharedModule};
 use vave_seq::{
@@ -11,7 +12,7 @@ use vave_seq::{
     SceneIndex, StepCount, StepLength, Swing, SwingGrid, Tempo, TrackIndex,
 };
 
-use crate::sound::{self, Result, Sound, gain};
+use crate::sound::{self, Result, Sound};
 
 const DRUMS: u8 = 0;
 const BASS: u8 = 1;
@@ -172,38 +173,62 @@ fn insert(number: u8) -> Result<Place> {
 fn make_drums(project: &mut Project) -> Result<()> {
     let mut sound = Sound::new(project, TrackIndex::new(DRUMS)?);
     sound.module(Place::Instrument, &KIT, &[])?;
-    sound.hit(KICK, "808 kick", &[("Decay", 0.7), ("Level", gain(-3.0))])?;
-    sound.hit(SNARE, "909 snare", &[("Level", gain(-2.0))])?;
+    sound.hit(
+        KICK,
+        "808 kick",
+        &[("Decay", 0.7), ("Level", decibels_to_gain(-3.0))],
+    )?;
+    sound.hit(SNARE, "909 snare", &[("Level", decibels_to_gain(-2.0))])?;
     sound.hit(
         CLOSED_HAT,
         "808 hat cl",
-        &[("Level", gain(-9.0)), ("Pan", 0.2), ("Choke", 1.0)],
+        &[
+            ("Level", decibels_to_gain(-9.0)),
+            ("Pan", 0.2),
+            ("Choke", 1.0),
+        ],
     )?;
     sound.hit(
         OPEN_HAT,
         "808 hat op",
         &[
-            ("Level", gain(-11.0)),
+            ("Level", decibels_to_gain(-11.0)),
             ("Pan", 0.2),
             ("Choke", 1.0),
             ("Decay", 0.9),
         ],
     )?;
-    sound.hit(CLAP, "808 clap", &[("Level", gain(-8.0)), ("Pan", -0.1)])?;
-    sound.hit(TOM, "909 tom", &[("Level", gain(-4.0)), ("Pan", -0.3)])?;
-    sound.hit(RIM, "808 rim", &[("Level", gain(-2.0)), ("Pan", -0.4)])?;
+    sound.hit(
+        CLAP,
+        "808 clap",
+        &[("Level", decibels_to_gain(-8.0)), ("Pan", -0.1)],
+    )?;
+    sound.hit(
+        TOM,
+        "909 tom",
+        &[("Level", decibels_to_gain(-4.0)), ("Pan", -0.3)],
+    )?;
+    sound.hit(
+        RIM,
+        "808 rim",
+        &[("Level", decibels_to_gain(-2.0)), ("Pan", -0.4)],
+    )?;
     sound.hit(
         CYMBAL,
         "808 cymbal",
-        &[("Level", gain(-9.0)), ("Pan", 0.3), ("Tail decay", 3.0)],
+        &[
+            ("Level", decibels_to_gain(-9.0)),
+            ("Pan", 0.3),
+            ("Tail decay", 3.0),
+        ],
     )?;
     sound.module(
         Place::Channel,
         &CHANNEL,
         &[
-            ("Level", gain(-1.0)),
-            ("Delay send", gain(-30.0)),
-            ("Reverb send", gain(-18.0)),
+            ("Level", decibels_to_gain(-1.0)),
+            ("Delay send", decibels_to_gain(-30.0)),
+            ("Reverb send", decibels_to_gain(-18.0)),
         ],
     )
 }
@@ -228,7 +253,7 @@ fn make_bass(project: &mut Project) -> Result<()> {
             ("Voices", 0.0),
             ("Glide time", 0.07),
             ("Glide when", 1.0),
-            ("Level", gain(-8.0)),
+            ("Level", decibels_to_gain(-8.0)),
         ],
     )?;
     let envelope = SlotIndex::new(0)?;
@@ -244,10 +269,14 @@ fn make_bass(project: &mut Project) -> Result<()> {
     sound.module(
         insert(0)?,
         &DISTORTION,
-        &[("Drive", 12.0), ("Level", gain(-4.0))],
+        &[("Drive", 12.0), ("Level", decibels_to_gain(-4.0))],
     )?;
     sound.module(insert(1)?, &FILTER, &[("Cutoff", 5000.0)])?;
-    sound.module(Place::Channel, &CHANNEL, &[("Level", gain(-5.0))])
+    sound.module(
+        Place::Channel,
+        &CHANNEL,
+        &[("Level", decibels_to_gain(-5.0))],
+    )
 }
 
 fn make_pads(project: &mut Project) -> Result<()> {
@@ -264,7 +293,7 @@ fn make_pads(project: &mut Project) -> Result<()> {
             ("Decay", 2.0),
             ("Sustain", 0.8),
             ("Release", 0.9),
-            ("Level", gain(-9.0)),
+            ("Level", decibels_to_gain(-9.0)),
         ],
     )?;
     let [drift, sweep] = [SlotIndex::new(0)?, SlotIndex::new(1)?];
@@ -296,7 +325,10 @@ fn make_pads(project: &mut Project) -> Result<()> {
     sound.module(
         Place::Channel,
         &CHANNEL,
-        &[("Level", gain(-4.0)), ("Reverb send", gain(-9.0))],
+        &[
+            ("Level", decibels_to_gain(-4.0)),
+            ("Reverb send", decibels_to_gain(-9.0)),
+        ],
     )
 }
 
@@ -316,7 +348,7 @@ fn make_plucks(project: &mut Project) -> Result<()> {
             ("Decay", 0.45),
             ("Sustain", 0.0),
             ("Release", 0.25),
-            ("Level", gain(-6.0)),
+            ("Level", decibels_to_gain(-6.0)),
         ],
     )?;
     let [envelope, random, pan] = [0, 1, 2].map(SlotIndex::new);
@@ -348,9 +380,9 @@ fn make_plucks(project: &mut Project) -> Result<()> {
         Place::Channel,
         &CHANNEL,
         &[
-            ("Level", gain(0.0)),
-            ("Delay send", gain(-9.0)),
-            ("Reverb send", gain(-15.0)),
+            ("Level", decibels_to_gain(0.0)),
+            ("Delay send", decibels_to_gain(-9.0)),
+            ("Reverb send", decibels_to_gain(-15.0)),
         ],
     )?;
     sound.connect(Source::Slot(pan), (Place::Channel, "Pan"), 0.22)
@@ -358,15 +390,16 @@ fn make_plucks(project: &mut Project) -> Result<()> {
 
 fn make_mixer(project: &mut Project) -> Result<()> {
     let mut mixer = SharedModule::new(&MIXER)?;
-    for (number, name, target) in [
-        (0, "Delay note", 8.0),
-        (2, "Feedback", 0.45),
-        (3, "Delay level", gain(-4.0)),
-        (4, "Decay", 2.6),
-        (5, "Reverb level", gain(0.0)),
-        (6, "Master level", gain(MASTER_LEVEL)),
+    for (name, target) in [
+        ("Delay note", 8.0),
+        ("Feedback", 0.45),
+        ("Delay level", decibels_to_gain(-4.0)),
+        ("Decay", 2.6),
+        ("Reverb level", decibels_to_gain(0.0)),
+        ("Master level", decibels_to_gain(MASTER_LEVEL)),
     ] {
-        mixer.set(number, sound::value(&MIXER, name, target)?)?;
+        let (number, value) = sound::value(&MIXER, name, target)?;
+        mixer.set(number, value)?;
     }
     project.shared_mut()[0] = mixer;
     Ok(())
@@ -417,7 +450,7 @@ impl<'a> Clip<'a> {
         self.project
             .edit_song(&Edit::Lane(self.id, index, Some(settings)))?;
         for (step, target) in values {
-            let value: Norm = sound::value(&FILTER, name, *target)?;
+            let (_, value) = sound::value(&FILTER, name, *target)?;
             let step = ClipStep::new(*step)?;
             self.project
                 .edit_song(&Edit::Value(self.id, index, step, Some(value)))?;
@@ -619,4 +652,46 @@ fn write_plucks(project: &mut Project) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_scene_and_launch_of_the_song_finds_notes() -> Result<()> {
+        let project = project()?;
+        for (track, number) in TrackIndex::all().zip(0..) {
+            let mut clips: Vec<_> = SCENES.iter().filter_map(|scene| scene[number]).collect();
+            if track.number() != PLUCKS {
+                clips.push(3);
+            }
+            for clip in clips {
+                let id = ClipId::new(track, ClipIndex::new(clip)?);
+                let clip = project.song().clip(id);
+                assert!(clip.notes().next().is_some(), "{id:?}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_script_starts_and_stops_the_song_within_its_length() -> Result<()> {
+        let script = script(&project()?)?;
+        assert!(script.is_sorted_by_key(|(quarter, _)| *quarter));
+        assert!(script[..2].contains(&(0, Command::Start)));
+        let (end, last) = script[script.len() - 1];
+        assert_eq!(last, Command::Stop);
+        assert!(end < QUARTERS);
+        Ok(())
+    }
+
+    #[test]
+    fn the_table_has_a_line_for_each_event() {
+        let table = table();
+        let lines: Vec<_> = table.lines().skip(2).collect();
+        assert_eq!(lines.len(), EVENTS.len());
+        assert!(lines[0].starts_with("| 1 | 0.0 s | "));
+        assert!(lines[1].starts_with("| 5 | 9.2 s | "));
+    }
 }

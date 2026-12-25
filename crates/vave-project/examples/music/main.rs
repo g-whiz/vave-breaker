@@ -1,5 +1,7 @@
-//! Plays a song with the sequencer and the sound engine into a WAV file in the directory that
-//! is the only argument, and prints what it measured.
+//! Plays a song with the sequencer and the sound engine, and prints what it measured.
+//!
+//! The only argument is a directory. The example writes `song.wav` there, `track-1.wav` to
+//! `track-4.wav` with one track each, and `song.md`, a table of what enters when.
 
 mod player;
 mod song;
@@ -13,21 +15,19 @@ use std::{
     path::PathBuf,
 };
 
-use vave_dsp::{SAMPLE_RATE, limiter::Limiter};
+use vave_dsp::{SAMPLE_RATE, decibels_to_gain, limiter::Limiter};
 use vave_engine::MIXER;
-use vave_mod::Norm;
+use vave_project::Project;
 use vave_seq::TrackIndex;
 
 use player::{Recording, play};
 
-/// The parameter of the mixer that sets the level ahead of the limiter.
-const MASTER_LEVEL: (u8, &str) = (6, "Master level");
-
-/// The parameter of the mixer that mutes the first track.
-const FIRST_MUTE: u8 = 8;
-
 /// How much quieter the second pass is, so that its peaks stay below the ceiling.
 const HEADROOM: f32 = -18.0;
+
+/// The level ahead of the limiter above which its reduction counts, about -26 dBFS. A quieter
+/// frame has too few digits for a ratio, and the limiter does not start to work there.
+const LOUD_ENOUGH: f32 = 0.05;
 
 fn decibels(gain: f32) -> f32 {
     20.0 * gain.max(1e-9).log10()
@@ -42,7 +42,7 @@ fn peak(sound: &[[f32; 2]]) -> f32 {
     clippy::cast_precision_loss,
     reason = "a song has far fewer samples than an f32 counts exactly"
 )]
-fn mean(sound: &[[f32; 2]]) -> f32 {
+fn root_mean_square(sound: &[[f32; 2]]) -> f32 {
     let squares: f64 = sound
         .iter()
         .flatten()
@@ -65,11 +65,11 @@ fn print_measurements(
     loud: &Recording,
     quiet: &Recording,
 ) -> io::Result<()> {
-    let gain = sound::gain(-HEADROOM);
+    let gain = decibels_to_gain(-HEADROOM);
     let frames = loud.sound.len().max(1) as f32;
     let reductions = loud.sound.iter().zip(&quiet.sound).map(|(loud, quiet)| {
         let [before, after] = [quiet, loud].map(|frame| frame[0].abs().max(frame[1].abs()));
-        if before * gain > 0.05 {
+        if before * gain > LOUD_ENOUGH {
             decibels(after / (before * gain))
         } else {
             0.0
@@ -83,18 +83,28 @@ fn print_measurements(
     writeln!(output, "length: {:.1} s", frames / SAMPLE_RATE)?;
     for (name, level) in [
         ("peak", peak(&loud.sound)),
-        ("mean level", mean(&loud.sound)),
+        ("RMS level", root_mean_square(&loud.sound)),
         ("peak ahead of the limiter", gain * peak(&quiet.sound)),
         ("ceiling of the limiter", Limiter::CEILING),
     ] {
         writeln!(output, "{name}: {:.1} dBFS", decibels(level))?;
     }
-    writeln!(output, "largest reduction by the limiter: {largest:.1} dB")?;
+    writeln!(
+        output,
+        "largest reduction by the limiter, above {:.0} dBFS: {largest:.1} dB",
+        decibels(LOUD_ENOUGH)
+    )?;
     writeln!(output, "time with a reduction above 0.1 dB: {share:.2}%")?;
     for (number, peak) in (1..).zip(loud.peaks) {
         writeln!(output, "peak of track {number}: {:.1} dBFS", decibels(peak))?;
     }
     writeln!(output, "faults: {}", loud.faults)
+}
+
+/// Sets a parameter of the mixer to a value in its unit.
+fn set_mixer(project: &mut Project, name: &str, target: f32) -> sound::Result<()> {
+    let (number, value) = sound::value(&MIXER, name, target)?;
+    Ok(project.shared_mut()[0].set(number, value)?)
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -107,12 +117,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     wav::write(&directory.join("song.wav"), &song.sound)?;
     fs::write(directory.join("song.md"), song::table())?;
 
-    let level = sound::value(
-        &MIXER,
-        MASTER_LEVEL.1,
-        sound::gain(song::MASTER_LEVEL + HEADROOM),
-    )?;
-    project.shared_mut()[0].set(MASTER_LEVEL.0, level)?;
+    let level = decibels_to_gain(song::MASTER_LEVEL + HEADROOM);
+    set_mixer(&mut project, "Master level", level)?;
     let quiet = play(&project, &script, song::QUARTERS)?;
     let mut output = io::stdout().lock();
     print_measurements(&mut output, &song, &quiet)?;
@@ -120,14 +126,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     for (track, number) in TrackIndex::all().zip(1..) {
         let mut project = song::project()?;
         for other in TrackIndex::all().filter(|other| *other != track) {
-            project.shared_mut()[0].set(FIRST_MUTE + other.number(), Norm::ONE)?;
+            set_mixer(&mut project, &format!("Mute {}", other.number() + 1), 1.0)?;
         }
         let solo = play(&project, &script, song::QUARTERS)?;
-        let level = decibels(mean(&solo.sound));
-        writeln!(
-            output,
-            "mean level of track {number} alone: {level:.1} dBFS"
-        )?;
+        let level = decibels(root_mean_square(&solo.sound));
+        writeln!(output, "RMS level of track {number} alone: {level:.1} dBFS")?;
         wav::write(&directory.join(format!("track-{number}.wav")), &solo.sound)?;
     }
     Ok(())

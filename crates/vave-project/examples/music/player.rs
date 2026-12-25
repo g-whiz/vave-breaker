@@ -13,8 +13,6 @@ use vave_mod::{ModuleDescriptor, Place};
 use vave_project::Project;
 use vave_seq::{BlockOutput, Command, Sequencer, TRACKS, TrackIndex};
 
-const BLOCK: usize = 128;
-
 /// The sound of a song, with what the tracks reported.
 pub(crate) struct Recording {
     pub(crate) sound: Vec<[f32; 2]>,
@@ -105,7 +103,6 @@ pub(crate) fn play(
         mixer.mix(audio, &Performance::NONE, &events, &mut lines, &mut output);
         let frames = output.left().iter().zip(output.right());
         sound.extend(frames.map(|(left, right)| [*left, *right]));
-        debug_assert_eq!(sound.len() % BLOCK, 0);
     }
     let count = |track: &Track| -> u32 {
         [
@@ -133,12 +130,33 @@ mod tests {
     use vave_engine::{CHANNEL, SYNTHESIZER};
     use vave_mod::{Interpolation, LaneIndex, Norm};
     use vave_seq::{
-        ClipId, ClipIndex, ClipStep, Edit, LaneSettings, Launch, Note, NoteLength, NoteNumber,
-        PhantomStep, Pitch,
+        BLOCK_FRAMES, ClipId, ClipIndex, ClipStep, Edit, LaneSettings, Launch, Note, NoteLength,
+        NoteNumber, PhantomStep, Pitch,
     };
 
     use super::*;
-    use crate::sound::{Result, Sound};
+    use crate::{
+        song,
+        sound::{Result, Sound},
+    };
+
+    const BLOCK: usize = BLOCK_FRAMES as usize;
+
+    #[test]
+    #[ignore = "plays a whole song, and a recipe of its own runs it"]
+    fn every_track_of_the_song_sounds_without_a_fault() -> Result<()> {
+        let project = song::project()?;
+        let recording = play(&project, &song::script(&project)?, song::QUARTERS)?;
+        assert_eq!(recording.faults, 0);
+        for peak in recording.peaks {
+            assert!((0.05..4.0).contains(&peak), "{peak}");
+        }
+        let samples = recording.sound.as_flattened();
+        assert!(samples.iter().all(|sample| sample.abs() <= 1.0));
+        let end = &samples[samples.len() - 2 * BLOCK..];
+        assert!(end.iter().all(|sample| sample.abs() < 0.05));
+        Ok(())
+    }
 
     #[test]
     fn a_clip_without_a_lane_plays_after_one_whose_lane_ends_silent() -> Result<()> {
