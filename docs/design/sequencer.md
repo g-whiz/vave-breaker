@@ -350,7 +350,7 @@ These are the slowest calls, measured as in Section 12. The stack is that of the
 
 An undo or a redo is one call, and the song changes as a whole between two blocks. It is not spread over several blocks, because the player would then play half a step.
 
-`next_block` takes 50,000 cycles in the median block while 4 clips play and 602,000 in the slowest one known (Section 12), where the tempo and a lane of every track change and 32 live notes arrive. The slowest calls do not fit beside that block. The interface therefore holds expensive calls back. These rules are a proposal, and the numbers in them are choices that M5 has to check:
+`next_block` takes 50,000 cycles in the median block while 4 clips play and 655,000 in the slowest one known (Section 12), where the tempo and a lane of every track change and 32 live notes arrive. The slowest calls do not fit beside that block. The interface therefore holds expensive calls back. These rules are a proposal, and the numbers in them are choices that M5 has to check:
 
 - Expensive calls are an undo, a redo, `end_step`, and the edits that clear a clip, remove a lane, split a note, or swing a clip. All others are cheap.
 - All calls for the song wait in one queue and run in the order of the gestures. Later edits, undos, and redos wait behind an expensive call, and none overtakes it.
@@ -516,21 +516,22 @@ impl Sequencer {
 
 | Block | Median instructions | Largest | Cycles of the largest | Share of a block |
 | --- | --- | --- | --- | --- |
-| 4 clips play, with 8 lanes each and 8 notes on every eighth step. The largest is a block in which a step starts. | 21,600 | 45,600 | 107,000 | 12% |
-| The first block, which starts these clips, 32 notes, and 32 lanes | | 93,200 | 233,000 | 25% |
-| In each block, every track changes its clip, the tempo changes, and 32 live notes arrive | 185,200 | 185,700 | 468,000 | 50% |
-| In each block, the tempo and a lane of each track change, and 32 live notes arrive. 8 lanes have values on the first and the last of 64 steps, and 8 notes lie on each step. | 147,800 | 200,200 | 500,000 | 54% |
-| The same with values on every step of a clip of 16 thirty-second triplets | 141,500 | 214,000 | 538,000 | 58% |
-| At 300 BPM, 8 notes of 8 repeats each lie on every thirty-second triplet of 4 clips, and 32 live notes arrive in every second block. The largest is the first block. | 88,400 | 134,500 | 352,000 | 38% |
-| The same blocks without the live notes | 39,200 | 94,500 | 246,000 | 26% |
-| At 300 BPM, two steps meet: the 8 notes of each even thirty-second triplet are late, those of each odd one are early, and all have pulses of their own and 8 repeats. The clips have 8 lanes with a value on every step, and 32 live notes arrive in each block. | 101,000 | 187,400 | 475,000 | 51% |
-| The same, while the tempo and a lane of each track change in each block | 140,200 | 218,100 | 555,000 | 60% |
-| The same without the repeats | 140,200 | 219,600 | 560,000 | 60% |
-| The 8 notes of each step share a pulse, just before that of the next step, are degrees of a mode, and repeat 8 times within 8 pulses. The clips have 15 steps, and the rest is as before. | 139,100 | 234,800 | 602,000 | 65% |
+| 4 clips play, with 8 lanes each and 8 notes on every eighth step. The largest is a block in which a step starts. | 21,500 | 45,500 | 107,000 | 12% |
+| The first block, which starts these clips, 32 notes, and 32 lanes | | 91,300 | 224,000 | 24% |
+| In each block, every track changes its clip, the tempo changes, and 32 live notes arrive | 180,700 | 181,600 | 452,000 | 49% |
+| In each block, the tempo and a lane of each track change, and 32 live notes arrive. 8 lanes have values on the first and the last of 64 steps, and 8 notes lie on each step. | 145,300 | 194,600 | 481,000 | 52% |
+| The same with values on every step of a clip of 16 thirty-second triplets | 139,000 | 208,500 | 519,000 | 56% |
+| At 300 BPM, 8 notes of 8 repeats each lie on every thirty-second triplet of 4 clips, and 32 live notes arrive in every second block. The largest is the first block. | 86,200 | 130,200 | 337,000 | 36% |
+| The same blocks without the live notes | 39,100 | 92,500 | 239,000 | 26% |
+| At 300 BPM, two steps meet: the 8 notes of each even thirty-second triplet are late, those of each odd one are early, and all have pulses of their own and 8 repeats. The clips have 8 lanes with a value on every step, and 32 live notes arrive in each block. | 98,200 | 182,300 | 455,000 | 49% |
+| The same, while the tempo and a lane of each track change in each block | 136,600 | 212,400 | 530,000 | 57% |
+| The same without the repeats | 136,600 | 213,600 | 536,000 | 58% |
+| The 8 notes of each step share a pulse, just before that of the next step, are degrees of a mode, and repeat 8 times within 8 pulses. The clips have 15 steps, and the rest is as before. | 136,200 | 231,000 | 580,000 | 62% |
+| The same with fixed notes outside the mode, which share two pulses for each step, repeat within 9 pulses, and play in every second pass. The clips have 16 steps, and lanes give the key, the mode, and the tuning on each of them. | 148,400 | 260,400 | 652,000 | 70% |
 
-The most expensive block of these songs needs 602,000 cycles. A search over about 330 more songs of the last kind found none that needs more. It varied the length of the notes, their timing, launches, and lanes on the key, the mode, and the tuning. It ran before the swing became an edit, while notes still had a swing of their own, and was not repeated. A song that needs more can exist, because the search was not complete.
+The most expensive block known needs 655,000 cycles, or 71%, which is below the aim of 75%. It belongs to the last song with high degrees in place of the fixed notes. A search over 144 variants of that song found it. They varied the kind and the height of the pitches, the timing, the length, the repeats, the conditions, the number of steps, the lanes, the mode, the tuning, launches, and the live notes. A song that needs more can exist, because the search was not complete.
 
-The note effects take a large part of this work, because the notes of several steps can start in one block, and each of them has to know the key and the tuning at its step. A track therefore computes them once for each step and block. Before it did, the most expensive block took 1,198,000 cycles, which is more than a block has. A limit on the notes in a block, with the rest in the next one, is not needed.
+The note effects take a large part of this work, because the notes of several steps can start in one block, and each of them has to know the key and the tuning at its step. A track therefore computes them once for each step and block. Before it did, the most expensive block took 1,198,000 cycles, which is more than a block has. The nearest note of a mode comes from a table for the same reason. While each fixed note outside the mode searched it, such a song needed at least 730,000 cycles. A limit on the notes in a block, with the rest in the next one, is not needed.
 
 `status` and the edits run outside `next_block`. They were counted in the same way on 2026-12-25, and the split on 2026-12-24, and the cycles use the calibrated costs of `just device-cost`, so they are estimates too:
 
