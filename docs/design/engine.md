@@ -442,14 +442,24 @@ Three shorter forms change the sound a little. An agent, and not the owner, chos
 | Form | Error | Saves with the dearest models | Saves with recordings and tones |
 | --- | --- | --- | --- |
 | The sines of the snare models come from the last sample, with a new start in each tick (`SteadySine`) | -95 dB with the claves and the 808 rim shot, and -106 dB or less with the others | 15 | 0 |
-| The filters of `Metal` and of the noise of `Snare` compute one output only (`BandPass` and `HighPass`) | -79 dB with the cowbell, and -106 dB or less with the others | 7 | 0 |
+| The filters of `Metal` and of the noise of `Snare` compute one output only (`BandPass` and `HighPass`) | -72 dB with the cowbell, and -105 dB or less with the others | 7 | 0 |
 | The sines of the FM pair use a polynomial of degree 5 instead of 7 | -83 dB | 0 | 5 |
 
 These figures are inaudible beside the hit itself, so all three forms stay. Some settings give a larger difference than the default values:
 
 - With settings that move strongly, a tone, a recording, and noise differ by up to -80 to -81 dB (measured on the host).
-- `BandPass` differs by up to -41 dB if `Tone` lowers a cowbell by four octaves, to 55 Hz (measured with noise on the host). Its peak then lies a few cents beside its place, because the coefficients are rounded. At 21.7 Hz, the pole of the filter lies 4 cents away (calculated).
-- The FM pair differs by up to -63 dB at an index of 10 and a feedback of 1 (measured in simulation), because the modulation multiplies the error.
+- `BandPass` and `HighPass` differ more at a low cutoff, because their coefficients are rounded (measured on the host, the first row with noise and the others in the review of this change):
+
+  | Sound | Difference |
+  | --- | --- |
+  | Cowbell with `Tone` four octaves lower, at 55 Hz | -41 dB |
+  | Closed hi-hat with `Tone` 60 semitones lower | -58 to -61 dB |
+  | Cowbell with `Low cut` 24 semitones lower | -70 dB at rest, and -58 dB with an LFO of 3 semitones on `Low cut` |
+  | Cowbell with small LFOs | -72 dB, and -74 dB with one on `Low cut` alone |
+  | Cymbal at its default values | -105.5 dB |
+
+- The rounding also moves the pole of such a filter. The pole lies up to 24 cents beside its place between 20 and 30 Hz, up to 11 between 30 and 60 Hz, up to 3 between 60 and 240 Hz, and at most 0.2 above (calculated for a Q from 0.7 to 40). This shifts the place of a filter and not the pitch of a drum.
+- The FM pair differs by up to -60 dB at an index of 10 and a feedback of 1 (measured on the host), because the modulation multiplies the error. Section 3.2 of `docs/design/benchmark.md` gives its errors.
 
 The dearest four models now take 150 at 3 in place of 170, and four recordings of 3 bits with tones 165 in place of 170. The recordings are therefore the dearest hits (Section 5.5 of `docs/design/benchmark.md`). Two more changes are proposals, and the code contains neither. The error of the second one would have to be heard first, and the unit has not measured yet how much time is left:
 
@@ -1618,7 +1628,7 @@ These tests belong to `vave-dsp`, beside those that Section 3.3 of `docs/design/
 These tests belong to `vave-dsp`, beside those that Section 3.3 of `docs/design/benchmark.md` asks of every kernel. The repository holds no recording, so no test compares a model with its original.
 
 - Splits: any split gives the same bits, for each model and for the oscillators.
-- Shorter forms: `SteadySine` stays within 0.00002 of `sine` for a tick up to 1,000 Hz, within 0.00005 up to 10,000 Hz, and within 0.0003 up to 20,000 Hz. `BandPass` and `HighPass` differ from `Filter` by at most the limits that the test gives for each cutoff and resonance, also while the cutoff moves. The FM pair stays within 0.00007 of its equation without modulation, and within 0.0085 at the deepest one.
+- Shorter forms: `SteadySine` stays within 0.00002 of `sine` for a tick up to 1,000 Hz, within 0.00005 up to 10,000 Hz, and within 0.0003 up to 20,000 Hz. `BandPass` and `HighPass` differ from `Filter` by at most the limits that the test gives for each cutoff and resonance, also while one of them moves. They stay finite after an extreme input and with parameters that jump, and then fall silent. The second sine of a snare runs on while nobody hears it. The FM pair stays within 0.00007 of its equation without modulation, and within 0.0085 at the deepest one.
 - Presets: all 27 are in the list, 17 of the 808 and 10 of the 909. Each one has a name of its own of at most 12 characters, a peak within the full scale and not far below it, and an end.
 - Settings: the output stays finite while all settings jump to random values, and a jump of level, pitch, and drive makes no step above 0.12 of full scale.
 - Skipped conversions and parts: every setting but the hold of a kick and the spacing of a clap changes a hit that already sounds, so no changed value is taken for an old one. The noise of a click is the same after a pause in which its level is 0.

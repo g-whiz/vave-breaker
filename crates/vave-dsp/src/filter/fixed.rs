@@ -19,8 +19,8 @@ pub type HighPass = FixedFilter<true>;
 /// It has the response of [`Filter`](super::Filter), also while the cutoff and the resonance
 /// move, and takes fewer operations, because it computes only one output. The two differ by
 /// rounding, which grows with a lower cutoff and a higher resonance. The difference is about
-/// -80 dB at 874 Hz with a resonance of 15.4, and -40 dB at 55 Hz, where the peak lies a few
-/// hundredths of a semitone beside its place.
+/// -80 dB at 874 Hz with a resonance of 15.4, and -40 dB at 55 Hz, where the peak lies up to a
+/// tenth of a semitone beside its place.
 ///
 /// # Examples
 ///
