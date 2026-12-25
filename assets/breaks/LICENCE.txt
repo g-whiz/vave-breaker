@@ -1,0 +1,52 @@
+LICENCE NOTE FOR THE DRUM BREAKS OF TETRAPOD
+
+This note is about the drum breaks in breaks.bin, which breaks.tsv lists. They are not
+under the GNU General Public License of this project, and they are for non-commercial use
+only. If you want to use the firmware commercially, leave the breaks out.
+
+Credit
+
+The breaks come from "Breaks & Drum Loops Collection" by Unoriginal Entity, uploaded to
+the Internet Archive on 2022-08-14:
+https://archive.org/details/breaks-and-drum-loops-collection
+
+They were obtained through the mirror break-beat-bytes:
+https://github.com/catherinezetadrones-stack/break-beat-bytes
+
+Unoriginal Entity published the collection under the Creative Commons
+Attribution-NonCommercial 4.0 International licence (CC BY-NC 4.0):
+https://creativecommons.org/licenses/by-nc/4.0/
+
+Bars
+
+- Amen, bars 2 to 4
+- Think, bars 1 and 7
+- Soul Pride, bars 3 and 4
+- Apache, bar 2
+- Hot Pants, bars 1 and 2
+- Funky Drummer, bar 1
+
+Changes
+
+This project changed the breaks:
+
+- cut to the bars above
+- both channels summed to mono
+- resampled to about 21.8 kHz
+- reduced to 3 bits per sample, with noise shaping
+- a fade of 30 ms at the end
+- level set so that the loudest sample is at -1 dBFS
+
+Rights in the original recordings and songs
+
+CC BY-NC 4.0 covers the collection, but not the rights in the original recordings and
+songs. The README of the mirror says that the licence does not clear the recordings, and
+that you must contact the rights holders for any commercial use. This project claims no
+rights in the original recordings and songs, and it has no permission from their owners.
+
+If you hold rights in one of them, you can reach the project here:
+https://github.com/g-whiz/tetrapod/issues
+
+No warranty
+
+The breaks come as they are, without warranty of any kind. This note is not legal advice.

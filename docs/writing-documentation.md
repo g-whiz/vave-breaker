@@ -126,6 +126,7 @@ The repository is public. An author MUST NOT put any of these into a committed f
 - The serial number, the Bluetooth address, or any other identifier of a unit.
 - A flash dump, or a part of one. A dump holds the unit's own data and other people's firmware.
 - A vendor binary or a copy of a datasheet.
+- A recording, or anything that is made from one, such as samples or a picture of a waveform. The only exception is the seven recordings in `assets/breaks/breaks.bin`, which the owner allowed (OD-115 and OD-137 in Section 3 of `docs/design/architecture.md`).
 
 The host that the unit is connected to is called "the Raspberry Pi 2".
 

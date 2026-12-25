@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'USAGE'
+usage: self-test-breaks-files
+
+Runs scripts/check-breaks-files on changed copies of assets/breaks, and fails
+unless it accepts the unchanged copy and rejects every other one with a message
+that names the file.
+USAGE
+}
+
+case "$#:${1:-}" in
+    0:) ;;
+    1:-h | 1:--help)
+        usage
+        exit 0
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
+
+root="$(realpath "$(dirname "${BASH_SOURCE[0]}")/..")"
+work="$(mktemp -d)"
+trap 'rm -rf -- "${work}"' EXIT
+
+cases=0
+# expect NAME STATUS MESSAGE [COMMAND ...], where COMMAND runs in the copy
+expect() {
+    local name="$1" wanted_status="$2" message="$3" status=0
+    shift 3
+    rm -rf -- "${work}/breaks"
+    mkdir "${work}/breaks"
+    cp -- "${root}"/assets/breaks/{LICENCE.txt,SHA256SUMS,breaks.bin,breaks.tsv} "${work}/breaks/"
+    [[ $# -eq 0 ]] || (cd "${work}/breaks" && "$@")
+    "${root}/scripts/check-breaks-files" "${work}/breaks" >"${work}/output" 2>&1 || status=$?
+    if [[ "${status}" != "${wanted_status}" || "$(<"${work}/output")" != *"${message}"* ]]; then
+        printf 'self-test-breaks-files: %s: exit %s, expected %s with "%s"\n' \
+            "${name}" "${status}" "${wanted_status}" "${message}" >&2
+        cat -- "${work}/output" >&2
+        exit 1
+    fi
+    cases=$((cases + 1))
+}
+
+add_in_subdirectory() {
+    mkdir more
+    touch more/extra.wav
+}
+replace_by_link() {
+    mv breaks.bin ../moved.bin
+    ln -s ../moved.bin breaks.bin
+}
+change_byte() {
+    local byte
+    byte="$(od -An -tu1 -j 1000 -N 1 breaks.bin)"
+    printf '%b' "\\x$(printf '%02x' "$((byte ^ 1))")" | dd of=breaks.bin bs=1 seek=1000 conv=notrunc status=none
+}
+
+expect "unchanged" 0 ""
+expect "an extra file" 1 "breaks/extra.wav: does not belong" touch extra.wav
+expect "a hidden file" 1 "breaks/.extra.wav: does not belong" touch .extra.wav
+expect "a file in a subdirectory" 1 "breaks/more/extra.wav: does not belong" add_in_subdirectory
+expect "a symbolic link" 1 "breaks/link: does not belong" ln -s breaks.bin link
+expect "a link in place of a file" 1 "breaks/breaks.bin: does not belong" replace_by_link
+for name in LICENCE.txt SHA256SUMS breaks.bin breaks.tsv; do
+    expect "no ${name}" 1 "breaks/${name}: is missing" rm "${name}"
+done
+expect "a changed licence note" 1 "  LICENCE.txt" sed -i '1s/NOTE/TEXT/' LICENCE.txt
+expect "a changed byte" 1 "  breaks.bin" change_byte
+expect "a changed table" 1 "  breaks.tsv" sed -i '1s/^/x/' breaks.tsv
+expect "a licence note without a checksum" 1 "  LICENCE.txt" sed -i '/LICENCE/d' SHA256SUMS
+printf 'check-breaks-files self-test passed: %s cases\n' "${cases}"
