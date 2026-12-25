@@ -50,10 +50,10 @@ The steps of a clip form pairs that count from its start. The swing s is the sha
 - The note on the second step of a pair starts later. Its micro-timing adds to that, and the sum stays below half a step (Section 4.1).
 - The end of a note and its repeats lie on later times of the clip, and the swing of the note moves these too. A note on the first step of a pair therefore uses its swing as well, if it is long or repeats.
 - If a clip has an odd number of steps, its last step has no partner, and nothing on it comes later. The next pass begins with a new pair.
-- The interval of the swing is the step of the clip, so a clip of sixteenths swings sixteenths, and one of eighths swings eighths. A clip of sixteenths cannot swing eighths, because a note would then come later by up to a whole step, and several steps would have waiting notes at the same time.
+- The interval of the swing is the step of the clip, so a clip of sixteenths swings sixteenths, and one of eighths swings eighths. A clip of sixteenths can therefore not swing eighths, nor one of thirty-second notes sixteenths, as a swing for the whole project could. The reason is that a note would then come later by up to a whole step, and several steps would have waiting notes at the same time.
 - An arpeggiator will move the steps of its rate in the same way, with the swing of the note that it plays.
 
-Everything else stays straight: the steps, the position in the clip, the keyframes, the segments of the lanes, launches, the song position, modulators, and live notes. Two notes of a step can have different swings, so no single time would be right for the lane of that step. The drawback is that a held value on a second step changes up to half a step before its note, while the note before it can still sound. An early or late note has the same drawback with its micro-timing, and question 6 in Section 12 asks about both.
+Everything else stays straight. This is a proposal of the project, which the owner knows and has not confirmed. It covers the steps, the position in the clip, the keyframes, the segments of the lanes, launches, the song position, modulators, and live notes. Two notes of a step can have different swings, so no single time would be right for the lane of that step. The drawback is that a held value on a second step changes up to half a step before its note, while the note before it can still sound. An early or late note has the same drawback with its micro-timing, and question 6 in Section 12 asks about both.
 
 A new note gets the last swing that the user chose, like its other values, and `Edit::Swing` gives all notes of a clip the same swing. The interface keeps the last value, and the crate does not know it.
 
@@ -554,6 +554,16 @@ The simulation does not let the owner hear all of this. Its editor sets a timing
 - a timing of more than a quarter of a step
 - a value locked on a step
 - swing
+
+The owner also answers these questions on the swing and the effects of a drum track:
+
+7. Swing per note (Section 3.2):
+   - Shall lanes, keyframes, and the position in the clip stay straight while the notes swing?
+   - Is it missed that a clip of sixteenths cannot swing eighths?
+8. Which note effects shall each drum hit have for itself? The owner wishes on 2026-12-24: "ideally, we can have different note fx per drum instrument". Nothing of this exists. These figures are estimates by calculation:
+   - All rhythm effects of OD-33 per hit, with one latch per track, take about 14 parameters per hit, or 113 per track. The place for note effects has 36. The values take about 154 bytes more per track in each copy of a `Patch`, and 616 bytes more in the largest project. Returning their modulation takes about 1.2 KiB more RAM for 4 tracks. A clip still has 8 lanes.
+   - Reading them for 8 hits that start together could take up to 45,000 cycles per drum track. With 4 drum tracks, the most expensive block would then need more than 75% of its time. A decision needs a measurement.
+   - A cheaper version gives each hit 4 values, for example a kind of repeat, its count or rate, the chance, and the variation. With the latch, that makes 33 parameters, which fit in the present place.
 
 ## 13. Security Considerations
 

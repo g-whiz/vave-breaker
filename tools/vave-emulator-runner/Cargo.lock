@@ -34,6 +34,7 @@ dependencies = [
  "fm1-core",
  "fm1-isa",
  "fm1-soc",
+ "vave-engine",
  "vave-kernels",
  "vave-ram-timing",
 ]

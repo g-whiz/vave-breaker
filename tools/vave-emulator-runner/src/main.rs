@@ -10,10 +10,10 @@ use std::{
 };
 
 use vave_emulator_runner::{
-    BlockCost, Cost, ImageCost, Package, RamTimingCheck, SILENT_FRAMES, StopAt, TONE_FRAMES,
-    check_block, check_prototype, check_ram_reader, check_ram_timing, check_recovery,
-    check_results, check_tone, describe_log, emulator_package, holds_log_register, largest_stages,
-    measure_cost, record, report_ram_timing,
+    BlockCost, Cost, CostFigure, ImageCost, Package, RamTimingCheck, SILENT_FRAMES, StopAt,
+    TONE_FRAMES, check_block, check_prototype, check_ram_reader, check_ram_timing, check_recovery,
+    check_results, check_tone, compare_cost_table, describe_log, emulator_package,
+    holds_log_register, largest_stages, measure_cost, record, report_ram_timing,
 };
 use vave_kernels::{BLOCK_FRAMES, RESULTS_END, TONE_LINE, load::Stage};
 use vave_ram_timing::{CASES, FIRST_COMMAND, IMAGE_START, RESULT_WORDS, RESULTS_START, Results};
@@ -37,6 +37,9 @@ FM-1 emulator and checks what they do. CHECK is one of:
   cost IMAGE      an estimate of the cycles that each block of the full load and
                   of the modulation takes, without misses of the caches,
                   and the largest cost of each stage in any block
+  cost-table IMAGE
+                  the costs with which the engine plans a block match the
+                  estimates for this image
   prototype IMAGE the interface starts, answers keys on every screen that the
                   script opens, plays its song in time, and stops
   recovery RELEASE TEST
@@ -119,6 +122,7 @@ fn main() -> io::Result<ExitCode> {
         ("silence", [image]) => silence(image),
         ("results", [image]) => results(image),
         ("cost", [image]) => cost(image),
+        ("cost-table", [image]) => cost_table(image),
         ("prototype", [image]) => check_prototype(image)
             .map(|()| "answers its keys and plays in time".to_owned())
             .map_err(|error| error.to_string()),
@@ -354,6 +358,23 @@ fn cost(image: &[u8]) -> Result<String, String> {
     lines.extend(decoders(&costs));
     lines.extend(store_calls(&costs));
     Ok(lines.join("\n"))
+}
+
+/// Compares the costs with which the engine plans a block with those of the image.
+fn cost_table(image: &[u8]) -> Result<String, String> {
+    let costs = measure_cost(image, LIMIT_MS).map_err(|error| error.to_string())?;
+    let figures = compare_cost_table(&costs.cycles()).map_err(|error| error.to_string())?;
+    let mut lines = vec![format!(
+        "cycles of a block in the table of the engine, and by the calibrated estimate\n{:<36} {:>7} {:>8}  {:>18}",
+        "part", "table", "estimate", "allowed"
+    )];
+    lines.extend(figures.iter().map(ToString::to_string));
+    let text = lines.join("\n");
+    if figures.iter().all(CostFigure::is_right) {
+        Ok(text)
+    } else {
+        Err(text)
+    }
 }
 
 /// Describes what the functions of the project store take in each of its kernels.

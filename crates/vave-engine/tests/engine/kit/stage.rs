@@ -158,6 +158,12 @@ impl<'a> Stage<'a> {
         self.hits.extend(hits);
     }
 
+    /// Returns the hits that wait for a frame before `end`, in the order of their notes.
+    pub(super) fn hits_until(&self, end: usize) -> Vec<Hit> {
+        let hits = self.hits.iter().filter(|hit| hit.frame < end);
+        hits.copied().collect()
+    }
+
     pub(super) fn frames(&self) -> usize {
         self.ticks * TICK
     }

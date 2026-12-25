@@ -75,7 +75,8 @@ fn a_kernel_finds_nothing_of_the_one_before_it() {
         let found = summary(&results_in(&mut memory, *kernel));
         assert_eq!(found, kernel.known_results(), "{name}");
         let after = content(&memory);
-        let is_untouched = name == "waveform" && after == before;
+        let uses_no_memory = matches!(name, "voice-plan" | "voice-plan-quiet" | "waveform");
+        let is_untouched = uses_no_memory && after == before;
         assert!(
             after == *content_alone || is_untouched,
             "{name} leaves other memory"
