@@ -78,6 +78,16 @@ impl InsertSlot {
         }
     }
 
+    /// Forgets every effect and takes that of the patch in the next tick, like a new slot.
+    ///
+    /// A module that the engine does not know is not counted again.
+    pub(crate) const fn restart(&mut self) {
+        *self = Self {
+            unknown: self.unknown,
+            ..Self::new(self.index)
+        };
+    }
+
     /// Sends the next tick of both channels through the effect.
     ///
     /// `context` holds the modulation after its tick. The samples have to be finite. A

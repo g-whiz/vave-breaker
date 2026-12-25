@@ -31,11 +31,11 @@ const THREE_BIT: u8 = 1;
 const FOUR_BIT: u8 = 2;
 
 /// The entries of `Sample` with the dearest models.
-const SNARE: u8 = 71;
-const CYMBAL: u8 = 77;
+pub(super) const SNARE: u8 = 71;
+pub(super) const CYMBAL: u8 = 77;
 
 /// The number of entries of `Sample`.
-const SOUNDS: u8 = 81;
+pub(super) const SOUNDS: u8 = 81;
 
 /// The distance between the numbers of the same parameter of two hits.
 const PER_HIT: u8 = 16;

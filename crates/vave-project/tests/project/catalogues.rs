@@ -36,7 +36,7 @@ fn the_largest_body_counts_every_list_at_its_limit() {
 
 #[test]
 fn the_real_modules_leave_room_in_a_flash_place() {
-    assert_eq!(vave_project::CATALOGUE.largest_body(), 12_655);
+    assert_eq!(vave_project::CATALOGUE.largest_body(), 12_823);
 }
 
 #[test]

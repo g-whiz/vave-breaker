@@ -1,5 +1,5 @@
 use vave_engine::{
-    CHANNEL, DISTORTION, FILTER, MIXER, SAMPLER, SYNTHESIZER,
+    CHANNEL, DISTORTION, EQ, FILTER, MIXER, SAMPLER, SYNTHESIZER,
     chops::{Chop, Chops},
 };
 use vave_mod::{
@@ -34,7 +34,7 @@ pub(crate) struct Content {
 /// Every list is full, and every slot and insert holds the module with the most bytes.
 pub(crate) const LARGEST: Content = Content {
     name: "Largest",
-    inserts: &[&FILTER, &FILTER, &FILTER],
+    inserts: &[&EQ, &EQ, &EQ],
     has_note_effects_on_sampler: true,
     slots: [ModulatorKind::Steps; 4],
     connections: 32,

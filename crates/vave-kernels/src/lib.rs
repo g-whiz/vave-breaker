@@ -158,7 +158,7 @@ const GENERAL: &[Kernel] = &[
     Kernel::new("log2", filters::log2_sweep, (1005, 0x838c_3938_1dfa_9786)),
     Kernel::from_state("modulation", modulation::run, (435, 0x540c_5222_d844_f3c6)),
     Kernel::from_state("sequencer", sequencer::run, (1279, 0xae18_ec96_311b_3193)),
-    Kernel::from_state("project", project::run, (107, 0x582e_775a_a6e3_d0eb)),
+    Kernel::from_state("project", project::run, (107, 0x6288_f559_f9d3_0133)),
     Kernel::from_state(
         "store-usual",
         project::run_usual,
@@ -167,7 +167,7 @@ const GENERAL: &[Kernel] = &[
     Kernel::from_state(
         "store-largest",
         project::run_largest,
-        (122, 0xe02c_7485_e281_cf69),
+        (123, 0xe844_4a52_b428_542f),
     ),
     Kernel::from_state(
         "store-faults",
@@ -222,6 +222,10 @@ impl Kernel {
     /// - The kernels of `vave-engine`, each named after a module of that crate: an
     ///   instrument or another part while all its parameters move. A suffix names a
     ///   further setting.
+    /// - `song-slowest`, `song-busy`: Four tracks with the whole mixer of `vave-engine`,
+    ///   with every voice taken over while everything moves, and with a usual patch for each
+    ///   instrument. `-cpu0` and `-cpu1` report the share of each core. A stage stands for a
+    ///   whole track.
     /// - `load`: The full load of the module [`load`] on one core.
     /// - `load-cpu0`, `load-cpu1`: The share of each core when both render it.
     /// - `load-busy`, `load-busy-cpu0`, `load-busy-cpu1`: The same for one track of

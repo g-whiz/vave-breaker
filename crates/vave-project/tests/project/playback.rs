@@ -1,7 +1,7 @@
 use vave_engine::{
-    CHANNEL, DISTORTION, FILTER, MIXER, Recording, SAMPLER, SYNTHESIZER, SampleFormat, TrackReport,
-    chops::Chop, context::TickContext, sampler::Sampler, slot::InsertSlot,
-    synthesizer::Synthesizer,
+    CHANNEL, COMPRESSOR, DISTORTION, EQ, FILTER, GATE, MIXER, RING_MODULATOR, Recording, SAMPLER,
+    SYNTHESIZER, SampleFormat, TrackReport, chops::Chop, context::TickContext, sampler::Sampler,
+    slot::InsertSlot, synthesizer::Synthesizer,
 };
 use vave_mod::{
     Connection, ConnectionIndex, InsertIndex, Interpolation, LaneIndex, Modulator, ModulatorKind,
@@ -215,7 +215,12 @@ fn assert_plays_the_same(project: &Project, blocks: usize, heard: &[u8], case: &
     before
 }
 
-/// A sampler and three synthesizers with both inserts, all modulators, connections, and
+/// The inserts of each track in the second and in the last place. The first place holds a
+/// filter.
+const SECOND_INSERTS: [&ModuleDescriptor; 4] = [&DISTORTION, &EQ, &COMPRESSOR, &RING_MODULATOR];
+const LAST_INSERTS: [&ModuleDescriptor; 4] = [&FILTER, &FILTER, &FILTER, &GATE];
+
+/// A sampler and three synthesizers with all inserts, all modulators, connections, and
 /// lanes. The notes of a chord are not in the order in which a save stores them.
 fn project() -> Project {
     let mut project = Project::new();
@@ -237,8 +242,8 @@ fn project() -> Project {
     }
     for on in 0..4 {
         add_module(&mut project, on, insert(0), &FILTER);
-        add_module(&mut project, on, insert(1), &DISTORTION);
-        add_module(&mut project, on, insert(2), &FILTER);
+        add_module(&mut project, on, insert(1), SECOND_INSERTS[usize::from(on)]);
+        add_module(&mut project, on, insert(2), LAST_INSERTS[usize::from(on)]);
         add_module(&mut project, on, Place::Channel, &CHANNEL);
         connect(&mut project, on);
         fill_clip(&mut project, on);

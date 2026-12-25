@@ -4,7 +4,7 @@
 | --- | --- |
 | Status | Draft |
 | Date | 2026-12-24 |
-| Applies to | The portable crate `vave-engine`, of which the parts of steps 8, 9, and 12 in Section 15 exist: tracks, instruments, voices, inserts, sends, mixer, and safety limiter |
+| Applies to | The portable crate `vave-engine`, of which every step in Section 15 exists except 15 and a part of 17: tracks, instruments, voices, inserts, sends, mixer, and safety limiter |
 
 ## Abstract
 
@@ -62,6 +62,8 @@ Section 2 of `docs/design/architecture.md` defines block, control tick, track, i
 5. Run the inserts in the order of their slots, and then the level and pan of the channel.
 6. End each voice in `vave-mod` whose envelope has finished.
 
+The private type `Chain` in the module `track` holds these steps. `Chain::start_block` does what comes before the first tick, and `Chain::apply` handles one event. The plan of Section 10.1 fits into these two places. The first can end voices before the events, and the second can refuse a new note and count it as dropped. Neither does so yet, and `TrackInput` has no field for a plan.
+
 A voice renders the part of the tick before its stored frame with its old settings and the rest with the new ones. A note therefore starts and ends on its exact frame, although parameters change once per tick.
 
 ### 3.3. Length of the Tick
@@ -88,7 +90,7 @@ fn limit_voices(&mut self, count: u8, modulation: &mut TrackModulation);
 - `Placement` comes from the choice of the voice (Section 5.1) and is `Started`, `Dropped`, or `Silent`. `Started` names the voice and says whether it was free, sounded, or would have started another note in the same tick. In the last case, that other note is lost. `Placement::has_lost_note` covers both ways to lose a note, and the track counts one dropped note for each (proposal).
 - `TickContext` holds the `TrackModulation`, the recordings, and the tempo in quarter notes per frame. `with_loops` adds the loops of Section 4.3.3, without which a hit of `Metal` is silent. `TickBuffer` is `[f32; TICK_FRAMES]`. `render` writes over both buffers.
 - `render` gets the report as an argument of its own, because only the tick shows whether a recording is missing (proposal). It counts one `Fault::SilentRecording` in the first tick of such a note. The sampler already drops a note without a recording in `note_on`, so it counts this fault only if the recording disappears between `note_on` and the tick. The rejected alternative was a report inside `TickContext`, which would make the context mutable for one counter.
-- `limit_voices` serves the case of overload (Section 10). The track calls it before the events of the first tick of a block. `Kit::end_oldest_hit` ends the one hit that started first, in the ring-down, and lowers no limit (Section 4.3.5).
+- `limit_voices` serves the case of overload (Section 10). The track is to call it before the events of the first tick of a block, which comes with step 15. `Kit::end_oldest_hit` ends the one hit that started first, in the ring-down, and lowers no limit (Section 4.3.5).
 - `note_values` of the module `note` turns a `NoteStart` into the `NoteValues` for `vave-mod`, and `pan_gains` gives the two gains of Section 7.4 for the pan of a voice and of its note. `ParameterTable` of the module `context` holds the places of the parameters of a module. All three instruments use them (proposal).
 - `note_on` chooses the voice before the tick is computed. All other parameters of the sound, and the recordings of the kit, are read afterwards in `render`, so a value that a lane sets on the step of the note already applies to it.
 - The choice of the voice itself needs `Voices` of the synthesizer earlier. `TrackModulation::next_choice` gives the value that this list has after the next tick, with the segments that the events of this tick have set (proposal). It works because no modulator moves a list.
@@ -1119,7 +1121,7 @@ Shared places 1 to 7 stay empty in the first version. A shared module holds at m
 - The channel sets the level and the pan of a track and gives the levels of its two sends to the mixer. The gains and the sends move in a straight line over each tick.
 - The sends take the signal after the level, pan, and mute of the channel, so a quieter track also sends less.
 - The return of the reverb has a fixed factor of 0.25. Full-scale noise at the longest decay gave a peak of 3.1 (Section 3.2 of `docs/design/benchmark.md`), which this factor brings below 1 for one track that sends at full level. Several tracks together can exceed 1, and the limiter then lowers the output.
-- The tempo is the difference between the positions of the first and the last tick of a block, divided by the ticks between them. The sequencer changes the tempo only at frame 0 of a block and a jump lies before the first of these positions, so the engine needs no further event. The positions go on while playback is stopped. If they do not move, the last tempo stays.
+- The tempo is the difference between the positions of the first and the last tick of a block, divided by the ticks between them. The positions are rounded, so a steady song gives slightly different values. A new value therefore counts only if it differs from the last one by more than 0.001% (proposal). The smallest step of the tempo is 0.003% at 300 BPM, where it is smallest. Each track measures the tempo in the same way. The sequencer changes the tempo only at frame 0 of a block and a jump lies before the first of these positions, so the engine needs no further event. The positions go on while playback is stopped. If they do not move, the last tempo stays.
 - A synchronized delay longer than the line is halved until it fits. The delay kernel glides to each new time by itself. A change below 0.25 frames is left out, because the measured tempo of a steady song differs a little from block to block.
 - The mixer sets its kernels once per block.
 - `Delay level`, `Reverb level`, and `Master level` move to a new value in a straight line over the 128 frames of the next block (proposal). A turned knob gives a new value in each block, so the line goes on without a break.
@@ -1224,7 +1226,14 @@ The ceiling limits the level of the signal and not the loudness of the speaker o
 
 ## 9. Changes During Playback
 
-The firmware owns the `Patch` of each track and passes the changes of a block in `TrackInput`. The engine applies them before the events of the first tick. A block has at most 32 changes per track.
+This section describes the goal. Step 15 of Section 15 brings the parts of it that are missing. Until then, these rules hold:
+
+- A change of the instrument to another kind, and each `load`, start the new instrument at once, without a fade. The old sound stops within a tick, which can click.
+- After a `load`, the insert slots crossfade as they do after a single change, and the gains of the channel ramp from where they were.
+- A new instrument plays the notes that start in the same block.
+- A single change that sets the same kind of instrument again keeps the voices.
+
+The firmware owns the `Patch` of each track and passes the changes of a block in `TrackInput`. The engine applies them before the events of the first tick. A block has at most 32 changes per track, which is the constant `PATCH_CHANGES`. A track applies the first 32 of a longer list. The rest is lost, and one refused change counts for all of it (proposal). A caller sends a whole kit, which is about 121 changes, as a `load`.
 
 | Change | What is heard |
 | --- | --- |
@@ -1513,6 +1522,15 @@ The table takes a block of each planned load with division A and pressure 0 in w
 | `song-slowest` | -126 | 5 of 8 | -137 | 4 of 8 |
 | `song-synthesizers` | -126 | 5 of 8 | -9 | 1 of 8 |
 
+The table of costs is never lower than the kernels `song-*`, which play the real tracks. The sums take the notes that these kernels start (calculated from the table):
+
+| Kernel | By the table, CPU0 | By the kernel, CPU0 | By the table, CPU1 | By the kernel, CPU1 |
+| --- | --- | --- | --- | --- |
+| `song-busy` | 335 | 279 | 656 | 573 |
+| `song-slowest` | 466 | 456 | 803 | 708 |
+
+Two entries explain most of the difference on CPU1. `INSERTS_AND_CHANNEL` comes from the hand-made inserts, among them an EQ. `MIXER` includes the EQ and the compressor of the master chain, which the engine does not have yet. The plan can therefore end voices in blocks that would fit by the kernels.
+
 `song-busy` with a usual patch therefore loses no voice, even in the block in which a kit replaces its four dearest hits and all other voices start.
 
 With 44% of a block for CPU0 in place of 40%, 36 more are left there. On CPU0, `song-busy` with every parameter moving and `song-breaks` then lose 1 voice, and `song-slowest` 4.
@@ -1536,9 +1554,9 @@ No function of the audio path returns an error or panics. Each fault has a count
 
 | Fault | Reaction |
 | --- | --- |
-| Note without a voice, or with an unknown chop or hit | The note does not sound |
+| Note without a voice, or with an unknown chop or hit | The note does not sound. A note on a track without an instrument is silent and is not counted (proposal). |
 | Patch change that `TrackModulation` refuses | It is skipped. The copies of the patch differ, so the firmware loads the whole patch. |
-| Unknown module kind | The slot stays empty |
+| Unknown module kind | The slot or the place of the instrument stays empty. The fault is counted once for each such module. |
 | Sampler: the recording of a chop is missing, has the wrong format, or ends before the chop starts | The note is dropped, and the sounding chop goes on. If the recording disappears after `note_on`, the chop is silent. |
 | Kit: missing recording, or `RecordingError` from a recording of the wrong format | The recording is silent for this note, and the tone of the hit plays on |
 | Output block of a track with a sample that is not finite | The block becomes silent, and the instrument and the inserts start anew |
@@ -1563,7 +1581,22 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 | Reserve | 448 | |
 | Total | 32,768 | |
 
-The kit with the drum models takes 2,600 bytes on a target with addresses of 32 bits (measured with `size_of`). The largest parts are the last two ticks of its 4 voices, with 1,024 bytes, and the state of 4 hits, with 324 each. The largest model takes 280 bytes. A hit shares its memory between a model and the parts of a hybrid hit, because it never has both, and the noise shares the memory of the decoder. The kit needs no `ParameterTable`, because its parameters follow each other in the patch.
+These sizes were measured with `size_of` on a target with addresses of 32 bits:
+
+| Type | Bytes |
+| --- | --- |
+| `Engine` | 45,860 |
+| `Track` | 9,992, of the 15,360 that the limits allow without the reserved rows |
+| `TrackModulation` | 5,732 |
+| `Kit`, `Synthesizer`, `Sampler` | 2,600, 1,532, and 556 |
+| `InsertSlot` | 164 |
+| `TrackAudio` | 1,056 |
+| `TrackReport`, `Channel` | 64 and 40 |
+| `Mixer`, without the lines of the delay and the reverb | 5,892 |
+
+A track has one instrument at present, so the second instrument of the table is still to come with step 15.
+
+The largest parts of the kit are the last two ticks of its 4 voices, with 1,024 bytes, and the state of 4 hits, with 324 each. The largest model takes 280 bytes. A hit shares its memory between a model and the parts of a hybrid hit, because it never has both, and the noise shares the memory of the decoder. The kit needs no `ParameterTable`, because its parameters follow each other in the patch.
 
 No instrument needs more than 4 voices in `vave-mod`, because tails have none there.
 
@@ -1593,6 +1626,11 @@ The limits leave room for what exists. These depths include every function below
 | `Synthesizer::render`, with the frame of the kernel `synthesizer`, into which the compiler puts it | 1,548 |
 | `Kit::render`, the deepest that renders, with the frame of the kernels `kit-*`, into which the compiler puts it | 1,768 |
 | The function of the kernel `synthesizer` that creates a synthesizer | 1,648 |
+| `Instrument::replace`, which starts a new instrument in its place | 1,700 |
+| `ReverbSend::run` | 1,792 |
+| `Track::render`, with the frame of the kernels `song-*`, into which the compiler puts it | 2,892, through `Instrument::replace`. The path through `Kit::render` takes 2,836. |
+
+The largest frames of the engine in these songs are those of `Instrument::replace` with 1,652 bytes, `Kit::render` with 1,524, and `Track::render` with 1,192. All stay below 2 KiB.
 
 `vave-dsp-check` uses up to 4,840 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,164 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
 
@@ -1628,10 +1666,11 @@ For the end of a chop whose pitch rises, the comparison with the sound that goes
 
 ### 12.2. Tests of the Engine
 
-The tests of whole tracks will drive the engine with a real `Sequencer`, because only `vave-seq` can fill a `BlockOutput`. Live notes set the exact frame of each start and end. The tests of the kit pass each `NoteStart` to the kit themselves.
+The tests of whole tracks drive the engine with a real `Sequencer`, because only `vave-seq` can fill a `BlockOutput`. Live notes set the exact frame of each start and end. The tests of the kit pass each `NoteStart` to the kit themselves.
 
-- Same output for any division: with constant parameters and without sweep and glide, a note that starts on any frame of a block gives the same bits as one that starts on frame 0, shifted by that number of frames. With free modulators, a whole sequence that is shifted by any number of ticks gives the same track output, shifted by as many ticks.
-- Any split between the cores: every order of the 4 tracks, and every order of the delay and the reverb, gives the same bits.
+- Same output for any division: with constant parameters and without sweep and glide, a note that starts on any frame of a block gives the same bits as one that starts on frame 0, shifted by that number of frames. With free modulators, a whole sequence that is shifted by any number of ticks gives the same track output, shifted by as many ticks. The mix of four tracks with the delay does the same. The test of the mix leaves out the reverb, whose echoes move with the time since its start, and the modulators that belong to a track.
+- Parts of a track: for random songs, a track gives the same bits as its modulation, instrument, slots, and channel, which a test joins by itself in the order of Section 3.2.
+- Any split between the cores: every order of the 4 tracks, and every order of the delay and the reverb, gives the same bits. So does each of the 16 divisions of the tracks between two threads, with the sends on different threads and with copies of what passes between them.
 - Tick length: the tests use `TICK_FRAMES` and no number, and pass with 32 and with 64 frames.
 - Clicks: a loud tone of 40 to 55 Hz is replaced, except in the kit (Section 5.6), released, taken over by a note of another level, and muted, each at its peak and at its zero crossing, and its instrument and inserts are changed. The kit gives a sine. So does the sampler, from a recording of 3 bits that plays at 4 times its speed. The noise of the format then lies more than 10 dB below the limit, and a test checks that. The synthesizer gives a saw through its low-pass filter, and the test compares it with the same sound without the event. The new sound is silent or subtracted. The energy of the difference stays below the limits of Section 12.1 for the event, in the same measure. A linear fade over 32 frames has to fail this test.
 - Replaced hits: `vave-dsp` holds the limits for the clicks and the thumps of the ring-down. In the engine, a replaced hit leaves the same bits as a `RingDown` that gets its last 64 samples, on any frame of a tick and at the edge of a block. One case is a hit that is replaced one tick after its start, after a loud one on the same voice. The clearing of the older buffer matters only there, and without it the output is wrong by up to 1.10 at full scale (measured in simulation).
@@ -1649,13 +1688,13 @@ The tests of whole tracks will drive the engine with a real `Sequencer`, because
 - Inserts: each one gives the bits of its kernel while all its parameters jump, and the tests of `vave-dsp` compare the kernels with models of 64 bits. Silence stays exactly silent at any setting. No step of a knob clicks, apart from the opening of the gate, and no change from one insert to another does (Section 8.1).
 - Output block: a block with a NaN or an infinity at any place becomes silent and is counted.
 - Limiter: for random input up to the largest `f32`, with random changes of the mixer and of the tempo, every sample stays within the ceiling. `vave-dsp` tests the kernel with NaN and infinities.
-- Changes: random patches, modules, and mixer changes in every block for 60 s keep the output finite, and a refused change is counted. After a change to another instrument, no note of the new one is lost, apart from those that Section 5 drops. After a `load` with the same instrument, no voice goes on, and each one that sounded ends.
+- Changes: random patches, modules, and mixer changes in every block for 60 s keep the output finite and within the ceiling, and a refused change is counted. `just test-host` runs a short form, and `just test-host-long` the 60 s. After a change to another instrument, no note of the new one is lost, apart from those that Section 5 drops. After a `load` with the same instrument, no voice goes on, and each one that sounded ends.
 - Overload, which the module `overload` passes: for random loads of two tracks with up to 10 voices and notes, the plan equals the best one that a plain model finds among all choices. The model has its own sums. The plan never exceeds the budget unless the last new note of each track does so alone, every loss is needed, a protected voice goes only if it does not fit beside newer protected ones, and the same input gives the same plan. The real `Voices` of each instrument, which carry out random plans, never cost more than the plan says by the table, with notes in every tick, unison, chokes, and changed limits. The same holds for the real `Kit` with 4 models and with chokes, where all hits of a kit play the same model. That test leaves out the plans that the present kit cannot carry out (Section 10.1).
 - Pressure, which exists too: one spike, a lasting overload, a song that fills each level, one that stays between two thresholds, and one that goes back and forth between two levels. From each level, random songs whose costs the table describes rightly come back to 0, also if their last new notes exceed the budget, and if their blocks take up to 9% more than planned.
 - Overload, with the real parts: the plan keeps the budget while notes start in every tick, `song-busy` with a usual patch ends no voice, and a repeated hit in a kit that fits ends no voice of another track.
 - Extremes (TEST-16, TEST-18): silence, all parameters at their ends, truncated recordings, and a step index above 88 cause no panic.
 
-`vave-kernels` gets one kernel for each instrument and one for a song on 4 tracks, which play for 2 s with changes of modules. The kernels `synthesizer`, `sampler`, and `kit-*` exist. Each plays 8 blocks and changes no module. The kernel `inserts` runs three slots for 24 blocks with all six inserts and changes all slots at once. The kernel `waveform` checks the columns of Section 4.2.5, and the kernel `mixer` the channels and the mixer (Section 8.2.3). The kernels `voice-plan` and `voice-plan-quiet` run the plan of Section 10.1. `just check-device-dsp` compares their digests with target code. The song kernel then replaces the hand-made tracks of the full load in the benchmark, so that `just device-cost` estimates the code that will ship. Until then, both exist.
+`vave-kernels` has kernels for each instrument and for a song on 4 tracks. The kernels `synthesizer`, `sampler`, and `kit-*` play 8 blocks and change no module. The kernel `inserts` runs three slots for 24 blocks with all six inserts and changes all slots at once. The kernel `waveform` checks the columns of Section 4.2.5, and the kernel `mixer` the channels and the mixer (Section 8.2.3). The kernels `song-*` play the whole engine with the sequencer for 8 blocks, and no module changes in them (Section 5.6 of `docs/design/benchmark.md`). The kernels `voice-plan` and `voice-plan-quiet` run the plan of Section 10.1. `just check-device-dsp` compares their digests with target code. The song is to replace the hand-made tracks of the full load in the benchmark. Until then, both exist.
 
 ### 12.3. Tests of the Noise Kernel
 
@@ -1712,6 +1751,7 @@ pub const DRUM_TRACKS: usize = 2;
 pub const SOUNDING_HITS: usize = 4;
 pub const SYNTHESIZER_VOICES: usize = 4;
 pub const DELAY_SAMPLES: usize = 44_108;
+pub const PATCH_CHANGES: usize = 32;
 
 pub enum Pressure { Zero, One, Two, Three }
 pub struct MixerChange { number: u8, value: Norm }
@@ -1724,7 +1764,7 @@ pub struct Lines<'a> {
 
 impl Engine {
     pub const fn new() -> Self;
-    pub fn split(&mut self) -> (&mut [Track; TRACKS], &mut Mixer);
+    pub const fn split(&mut self) -> (&mut [Track; TRACKS], &mut Mixer);
 }
 impl Track {
     pub const fn new() -> Self;
@@ -1734,6 +1774,8 @@ impl Track {
 }
 impl<'a> TrackInput<'a> {
     pub const fn new(track: TrackIndex, events: &'a BlockOutput, recordings: &'a [Recording<'a>]) -> Self;
+    pub const fn with_chops(self, chops: &'a Chops) -> Self;
+    pub const fn with_loops(self, loops: Loops<'a>) -> Self;
     pub const fn with_patch(self, patch: &'a Patch) -> Self;
     pub const fn with_changes(self, changes: &'a [PatchChange]) -> Self;
     pub const fn with_shown(self, parameters: &'a [ParameterIndex]) -> Self;
@@ -1844,6 +1886,9 @@ impl Waveform {
 pub fn check_instruments(kinds: [Option<ModuleKind>; TRACKS]) -> Result<(), InstrumentLimit>;
 ```
 
+- `TrackInput::with_chops` lends the chops of a sampler, and the caller does so in each block, as with the recordings (proposal). A track that starts its sampler anew, after a `load` or a faulty block, therefore has its chops again in the next block. The rejected alternative was a change of a single chop as an event, which a new sampler would have missed.
+- `TrackInput::with_loops` lends the loops of Section 4.3.3 in each block.
+- `Engine` has no function that checks the instruments. The caller has `check_instruments` for that (Section 9).
 - `TrackAudio` and `StereoBlock` hold plain numbers, are `Clone`, and contain no reference. The firmware can therefore copy them through the mailbox with a check word (HW-6, HW-7), and the engine accepts the copy.
 - `TrackAudio` holds the block after the channel and the two send levels for the end of each tick. It also suits the 4 USB tracks of OD-20. `finish` stores the peaks and checks the block (Section 10.2). It returns `false` for a block that it made silent, after which the track starts its instrument and its inserts anew.
 - `Sum::run` writes three blocks: the sum for the master and the inputs of the two sends. `output` of a send holds its sound after its return level. The units take blocks and not each other, so the firmware can copy a block to the other core.
@@ -1885,7 +1930,8 @@ The rejected alternative was a division by voices, which balances better but nee
 | `insert`, `slot` | The inserts, and the slot that holds two of them |
 | `overload` | The plan under overload, the costs, and the pressure (Section 10.1) |
 | `audio`, `channel` | The blocks that go to the mixer, and the last step of a track |
-| `track`, `mixer`, `engine` | The units of work and their owner |
+| `tempo` | The tempo that the positions of the blocks give |
+| `track`, `mixer`, `engine` | The units of work and their owner. The enum `Instrument` is a submodule of `track`. |
 
 The modules `chops`, `waveform`, `voices`, `context`, `note`, `sampler`, `kit`, `synthesizer`, `slot`, `overload`, `channel`, and `mixer` are public (proposal). The tests of the crate use its public interface and test each instrument before a track exists.
 
@@ -1908,10 +1954,10 @@ Each step is a change of its own that passes `just check`, is reviewed, and is m
 | 11 | Modules `sampler`, `chops`, and `waveform`, which exist | 6, 7, 8 |
 | 12 | Modules `insert` and `slot`, with the crossfade, which exist | 7, 8 |
 | 13 | Modules `audio`, `channel`, and `mixer`, with sends and limiter, which exist | 5, 8 |
-| 14 | Module `track`: the order of a tick, one instrument of each kind, the inserts, the channel, and the counters | 9 to 12. A first part needs only 9. |
+| 14 | Module `track`: the order of a tick, one instrument of each kind, the inserts, the channel, and the counters, which exist | 9 to 12 |
 | 15 | Changes of modules and patches during playback, the calls of `overload`, and what a `load` does while a tail sounds (Section 9) | 14, complete |
-| 16 | Module `engine`: the four tracks with the mixer, and the tests for any split | 13, 14. A first part needs 13 and the first part of 14. |
-| 17 | `vave-kernels`: the four kernels and their digests, and the engine as the full load of the benchmark | 15, 16 |
+| 16 | Module `engine`: the four tracks with the mixer, and the tests for any split, which exist | 13, 14 |
+| 17 | `vave-kernels`: the kernels and their digests, which exist, a song that changes modules, and the engine as the full load of the benchmark | 15, 16 |
 | 18 | `vave-dsp`: the kernel `noise`, with the tests of Section 12.3, which exists. It has a late number so that the others stay as they are. | 6 |
 | 19 | `vave-dsp`: the module `drums` with the tests of Section 12.4, which exists | 6 |
 
@@ -1934,15 +1980,6 @@ Steps 10 and 11 need no other source file, except the two modules beside the sam
 A step that finds a fault in a shared module fixes it in a change of its own, which is merged first. The documentation of the crate in `lib.rs` and Project Status of `AGENTS.md` say which instruments do not exist. Each step corrects these sentences last, after it has taken over `main`.
 
 The longest chain is 2, 3, 7, one of 9 to 11, 14, 15, 17, with step 8 beside step 7.
-
-A short path leads to a first sound in the host tests with the synthesizer alone. It takes steps 1 to 9 and 13, and then the first parts of steps 14 and 16, each merged as a change of its own:
-
-| Step | First part | Left out until later |
-| --- | --- | --- |
-| 14 | The order of a tick, `Instrument` with `Empty` and `Synthesizer`, the channel, and the counters | The variants `Kit` and `Sampler` (after steps 10 and 11), and the insert slots (after step 12). A track passes its sound from the instrument straight to the channel. |
-| 16 | `Engine` with four tracks and the whole mixer, and the tests for any split with synthesizer tracks | The same tests with kit, sampler, and inserts, and the use of `check_instruments` |
-
-In this path, the instrument is set before playback, because its change belongs to step 15.
 
 ## 16. Open Questions
 
