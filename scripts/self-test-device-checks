@@ -287,6 +287,26 @@ assemble_calls "${work}/loop.elf" <<'EOF'
     rts
 EOF
 
+# Links an image with one function of the engine, which holds the lines on standard input.
+assemble_engine() {
+    {
+        printf '    .globl _start\n_start:\n    call _ZN11vave_engine5otherE\n1:\n    goto 1b\n'
+        printf '    .type _ZN11vave_engine5otherE,@function\n_ZN11vave_engine5otherE:\n'
+        cat
+    } | assemble "$1.o"
+    "${toolchain}/llvm/bin/ld.lld" --image-base=0 --section-start=.text=0x02000120 -o "$1" "$1.o"
+}
+assemble_engine "${work}/large-frame.elf" <<'EOF'
+    [--sp] = {rets, r15-r4}
+    sp += -2000
+    sp += 2000
+    {pc, r15-r4} = [sp++]
+EOF
+assemble_engine "${work}/unknown-frame.elf" <<'EOF'
+    sp = r4
+    rts
+EOF
+
 # Gives an image other sizes of its stacks.
 resize_stacks() {
     "${toolchain}/llvm/bin/llvm-objcopy" --strip-symbol="$2" --add-symbol "$2=$3" "${images}/vave-firmware.elf" "$1"
@@ -386,6 +406,11 @@ expect_depth_failure "of the 2048 bytes of the main stack, and 1024 must stay un
 expect_depth_failure "of the 1280 bytes of the stack of the interrupts, and 1024 must" small-interrupts.elf
 expect_depth_failure "vave_exception_entry uses 4 bytes of a stack" exception-stack.elf
 expect_depth_failure "it does not hold vave_exception_entry" no-exception.elf
+
+expect_failure "the frame of vave_engine::other has 2052 bytes, above 2048" \
+    "${root}/scripts/check-frame-sizes" "${work}/large-frame.elf"
+expect_failure "it moves the stack in" "${root}/scripts/check-frame-sizes" "${work}/unknown-frame.elf"
+expect_failure "it holds no function of the engine" "${root}/scripts/check-frame-sizes" "${work}/none.elf"
 
 expect_failure "holds the clock switch 0 times" "${root}/scripts/check-clock-code" "${work}/none.elf"
 expect_failure "calls another function" "${root}/scripts/check-clock-code" "${work}/call.elf"

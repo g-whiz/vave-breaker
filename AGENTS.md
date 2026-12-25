@@ -167,6 +167,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | The interface or its image | `just test-host`, `just check-device-prototype`. `just interface-screens DIRECTORY` draws the screens, `just emulator-page` shows the image in the browser, and `just interface-page` shows the page of the simulation. |
 | Unsafe code, a crate, or a feature of the firmware, or the scripts that record a build | `just check-device-build-record`, `just check-device-flash-code`, `just check-device-self-test` |
 | Code that the firmware runs, or the sizes of its stacks | `just check-device-stack-depth` |
+| Code of the sound engine with large values on the stack | `just check-device-frame-sizes` |
 | The package, its scripts, or its parser | `just check-device-package`, `just test-emulator-runner`, `just check-device-self-test` |
 | Rust code, for everything that compiles on the host | `just check-host` |
 | One part of it | `just check-host-clippy`, `just check-host-doc`, `just check-host-doctest`, `just test-host` |

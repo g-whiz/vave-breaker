@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOT'
+usage: check-frame-sizes FILE.elf ...
+
+Checks that no function of the sound engine has a stack frame above 2,048 bytes,
+because its largest functions call each other on one stack. Prints the largest frame,
+and exits 1 when a larger one exists or when a function moves the stack in a way that
+the check does not know.
+
+It looks at the functions of vave-dsp, vave-mod, vave-seq, and vave-engine that the
+image holds under their own names. It adds up everything that a function takes from the
+stack, also on paths that exclude each other, so it can only overestimate. What the
+compiler puts into a function of another crate counts there, and the check does not
+look at it.
+EOT
+}
+
+case "${1:-}" in
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    "")
+        usage >&2
+        exit 2
+        ;;
+esac
+
+# shellcheck source=scripts/device-toolchain.bash
+source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
+use_toolchain
+
+limit=2048
+
+for file in "$@"; do
+    # The section with the code also holds tables, whose bytes can look like any
+    # instruction, so only the symbols of functions count.
+    functions="$("${toolchain}/llvm/bin/llvm-readelf" --symbols --wide "${file}" |
+        awk '$4 == "FUNC" { print $2 }' | sort --unique)"
+    listing="$("${toolchain}/llvm/bin/llvm-objdump" --disassemble --demangle --no-show-raw-insn "${file}")"
+    frames="$(awk '
+        # Returns the number of registers in a list such as "rets, r15-r4".
+        function registers(list, parts, ends, count, total, number) {
+            count = split(list, parts, ",")
+            for (number = 1; number <= count; number++)
+                total += split(parts[number], ends, "-") == 2 ? substr(ends[1], 2) - substr(ends[2], 2) + 1 : 1
+            return total
+        }
+        NR == FNR { functions[$1]; next }
+        /^[0-9a-f]+ <.*>:$/ {
+            name = substr($0, index($0, "<") + 1)
+            sub(/>:$/, "", name)
+            is_checked = $1 in functions && name ~ /^<*vave_(dsp|mod|seq|engine)::/
+            place = $1
+            if (is_checked) {
+                names[place] = name
+                frames[place] = 0
+            }
+            next
+        }
+        !is_checked { next }
+        match($0, /\[--sp\] = .*/) {
+            list = substr($0, RSTART + 9)
+            gsub(/[{}#[:space:]]/, "", list)
+            frames[place] += 4 * registers(list)
+            next
+        }
+        match($0, /sp \+= -?[0-9]+/) {
+            move = substr($0, RSTART + 6, RLENGTH - 6) + 0
+            if (move < 0) frames[place] -= move
+            next
+        }
+        /(^|[^a-z])sp [^ <>=!]?= |--sp/ { print "unknown", name ":" $0 }
+        END { for (place in frames) print frames[place], names[place] }
+    ' <(printf '%s\n' "${functions}") <(printf '%s\n' "${listing}"))"
+    [[ -n "${frames}" ]] || die "${file}: rejected, it holds no function of the engine"
+    if unknown="$(grep '^unknown ' <<<"${frames}")"; then
+        die "${file}: rejected, it moves the stack in"$'\n'"${unknown#unknown }"
+    fi
+    read -r largest name < <(sort --numeric-sort --reverse <<<"${frames}")
+    ((largest <= limit)) || die "${file}: rejected, the frame of ${name} has ${largest} bytes, above ${limit}"
+    printf '%s: the largest frame of the engine has %s bytes, in %s\n' "${file}" "${largest}" "${name}"
+done

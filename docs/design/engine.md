@@ -1251,14 +1251,14 @@ Neither changes the ordinary limits, and `limit_voices` stays for a limit from o
 
 #### Costs
 
-The table is in `overload::costs`, with the origin of each figure, and nowhere else. The hits take the figures of four equal hits in Section 4.3.5, rounded up. Four kinds differ from them. The later blocks of a bass drum take the kernel of its model, which gives 2 more. A cymbal takes what the kernel `kit-models` leaves for it beside 3 snares, and a hi-hat and a cowbell the figure of a single hit with what a hi-hat adds more beside a cymbal, because each of them has to pay for the oscillators alone. The cymbal and the cowbell are separate kinds. A single hit costs up to 5 less than the table says. The unit replaces all of them. `just check-device-cost-table` compares the table with the estimates of the kernels, and fails if a figure is more than 2% lower, or more than 10% higher. For the plan itself and the ring-down of a kit, which are small, 80% is allowed. It does not see these figures, because no kernel measures them alone:
+The table is in `overload::costs`, with the origin of each figure, and nowhere else. The hits take the figures of four equal hits in Section 4.3.5, rounded up. Four kinds differ from them. A bass drum takes the kernel of its model, which gives 1 more for the start and 2 more for the later blocks. A cymbal takes what the kernel `kit-models` leaves for it beside 3 snares, and a hi-hat and a cowbell the figure of a single hit with what a hi-hat adds more beside a cymbal, because each of them has to pay for the oscillators alone. The cymbal and the cowbell are separate kinds. A single hit costs up to 5 less than the table says. The unit replaces all of them. `just check-device-cost-table` compares the table with the estimates of the kernels, and fails if a figure is more than 2% lower, or more than 10% higher. For the plan itself and the ring-down of a kit, which are small, 80% is allowed. It does not see these figures, because no kernel measures them alone:
 
 - a hit with a tone alone, and one with noise
 - the ring-down of a synthesizer or a sampler, and the later blocks of any ring-down
 - the snare and the cymbal of a usual patch, of which it sees only the sum of 3 snares and a cymbal
-- the difference between a hit that starts and one that sounds, of which it sees only the sum of 4 hits
+- the start of a hit with a recording, of which it sees only the sum of 4
 - the end of a bass drum, whose ring-down costs more than that of the hits in the kernels
-- the level, the pan, and the settings of a single hit, for which it adds a constant
+- the level, the pan, and the settings of a single hit, and the start of its modulators, for which it adds a constant
 
 The function `plan` relies on no value. The table rounds to thousands. The examples below use the nearest figures of the synthesizer, which are 32 for a new voice and 27 for each later block if every parameter moves, and 28 and 23 with a usual patch.
 
@@ -1591,7 +1591,7 @@ The mixer has its kernels and five stereo blocks of 1,024 bytes: three in the su
 These limits are proposals. They hold for each core on which the engine runs:
 
 - The engine uses at most 6 KiB of stack below its entry. This includes the functions of `vave-dsp`, `vave-mod`, and `vave-seq` that it calls.
-- No function has a frame above 2 KiB.
+- No function has a frame above 2 KiB. `just check-device-frame-sizes` checks this.
 - Large values are built in place, in the static that holds them. A function that returns a large value, or takes one by value, can put a copy into the frame of each function on the way.
 - A function that builds a large value does not call the code that renders, because its frame would stay below all of it.
 
@@ -1604,17 +1604,17 @@ The limits leave room for what exists. These depths include every function below
 | `Reverb::process` | 1,428 |
 | `TrackModulation::tick` | 592 |
 | `Synthesizer::render`, with the frame of the kernel `synthesizer`, into which the compiler puts it | 1,548 |
-| `Kit::render`, the deepest that renders | 2,600, through `Metal::render` |
+| `Kit::render`, the deepest that renders | 2,608, through `Metal::render` |
 | The function of the kernel `synthesizer` that creates a synthesizer | 1,648 |
 | `Instrument::replace`, which starts a new instrument in its place | 1,720 |
 | `ReverbSend::run` | 1,792 |
-| `Track::render`, with the frame of the kernels `song-*`, into which the compiler puts it | 3,816, through `Kit::render`. The path through `Instrument::replace` takes 2,936. |
+| `Track::render`, with the frame of the kernels `song-*`, into which the compiler puts it | 3,824, through `Kit::render`. The path through `Instrument::replace` takes 2,936. |
 
-The largest frames of the engine in these songs are those of `Instrument::replace` with 1,672 bytes, `Kit::render` with 2,012, and `Track::render` with 1,216. All stay below 2 KiB, and `Kit::render` by only 36 bytes. A larger model has to come with a smaller frame there.
+The largest frames of the engine in these songs are those of `Instrument::replace` with 1,672 bytes, `Kit::render` with 2,020, and `Track::render` with 1,216. All stay below 2 KiB, and `Kit::render` by only 28 bytes. A larger model has to come with a smaller frame there.
 
 `vave-dsp-check` uses up to 4,800 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,164 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
 
-No check measures the engine alone. `just check-device-stack-depth` covers its calls on CPU0 once the firmware contains it.
+`just check-device-frame-sizes` checks each frame in `vave-dsp-check` and not their sum (Section 5 of `docs/design/device-toolchain.md`). `just check-device-stack-depth` covers the calls of the engine on CPU0 once the firmware contains it.
 
 ## 12. Host Tests
 

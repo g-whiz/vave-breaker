@@ -171,6 +171,8 @@ A frame that skips the last 1,024 bytes without a write to them is therefore cer
 
 The largest sums are 2,908 bytes for the main stack and 712 bytes for that of the interrupts, both in the test build (calculated by the check). The emulator measured 2,908 and 636 bytes there. `vave-dsp-check` is not part of this check.
 
+`just check-device-frame-sizes` looks at `vave-dsp-check` and fails if a function of `vave-dsp`, `vave-mod`, `vave-seq`, or `vave-engine` has a frame above 2,048 bytes, which is the limit of Section 11.1 of `docs/design/engine.md`. It adds up everything that a function takes from the stack, so it can only overestimate. It does not see the functions of the engine that the compiler puts into those of a kernel.
+
 The USB driver of `fm1` needs two parts of the chip that the emulator leaves out (Section 4 of `docs/research/rust-toolchain.md`). The runner puts them on the emulated bus, with the behaviour that the driver expects [BSP-COPY]:
 
 - The memory-copy unit at `0x41300`. A copy is done at once and never fails.
