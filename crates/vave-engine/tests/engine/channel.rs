@@ -180,3 +180,21 @@ fn a_block_with_a_sample_that_is_not_finite_becomes_silent_and_is_counted() {
         }
     }
 }
+
+#[test]
+fn the_peaks_of_a_sound_that_has_died_away_are_zero() {
+    let mut report = TrackReport::new();
+    for (sample, expected) in [
+        (1e-43, 0.0),
+        (-1e-39, 0.0),
+        (f32::MIN_POSITIVE, f32::MIN_POSITIVE),
+        (-0.25, 0.25),
+    ] {
+        let mut audio = TrackAudio::SILENT;
+        for (_, mut tick) in audio.ticks_mut() {
+            tick.channels()[1].fill(sample);
+        }
+        assert!(audio.finish(&mut report));
+        assert_eq!(report.peaks(), [0.0, expected]);
+    }
+}

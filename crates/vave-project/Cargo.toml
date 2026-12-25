@@ -14,5 +14,12 @@ vave-engine.workspace = true
 vave-mod.workspace = true
 vave-seq.workspace = true
 
+[dev-dependencies]
+vave-dsp.workspace = true
+
+[[example]]
+name = "music"
+test = true
+
 [lints]
 workspace = true

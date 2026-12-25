@@ -3,7 +3,7 @@ use vave_project::{PLACE_BYTES, PLACES};
 
 use crate::{
     LINE_SAMPLES,
-    engine::{self, kit},
+    engine::{self, kit, song},
     load::{DELAY_SAMPLES, FullLoad, Lines},
     project, sequencer,
 };
@@ -79,6 +79,21 @@ pub(crate) struct Lent<'a, S> {
     pub(crate) places: &'a mut StorePlaces,
 }
 
+/// The place of the state of a song.
+///
+/// The representation gives the empty place a tag of zero. An empty memory then holds only
+/// zeros, and an image does not store it in flash.
+#[derive(Clone, Debug)]
+#[repr(u8)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "the memory is a static of the device, which has no heap"
+)]
+enum SongPlace {
+    Empty = 0,
+    Song(song::State),
+}
+
 /// The memory that a caller lends to the kernels.
 ///
 /// Only one kernel runs at a time, so the states of all kernels share one place, which
@@ -88,11 +103,15 @@ pub(crate) struct Lent<'a, S> {
 /// The places are no part of a state. Each state has a constant as large as the largest
 /// one, so they would take their size in flash once for each kernel.
 ///
+/// The state of a song has a place of its own. An image holds a constant for each of the
+/// others, and every one of them is as large as the largest state in their place.
+///
 /// A device image keeps the memory in a static, because its stack is far smaller and
 /// lies above that of the interrupts.
 #[derive(Clone, Debug)]
 pub struct Memory {
     state: State,
+    song: SongPlace,
     line: [i16; LINE_SAMPLES],
     delay: [i16; DELAY_SAMPLES],
     places: StorePlaces,
@@ -108,6 +127,7 @@ impl Memory {
     pub const fn new() -> Self {
         Self {
             state: State::Empty,
+            song: SongPlace::Empty,
             line: [0; LINE_SAMPLES],
             delay: [0; DELAY_SAMPLES],
             places: [[0; PLACE_BYTES]; PLACES],
@@ -130,6 +150,7 @@ impl Memory {
     )]
     pub(crate) fn start<S: Shared>(&mut self) -> Lent<'_, S> {
         S::replace(&mut self.state);
+        self.song = SongPlace::Empty;
         clear(&mut self.line);
         clear(&mut self.delay);
         for place in &mut self.places {
@@ -140,6 +161,32 @@ impl Memory {
             reason = "the table gives each type one variant, which the line above stored"
         )]
         let Some(state) = S::find(&mut self.state) else {
+            unreachable!("the state is not the one that was stored");
+        };
+        Lent {
+            state,
+            line: &mut self.line,
+            delay: &mut self.delay,
+            places: &mut self.places,
+        }
+    }
+
+    /// Replaces the state of the last kernel with a new engine and its sequencer.
+    pub(crate) fn start_song(&mut self) -> Lent<'_, song::State> {
+        #[expect(
+            clippy::large_const_arrays,
+            reason = "moving a copy out of a static would take more than the stack"
+        )]
+        const NEW: SongPlace = SongPlace::Song(song::State::new());
+        self.state = State::Empty;
+        self.song = NEW;
+        clear(&mut self.line);
+        clear(&mut self.delay);
+        for place in &mut self.places {
+            place.fill(0);
+        }
+        #[expect(clippy::unreachable, reason = "the constant holds a state")]
+        let SongPlace::Song(state) = &mut self.song else {
             unreachable!("the state is not the one that was stored");
         };
         Lent {
