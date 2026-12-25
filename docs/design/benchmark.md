@@ -414,7 +414,7 @@ The tables show the slowest block of each load in thousands of cycles, with the 
 
 | Case at `"s"` | Both cores | CPU1 | CPU0 | Left on CPU1 | Other core, on CPU1 | Left on CPU0 | Other core, on CPU0 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Slowest load | 1,081 | 723 | 364 | -3 | 36 | -4 | 17 |
+| Slowest load | 1,083 | 724 | 365 | -3 | 35 | -4 | 17 |
 | The same with 2 synthesizer tracks on CPU0 | 1,111 | 723 | 395 | -2 | 36 | -36 | 18 |
 | With a control tick of 64 frames (OD-51) | 971 | 659 | 316 | 64 | 33 | 45 | 15 |
 | The same with 2 synthesizer tracks on CPU0 | 992 | 659 | 337 | 64 | 33 | 24 | 15 |
@@ -422,7 +422,7 @@ The tables show the slowest block of each load in thousands of cycles, with the 
 | The same with 2 synthesizer tracks on CPU0 | 1,063 | 675 | 395 | 47 | 33 | -36 | 18 |
 | With both | 923 | 613 | 316 | 111 | 30 | 45 | 15 |
 | The same with 2 synthesizer tracks on CPU0 | 944 | 613 | 337 | 111 | 30 | 24 | 15 |
-| Busy load | 996 | 669 | 333 | 53 | 33 | 28 | 15 |
+| Busy load | 997 | 670 | 334 | 52 | 32 | 27 | 15 |
 
 | Case at 3 | Both cores | CPU1 | CPU0 | Left on CPU1 | Other core, on CPU1 | Left on CPU0 | Other core, on CPU0 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -445,24 +445,24 @@ These cases keep no cycles on CPU0, by the calibrated value plus 3% and the work
 - At `"s"`: the slowest load and OD-52 alone, which are over the limit. The slowest load is also over the limit of CPU1 with the 3%.
 - At 3: the slowest load and OD-52 alone, if CPU0 renders 2 synthesizer tracks. What is left there is about 6 thousand less than the work of the other core takes. With the break track, 18 thousand are left.
 
-All other cases keep cycles on both cores. CPU0 is the tight one: 9 thousand are left with OD-51 and 11 in the busy load at `"s"`, and 50 and 49 at 3. At 3, 68 to 103 cache misses use this up at 720 or 480 cycles each (calculated). A block of the busy load runs 584 lines on CPU1 at 3, and the cache holds 512.
+All other cases keep cycles on both cores. CPU0 is the tight one: 9 thousand are left with OD-51 and 12 in the busy load at `"s"`, and 50 and 49 at 3. At 3, 68 to 103 cache misses use this up at 720 or 480 cycles each (calculated). A block of the busy load runs 584 lines on CPU1 at 3, and the cache holds 512.
 
 The rows with OD-51 and OD-52 are calculated from the parts and not from a build, and so are their instructions. A longer control tick halves the modulation, which saves 110 at `"s"` and 94 at 3. It also sets the parameters of the voices and effects half as often, which the rows do not count. The other track saves 53 and 54.
 
 Step 3 of Section 5.3 follows after step 2. Half of the voices of the 2 synthesizers that are then left save 70 at `"s"` and 62 at 3, and also their part of the modulation (calculated).
 
-The low and the high value of the slowest load are 1,093 to 1,245 at `"s"` and 946 to 1,076 at 3. Those of the busy load are 1,006 to 1,149 and 865 to 985. A block of the slowest load in which no note starts takes at least 1,006 at `"s"` and 879 at 3 by the calibrated value.
+The low and the high value of the slowest load are 1,095 to 1,246 at `"s"` and 946 to 1,076 at 3. Those of the busy load are 1,007 to 1,150 and 865 to 985. A block of the slowest load in which no note starts takes at least 1,007 at `"s"` and 879 at 3 by the calibrated value.
 
 These figures also move when only the code around the loads changes. While `vave-engine` grew up to the mixer, the slowest load took between 1,089 and 1,094 at `"s"`, and it computed the same bits. Most of the difference lies in the drum hits. The cause is probably that the compiler inlines other functions once they have a second caller (inferred). A difference of up to 0.5% between two versions therefore says nothing about a kernel.
 
-A stage can cost more in another block than in the slowest one. If each stage took its largest value at once, the slowest load would take 1,083 at `"s"`, and the busy load 1,006 instead of 996. The part of CPU0 in the busy load would take 342 instead of 333. At 3, the busy load would take 871 instead of 862 and its part of CPU0 304 instead of 298. No block of the loads takes that much, because the stages need the most in different blocks.
+A stage can cost more in another block than in the slowest one. If each stage took its largest value at once, the slowest load would take 1,084 at `"s"`, and the busy load 1,008 instead of 997. The part of CPU0 in the busy load would take 342 instead of 334. At 3, the busy load would take 871 instead of 862 and its part of CPU0 304 instead of 298. No block of the loads takes that much, because the stages need the most in different blocks.
 
 One track costs this much, with its modulation, its three inserts, and its level and pan:
 
 | Track in its slowest form | At `"s"` | At 3 |
 | --- | --- | --- |
 | 4 drum hits that replace 4 others | 246 | 221 |
-| 4 synthesizer voices | 197 | 174 |
+| 4 synthesizer voices | 196 | 174 |
 | A break slice that replaces another one | 167 | 151 |
 
 The two slices read up to 16 lines of 64 bytes from flash in the block in which they start. If none of them is cached, these add 8 to 12 (calculated). A break track then still costs less than a synthesizer track.
@@ -559,7 +559,7 @@ The estimate leaves out these costs, which come on top:
 
 | Cost | Size |
 | --- | --- |
-| Instruction cache | A block of either load runs code from 493 to 494 lines of 64 bytes at `"s"` and 591 to 593 at 3, which is about 32 and 38 KB. If none of it is cached, the misses add 237 to 356 thousand cycles at `"s"` and 284 to 427 at 3 (calculated). This takes 480 cycles for a line, as measured for sequential code, or the 720 that the model of [MATRYOSHKA-EMU] fitted. |
+| Instruction cache | A block of either load runs code from 491 to 496 lines of 64 bytes at `"s"` and 591 to 593 at 3, which is about 32 and 38 KB. If none of it is cached, the misses add 236 to 357 thousand cycles at `"s"` and 284 to 427 at 3 (calculated). This takes 480 cycles for a line, as measured for sequential code, or the 720 that the model of [MATRYOSHKA-EMU] fitted. |
 | Flash reads of samples | Unknown. The estimate charges a load from flash like one from RAM. |
 | Both cores at work | The model of [MATRYOSHKA-EMU] charges 0.1 cycle more for each instruction. For the slowest load, that is 51 to 52 thousand cycles for both cores together, which is about 5% (calculated). |
 | Sequencer | 29,600 instructions in the median block while 4 clips play, and 287,000 in the most expensive block known (Section 12 of `docs/design/sequencer.md`). Its cost in cycles is not estimated. |
@@ -601,9 +601,9 @@ The profile of the firmware sets `opt-level = 3` for `vave-dsp`, `vave-mod`, and
 
 | Item | All at `"s"` | Engine at 3 |
 | --- | --- | --- |
-| Slowest load | 1,081 | 941 |
+| Slowest load | 1,083 | 941 |
 | Kernel `synthesizer`, stage of the synthesizer | 142 | 116 |
-| `vave-dsp-check` | 564,600 bytes | 689,364 bytes |
+| `vave-dsp-check` | 621,240 bytes | 689,364 bytes |
 | `vave-firmware`, which holds only the test tone | 18,588 bytes | 18,588 bytes |
 | Program of `docs/design/ram-timing.md` | 274,764 bytes | 307,764 bytes |
 
