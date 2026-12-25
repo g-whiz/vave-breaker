@@ -109,6 +109,7 @@ Swing, live recording, and the external clock come right after the first playabl
 | Timing and recording | Swing, live recording, and the external clock, right after M6. Micro-timing, continue, and jumps come with them (proposal). |
 | Note effects | The core effects of OD-25, with the tunings of OD-30 and OD-31, for the synthesizer. The rhythm effects of OD-33 for the drum kit and the sampler. Bouncing repeats come later than the core effects (OD-26). The proposed order of the core effects is the one in which OD-25 lists them. |
 | Arrangement | 4 clips per track (OD-37) and 4 scenes (OD-56). Key and mode per scene need the scenes, so they arrive here and not with the note effects (OD-32). A scene has no tuning, because tuning is only a note effect of each track (OD-45). |
+| Sampler | The Akai-style time-stretch (OD-141) |
 | Insert effects | Compressor, gate, multiband EQ, and ring modulation |
 | Sends | One free effect for each of the two sends, with delay and reverb at the start (OD-113). The free effects replace the fixed delay and the fixed reverb of the engine and the stored format. The format should change before its version 1 is fixed (proposal, Section 8 of `docs/design/project-format.md`). |
 | Filters | Acid or dirty, then comb, formant, and phaser (owner's order) |
@@ -119,7 +120,7 @@ Swing, live recording, and the external clock come right after the first playabl
 | Sidechain | For the compressor, the gate, and the envelope follower |
 | USB audio | 4 stereo tracks beside the master |
 | Storage | Saving during playback. Switching projects without stopping the music, for which memory is already reserved (OD-118, and Section 7.1 of `docs/design/architecture.md`). Several projects (OD-58) and the choice at power-on (OD-60) also belong here if the owner refuses the proposal of Section 5. |
-| Experiments | Spectrum display on the FFT unit, then time-stretch |
+| Experiments | Spectrum display on the FFT unit, then a time-stretch with it (PROP-11 in Section 5 of `docs/design/architecture.md`) |
 
 On 2026-12-24 the owner confirmed live recording for melodies: "Definitely do keep live recording in the roadmap that also is an essential feature for recording melodies so that should come later." The owner may also want live recording for drums, and for breaks with the sampler: "just add this to the roadmap and then we will consider how to do it later." How that works is open.
 
@@ -155,6 +156,10 @@ The demo project of OD-60 depends on the export of projects in a format that can
 
 For the tutorial, the firmware would have to report over USB which screen is open and which controls are used. No message for this is designed.
 
+An Android app is a later feature that follows the web tool (OD-142). Its functions are similar to those of the web tool, and it also records live sessions to the storage of the phone. The recording needs the stereo USB audio of M5. Recording each track separately, which is not decided, would also need the 4 stereo tracks of the group "USB audio" in the table above.
+
+No design for the app exists. Questions 4 to 8 in Section 8 are open, and question 8 asks which toolkit to use.
+
 ## 7. Risks
 
 | Risk | Effect | Response |
@@ -168,10 +173,22 @@ For the tutorial, the firmware would have to report over USB which screen is ope
 
 ## 8. Open Questions
 
+Nobody has checked the answers to questions 4 to 7.
+
 1. Does the owner still want a recovery dongle, for a damaged boot area? No milestone waits for it.
 2. Does writing a large application from the Raspberry Pi 2 work with the unit? One of 20 KiB did (question 1 in Section 11 of `docs/design/device-access.md`). If a large one does not, the x86-64 fallback computer takes over.
 3. What does the owner want next after the note effects?
+4. Do USB audio and USB MIDI run at the same time without faults between the unit and an Android phone?
+5. Does an Android phone charge the unit through the USB cable, and if so, how fast does that empty the phone?
+6. Does Android record more than two channels from a USB device through its usual audio interface? Recording each track separately in the Android app depends on this.
+7. Can the web tool run in a browser on Android?
+8. Which toolkit draws the web tool and the Android app? On 2026-12-25 the owner said: "Making the web and android apps with slint would be cool". After an agent named the limits of Slint on the web, the owner said: "Maybe just android for slint. Leave it open for now". Slint supports Android apps written in Rust [SLINT-ANDROID]. On the web it draws into a canvas, where accessibility features such as screen readers are not available [SLINT-WEB].
 
 ## 9. Security Considerations
 
 The roadmap adds no attack surface. It orders the work so that the backups, M-Bootloader with a tested REC button, and the recovery core exist before the first build of this project reaches the unit.
+
+## 10. References
+
+- [SLINT-ANDROID] Slint documentation, page on Android, read 2026-12-25, <https://docs.slint.dev/latest/docs/slint/guide/platforms/mobile/android/>.
+- [SLINT-WEB] Slint documentation, page on the web platform, read 2026-12-25, <https://docs.slint.dev/latest/docs/slint/guide/platforms/web/>.

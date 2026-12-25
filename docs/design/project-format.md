@@ -85,7 +85,8 @@ A project whose recording is missing still loads (proposal). This crate does not
 | Micro-timing, note repeats | Fields of the 12 bytes of a note. Only the neutral value is accepted until the sequencer plays them (Section 9 of `docs/design/sequencer.md`). |
 | Seed that is not frozen (OD-40) | A field of the settings, under the same rule |
 | Other note effects (OD-25, OD-26, OD-33) | New parameter numbers in the note effects of the track, or a new kind for drums and breaks |
-| Adjustable glide curve (OD-47), sidechain source (OD-9, OD-44), time-stretch (OD-11) | New parameter numbers |
+| Adjustable glide curve (OD-47), sidechain source (OD-9, OD-44) | New parameter numbers |
+| Akai-style time-stretch (OD-141) | A new entry at the end of the list of the sampler's `Speed`, and new parameter numbers for any values that the user can set. Neither needs a new format version (Section 8). |
 | FM, wavetable, and physical modelling (OD-13, OD-57), other inserts and filters (OD-7, OD-8) | New kinds in the catalogue |
 | Envelope follower (OD-44) and other modulators | A new `ModulatorKind` with its number |
 | More clips or scenes (OD-37) | Their numbers have room in the records. The size has to be calculated again. |

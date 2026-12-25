@@ -8,7 +8,7 @@
 
 ## Abstract
 
-The interface is a hierarchy of screens. EDIT opens whatever is selected or held, HOME goes back up one level, and holding HOME leads to the overview. The owner has decided on these rules, on screens without help text or names under icons, on the colour palette and rounded shapes, on black keys that switch the screen, and on the main content of five screens: the overview that launches and stops clips, the step editors of a drum clip and of a melody, the grid of the sampler, and the editor of one chop. The owner has also decided how the user reaches the modulators and assigns them to parameters. Most other controls are proposals or open questions, and one table lists what each control does on each screen.
+The interface is a hierarchy of screens. EDIT opens whatever is selected or held, HOME goes back up one level, and holding HOME leads to the overview. The owner has decided on these rules, on screens without help text or names under icons, on the colour palette and rounded shapes, on black keys that switch the screen, and on the main content of five screens: the overview that launches and stops clips, the step editors of a drum clip and of a melody, the grid of the sampler, and the editor of one chop. The owner has also decided how the user reaches the modulators and assigns them to parameters, and what the first page of a hi-hat shows. How the user chooses a synthesizer engine is decided provisionally. Most other controls are proposals or open questions, and one table lists what each control does on each screen.
 
 ## 1. Introduction
 
@@ -29,6 +29,9 @@ Section 2 of `docs/design/architecture.md` defines the musical terms.
 - level: The position of a screen in the hierarchy. An editor is one level below the screen that opened it.
 - overview: The main screen of one project, one level above its tracks. The owner calls it the overview page or the home screen.
 - step editor: The screen that shows the steps of one clip.
+- first screen of a track: The screen that opens when the user opens the track. For a sampler, it is the grid.
+- hit: One of the 8 drums of a drum kit.
+- picker: The screen on which the user chooses a synthesizer engine.
 - screen for performing: A screen that is used while the music plays, such as the overview or the mixer.
 - screen key: One of the first six black keys from the left, which switch between the screens for performing.
 - melody: The notes of a clip on a synthesizer track.
@@ -157,6 +160,26 @@ The two effects that all tracks share are called sends. Each send gets one free 
 
 Holding EDIT and pressing OCT- undoes one step. Holding EDIT and pressing OCT+ redoes it. If one of these buttons was pressed while EDIT was held, releasing EDIT opens nothing (OD-116).
 
+### 3.16. First Page of a Hi-Hat
+
+The page shows two pictures side by side, each above the two knobs that change it (OD-139):
+
+| Picture | Knobs | What the knobs do |
+| --- | --- | --- |
+| Left: the wave that dies away | 1 and 2 | `Bite` and `Decay` |
+| Right: a filter curve | 3 and 4 | `Tone` moves the peak, and `Low cut` moves the edge. What the low cut removes turns grey. |
+
+### 3.17. Choice of a Synthesizer Engine
+
+This way is provisional, because the owner wants to come back to it (OD-140):
+
+1. Turning ALGORITHM on the first screen of a synthesizer track opens the picker. It shows four pictures, one for each engine of OD-57.
+2. SEL confirms the choice, and HOME cancels it.
+
+The settings that the engines share stay, such as the envelope of the loudness and the glide. The settings of the new engine start with a good basic sound. A preset brings its engine with it.
+
+Undo should bring the old engine back. Section 5.11.2 lists what the present design lacks for this choice.
+
 ## 4. Wishes and Ideas of the Owner
 
 The owner named the content of Sections 4.1 and 4.2 on 2026-12-24, called it "some ideas", and asked for suggestions.
@@ -216,7 +239,10 @@ If computing power is left, the owner wants to consider a fourth effect slot for
 | 3 | A track | The overview, with EDIT alone, which opens the selected track, or switch-on with the empty project (Section 5.2) |
 | 3 | The step editor of a clip | The overview, with the key of the clip held and EDIT |
 | 3 | The view of the 16 modulators | The overview or a track, with a tap on LFO (OD-106 and Section 5.10.2). While LFO is held on the overview, the view is only a preview (OD-104). |
-| 4 | A part of a track, such as a chop, a drum hit, or a step | Its track |
+| 4 | A part of a track, such as a chop or a step | Its track |
+| 4 | The pages of a synthesizer | The first screen of the track, where EDIT opens the selected card (OD-109 and Section 5.11.1) |
+| 4 | The picker | The first screen of a synthesizer track, with a turn of ALGORITHM (OD-140) |
+| 4 | The pages of a hit | The first screen of a drum track, with EDIT alone for the selected hit (OD-109), or with the key of a hit held and EDIT (OD-66) |
 | 4 | The effects of a track | FX |
 | 4 | The page of one modulator | The view of the 16 modulators, with SEL or EDIT (OD-106), or the overview, with LFO held and a white key (OD-105) |
 | 5 | The page of one insert | The effects of the track, where SELECT chooses a card and EDIT opens it (OD-109 and Section 5.10) |
@@ -238,13 +264,17 @@ Saving and loading need playback to be stopped. Opening another project therefor
 
 ### 5.4. Controls
 
-This table gives the functions that change with the screen. A cell or a part of one that cites an owner decision (OD) is decided, and the rest is proposed. A hyphen means that nothing is proposed yet.
+This table gives the functions that change with the screen. A cell or a part of one that cites an owner decision (OD) is decided, provisionally in the case of OD-140, and the rest is proposed. A hyphen means that nothing is proposed yet.
 
 | Screen | White keys | Black keys | SELECT | Knobs 1 to 4 | PRESETS and ALGORITHM |
 | --- | --- | --- | --- | --- | --- |
 | Overview | Launch the 16 clips or stop a playing one (OD-131), four keys for each track. The lights show the state of each clip (OD-130, OD-132). | Section 5.6 | Selects the track (OD-73) | Set the mixer levels of tracks 1 to 4 | General function |
 | Mixer | Four keys for each track (Section 5.7) | Section 5.6 | Chooses the row | Change the value of the row for tracks 1 to 4 | General function |
-| Track | Play the instrument | Play notes on a synthesizer track (Section 5.6) | - | - | General function |
+| First screen of a synthesizer track | Play the instrument | Play notes (Section 5.6) | Chooses the card, and EDIT opens it (OD-109) | Change the main values of the four cards (Section 5.11.1) | ALGORITHM opens the picker (OD-140). PRESETS has its general function. |
+| Pages of a synthesizer | Play the instrument | Play notes (Section 5.6) | - | Change the values of the page (Section 5.11.1) | General function of PRESETS. ALGORITHM: - |
+| Picker | - | - | - | - | ALGORITHM moves through the four engines. SEL confirms, and HOME cancels (OD-140). |
+| First screen of a drum track | Play the 8 hits, each on two keys (Section 5.11.3) | Section 5.6 | Chooses the hit, and EDIT opens it (OD-109) | Change the pitch of the kit and three values of the selected hit (Section 5.11.3) | General function of PRESETS. ALGORITHM: - |
+| Pages of a hit | Play the 8 hits, as on the first screen | Section 5.6 | - | Change the values of the page (Section 5.11.4). Those of the first page of a hi-hat are decided (OD-139). | General function of PRESETS. ALGORITHM: - |
 | Grid of the sampler | Highlight and play the 16 chops (OD-68) | Question 4 in Section 6 | - | - | General function |
 | Editor of a chop | - | - | Chooses the start or the end | 1 moves it in coarse steps, and 2 in fine steps. 3 zooms the waveform. 4 scrolls it, and changes neither the zoom nor the start or the end (OD-69). | PRESETS changes the break (OD-69) |
 | Step editor of a drum clip | The 16 steps in view (OD-74) | Question 4 in Section 6 | Chooses the hit (OD-74) | Change the values of the held note (OD-78 and Section 5.8) | General function |
@@ -262,7 +292,7 @@ The buttons do the same on every screen, except LFO, SEL, OCT-, and OCT+. Tappin
 
 | Button | Function |
 | --- | --- |
-| HOME | A tap goes up one level, and in the overview it opens the list of projects. Holding it leads to the overview (OD-110). |
+| HOME | A tap goes up one level, and in the overview it opens the list of projects. Holding it leads to the overview (OD-110). In the picker, it cancels (OD-140). Held with OCT- or OCT+, it changes the octave on screens with pages (proposal, described below). |
 | EDIT | When released, opens whatever is selected (OD-109) or held (OD-66). Held with OCT- or OCT+, it undoes or redoes one step (OD-116). |
 | SEQ | Steps of the clip |
 | ENV | Envelopes of the instrument |
@@ -271,9 +301,11 @@ The buttons do the same on every screen, except LFO, SEL, OCT-, and OCT+. Tappin
 | ARP | Note effects of the track |
 | GLO | Tempo, swing, and settings. The mixer has its screen key instead. |
 | SAVE | Saves the project |
-| SEL | Confirms. In the view of the 16 modulators, it opens the selected one (OD-106). |
+| SEL | Confirms, also in the picker (OD-140). In the view of the 16 modulators, it opens the selected one (OD-106). |
 | OCT-, OCT+ | Turn the pages on every screen that has pages (OD-112), which are 16 steps each in a step editor (OD-75). On the other screens, they change the octave. While EDIT is held, they undo and redo (OD-116). |
 | PLAY/STOP, REC | No proposal beyond their names yet |
+
+Where OCT- and OCT+ turn the pages, holding HOME and pressing one of them changes the octave of the keys (proposal, question 1 in Section 6). Holding HOME also leads to the overview (OD-110). The unit therefore waits for a short time before it goes there. If OCT- or OCT+ is pressed within this time, HOME neither leads to the overview nor counts as a tap.
 
 On the overview, the light and the key of a clip depend on its state. The parts without an OD number are proposals:
 
@@ -445,11 +477,84 @@ While LFO is held, each parameter shows its set value, its present position, and
 
 The page with the connections of one modulator (OD-111) is a list, with the target and the amount of each. SELECT chooses a row, and knob 1 changes the amount. All modulators and macros of a track share at most 32 connections (OD-43), so the list has to scroll.
 
+### 5.11. Synthesizer and Drum Kit
+
+The owner saw sketches of these screens and welcomed their direction (OD-138). Only the first page of a hi-hat (Section 3.16) and, provisionally, the choice of an engine (Section 3.17) are decided. The rest of this section is a proposal that the owner has not answered.
+
+The tables use the names of the parameters in Section 7.2 of `docs/design/engine.md`. A knob that is "Free" has no function.
+
+#### 5.11.1. Synthesizer
+
+The first screen has four cards: the waves, the filter, the loudness, and the voices. Knobs 1 to 4 change one main value of each card, in this order. Question 30 in Section 6 asks which values these are, and whether one picture of the whole sound is better.
+
+EDIT opens the first page of the selected card. OCT+ and OCT- then turn through all 8 pages:
+
+| Page | Card | Content | Knob 1 | Knob 2 | Knob 3 | Knob 4 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Waves | The two waves | `Osc 1 shape` | `Osc 1 width` | `Osc 2 shape` | `Osc 2 width` |
+| 2 | Waves | Both waves together | `Pitch` | `Interval` | `Mix` | Free |
+| 3 | Filter | The filter | `Filter`, which is its type | `Cutoff` | `Resonance` | Amount of the filter envelope |
+| 4 | Filter | The filter envelope | Attack | Decay | Sustain | Release |
+| 5 | Loudness | The envelope of the loudness | `Attack` | `Decay` | `Sustain` | `Release` |
+| 6 | Loudness | The output | `Level` | `Pan` | `Retrigger` | Free |
+| 7 | Voices | Unison | `Voices` | `Unison` | `Detune` | `Spread` |
+| 8 | Voices | The glide | `Glide time` | `Glide curve` | `Glide when` | Free |
+
+The synthesizer has no filter envelope of its own, so page 4 shows one of the four modulators of the track. The amount on page 3 is that of its connection to `Cutoff`. An envelope of `vave-mod` also has a hold and a bend (Section 5 of `docs/design/modulation.md`), which stay on the page of the modulator. Question 31 in Section 6 asks whether the envelope may take this place.
+
+#### 5.11.2. Change of the Engine
+
+Three parts of OD-140 do not work with the present design:
+
+- Undo: A change of the engine is a change of a module. The present undo cannot take it back, and such a change can even empty the history (Section 6.3 of `docs/design/sequencer.md`). Undo first needs a way to keep the old module, its connections, and its lanes.
+- Shared settings: Each engine is a module with a parameter table of its own, so the firmware has to copy these settings into the new module. Changing a module also removes the connections and lanes to its parameters (Section 8 of `docs/design/modulation.md`), including those to the shared settings.
+- Presets: A preset that is saved separately from a project has no design yet (Section 6 of `docs/design/roadmap.md`).
+
+#### 5.11.3. First Screen of the Drum Kit
+
+The screen shows the 8 hits. Hits 1 to 8 are on the first 8 white keys, and the other 8 white keys play the same hits more quietly.
+
+Knob 1 changes `Pitch`, which all hits share. Knobs 2 to 4 change `Pan`, `Choke`, and `Level` of the selected hit, as on its last page (Section 5.11.4).
+
+#### 5.11.4. Pages of a Hit
+
+The pages depend on the `Sample` of the hit, which is a drum model, a recording, noise, or `Off`.
+
+| Kind of hit | Page | Knob 1 | Knob 2 | Knob 3 | Knob 4 |
+| --- | --- | --- | --- | --- | --- |
+| Kick | 1 | `Tone freq` | `Decay` | `Drive` | `Tone level` |
+| Kick | 2 | `Sweep` | `Sweep time` | `Hold` | Free |
+| Kick | 3 | `Clk tone` | `Clk decay` | `Clk noise` | `Clk level` |
+| Snare | 1 | `Tone freq` | `Decay` | `Drive` | `Tone level` |
+| Snare | 2 | `Sweep` | `Sweep time` | `Ratio` | `Balance` |
+| Snare | 3 | `Nse tone` | `Nse decay` | Free | `Nse level` |
+| Hi-hats | 1 (OD-139) | `Bite` | `Decay` | `Tone` | `Low cut` |
+| Cymbal and cowbell | 1 | `Bite` | `Decay` | `Tone` | `Low cut` |
+| Cymbal and cowbell | 2 | Free | `Tail decay` | `Main level` | `Tail level` |
+| Clap | 1 | `Spacing` | `Bst decay` | `Tone` | `Low cut` |
+| Clap | 2 | Free | `Tail decay` | `Bst level` | `Tail level` |
+| FM tone | 1 | `Tone freq` | `Decay` | `FM index` | `Tone level` |
+| FM tone | 2 | `Sweep` | `Sweep time` | `FM ratio` | `Feedback` |
+| Recording or noise | 1 | `Smp pitch`, which is the brightness of noise | `Smp decay` | Free | `Smp level` |
+| Every kind | Last | `Sample`, the sound of the hit | `Pan` | `Choke` | `Level` |
+
+- "Kick" and "Snare" stand for all entries of these two kernels. The toms, the rim shots, and the claves therefore have these pages too.
+- A hit with a recording or noise also has an FM tone, so the two pages of the tone follow its first page.
+- With `Sample` at `Off`, a hit has only the pages of the tone and the last page.
+
+The hi-hats have no page for `Main level`. They have no tail, so it changes their loudness exactly as `Level` does. Choosing a hi-hat by hand sets `Main level` to its default of 0 dB (Section 4.3.2 of `docs/design/engine.md`), but a stored project can hold another value:
+
+- The engine goes on applying the stored value, and opening the pages changes nothing.
+- The first turn of `Level`, here or on the first screen, takes the value over. The interface adds it in decibels to `Level`, within the range of `Level`, and sets `Main level` to 0 dB. The loudness therefore does not jump, unless the sum lies below the range.
+- If a connection or a lane moves `Main level`, `Level`, or `Sample` of the hit, `Main level` stays as it is, because taking it over could change the sound.
+
+As long as the value is not taken over, no page shows it.
+
 ## 6. Open Questions
 
 The owner answers these questions, unless one names another way.
 
-1. Which control changes the octave of the keys in the step editor of a melody, and on other screens with pages where the keys play the instrument? OCT+ and OCT- turn the pages there (OD-112).
+1. Which control changes the octave of the keys in the step editor of a melody, and on other screens with pages where the keys play the instrument? OCT+ and OCT- turn the pages there (OD-112). Section 5.4 proposes to hold HOME and press OCT- or OCT+.
 2. Does the overview take up the breakwater of OD-54?
 3. Which screens do the screen keys open besides the overview and the mixer? Section 5.6 proposes two more and leaves two free.
 4. What do the black keys do in the grid of the sampler, and what in the step editors of drum and sampler clips?
@@ -478,6 +583,13 @@ The owner answers these questions, unless one names another way.
 27. What does the key of an empty slot do on the overview? The user also needs a way to open an empty clip, to fill it.
 28. Answered by OD-137 (Section 1).
 29. What happens when the user presses the key of a playing clip while another clip of the same track waits for its launch? By Section 5 of `docs/design/sequencer.md`, a later launch replaces a waiting one. If a stop does the same, the track falls silent at the bar and the other clip does not start.
+30. Does the first screen of a synthesizer show four cards or one picture of the whole sound (Section 5.11.1)? With the cards, which value of each card do knobs 1 to 4 change?
+31. May the filter envelope of a synthesizer take one of the four modulators of the track (Section 5.11.1)? If so, which one does it take, does a new synthesizer already have it, and what do pages 3 and 4 show when other modulators use all four places?
+32. How does the choice of an engine work in detail (OD-140)? Open are the basic sound of each engine, what happens to connections and lanes, and what the picker shows for the engines that do not exist yet. The first playable version has only one (OD-57).
+33. Are hits 1 to 8 on the first 8 white keys, with the same hits more quietly on the other 8 (Section 5.11.3)? How much quieter are they, and does pressing a key also select its hit, as in the grid of the sampler?
+34. Does the owner agree with the functions of knobs 1 to 4 on the first screen of a drum track (Section 5.11.3)?
+35. Does the owner agree with the pages of the synthesizer and of the hits, apart from the decided first page of a hi-hat (Sections 5.11.1 and 5.11.4)?
+36. Does the user have to confirm a new `Sample` on the last page of a hit? Otherwise, each entry that the knob passes on the way sets the values of the hit to defaults (Section 4.3.2 of `docs/design/engine.md`), and the user loses the old settings.
 
 ## 7. Security Considerations
 
