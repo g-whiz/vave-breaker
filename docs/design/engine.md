@@ -1609,12 +1609,12 @@ One call plans one core. `VoiceCost::times` gives the cost of a note in unison. 
 
 | New notes on each track | Something has to go |
 | --- | --- |
-| 0 | 8,000 to 8,800 |
-| 1 | 8,700 to 14,700 |
-| 4 | 11,500 to 20,700 |
+| 0 | 8,000 to 8,900 |
+| 1 | 8,700 to 14,800 |
+| 4 | 11,500 to 20,800 |
 | 16, the most that a track can start | 23,000 to 45,000 |
 
-The higher figures are those of two kits, whose hits the plan has to add up exactly. If everything fits, only a quick sum runs, which is never too low and takes at most 1,900. If it exceeds the budget, the full decision runs, which can still find that everything fits. The cost of a plan is not in the budgets above. `Budget` therefore has a reserve, which has to hold the quick sum, together with the work of the other core. That is 20 on CPU0 and 38 on CPU1. The rest counts only when it is needed: the plan takes the cost of the exact sum and of the decision off the budget itself, by the constants `DECISION`, `DECISION_NOTE`, and `EXACT_SUM`. A block that the quick sum lets through therefore loses no voice to the plan. A block with a kit that fits by less than the exact sum, which takes 2.2 and 0.6 for each new note, can lose one. `CorePlan::cost` includes these cycles. By the call graph of the image, the plan uses 908 bytes of stack, of which 656 are the frame of the kernel function into which the compiler puts it.
+The higher figures are those of two kits, whose hits the plan has to add up exactly. If everything fits, only a quick sum runs, which is never too low and takes at most 2,000. If it exceeds the budget, the full decision runs, which can still find that everything fits. The cost of a plan is not in the budgets above. `Budget` therefore has a reserve, which has to hold the quick sum, together with the work of the other core. That is 20 on CPU0 and 38 on CPU1. The rest counts only when it is needed: the plan takes the cost of the exact sum and of the decision off the budget itself, by the constants `DECISION`, `DECISION_NOTE`, and `EXACT_SUM`. A block that the quick sum lets through therefore loses no voice to the plan. A block with a kit that fits by less than the exact sum, which takes 2.2 and 0.6 for each new note, can lose one. `CorePlan::cost` includes these cycles. By the call graph of the image, the plan uses 908 bytes of stack, of which 656 are the frame of the kernel function into which the compiler puts it.
 
 What the user notices is a proposal too, like the division itself:
 
@@ -1670,18 +1670,18 @@ The table takes a block of each planned load with division A and pressure 0 in w
 
 | Load | Left on CPU0 | Fewer voices | Left on CPU1 | Fewer voices |
 | --- | --- | --- | --- | --- |
-| `song-busy` with a usual patch | 15 | 0 of 5 | 37 | 0 of 8 |
-| `song-busy` with every parameter moving | -33 | 2 of 5 | -50 | 2 of 8 |
-| `song-breaks` | -52 | 3 of 5 | -98 | 3 of 8 |
-| `song-slowest` | -116 | 5 of 8 | -98 | 3 of 8 |
-| `song-synthesizers` | -116 | 5 of 8 | -3 | 1 of 8 |
+| `song-busy` with a usual patch | 15 | 0 of 5 | 36 | 0 of 8 |
+| `song-busy` with every parameter moving | -33 | 2 of 5 | -51 | 2 of 8 |
+| `song-breaks` | -52 | 3 of 5 | -99 | 3 of 8 |
+| `song-slowest` | -116 | 5 of 8 | -99 | 3 of 8 |
+| `song-synthesizers` | -116 | 5 of 8 | -4 | 1 of 8 |
 
-The kernels `song-*` play the real tracks. The table of costs gives more than they take, except for two synthesizer tracks whose parameters all move, where both agree. The sums take the notes that these kernels start (calculated from the table):
+The kernels `song-*` play the real tracks. The table of costs gives more than they take, except for two synthesizer tracks whose parameters all move, where the kernel takes 1% more. The sums take the notes that these kernels start (calculated from the table):
 
 | Kernel | By the table, CPU0 | By the kernel, CPU0 | By the table, CPU1 | By the kernel, CPU1 |
 | --- | --- | --- | --- | --- |
-| `song-busy` | 325 | 280 | 634 | 553 |
-| `song-slowest` | 456 | 458 | 763 | 667 |
+| `song-busy` | 325 | 281 | 635 | 555 |
+| `song-slowest` | 456 | 461 | 764 | 667 |
 
 One entry explains a part of the difference on CPU1. `MIXER` includes the EQ and the compressor of the master chain, which take 32 and which the engine does not have yet. The plan can therefore end voices in blocks that would fit by the kernels.
 
@@ -1693,14 +1693,14 @@ An ordinary song has fewer voices than `song-busy` and does not start all of the
 
 #### What It Cannot Solve
 
-Stealing frees only voices. On CPU1, 229 for the mixer and 114 for the channels of two tracks with two distortions and a filter each are fixed, which is 46% of its limit. On CPU0, 114 are fixed, which is 31%. These costs also stay:
+Stealing frees only voices. On CPU1, 230 for the mixer and 114 for the channels of two tracks with two distortions and a filter each are fixed, which is 46% of its limit. On CPU0, 114 are fixed, which is 31%. These costs also stay:
 
 - The modulation. If all connections are used, two synthesizer tracks take 86 for it.
 - A change of an insert, in which the old and the new one both run. The dearest one, from an EQ to a new one, takes 79 in one slot, against 44 after it (Section 8.1). A movement of the reverb decay also stays.
 - The sequencer, whose cost on the unit is unknown, and cache misses.
 - Dear inserts, such as several EQs on one track.
 
-One new voice on each track, with all connections in use, brings CPU0 to 264 and, with two synthesizers there, CPU1 to 493. This exceeds the budgets of pressure 3 on both cores. The plan then starts these notes, ends every other voice, and exceeds the budget. If blocks are still late at that point, only a limit on the modules of a project or a longer control tick helps (OD-51).
+One new voice on each track, with all connections in use, brings CPU0 to 264 and, with two synthesizers there, CPU1 to 494. This exceeds the budgets of pressure 3 on both cores. The plan then starts these notes, ends every other voice, and exceeds the budget. If blocks are still late at that point, only a limit on the modules of a project or a longer control tick helps (OD-51).
 
 ### 10.2. Errors
 

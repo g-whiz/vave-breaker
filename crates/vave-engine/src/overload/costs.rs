@@ -230,7 +230,7 @@ impl InsertKind {
 pub const CHANNEL: Cycles = Cycles::thousands(8);
 
 /// The sum of the tracks, both sends, and the master, from the kernels `mixer` and `load`.
-pub const MIXER: Cycles = Cycles::thousands(229);
+pub const MIXER: Cycles = Cycles::thousands(230);
 
 /// The modulation of a synthesizer track with all connections in use and 4 voices, without
 /// the start of a note, from the kernel `synthesizer`.
@@ -259,7 +259,7 @@ pub const QUICK_SUM: Cycles = Cycles::thousands(2);
 
 /// A plan that leaves something out, for a core without new notes, from the kernel
 /// `voice-plan`.
-pub const DECISION: Cycles = Cycles::new(8700);
+pub const DECISION: Cycles = Cycles::new(8900);
 
 /// What each new note on the core adds to such a plan.
 pub const DECISION_NOTE: Cycles = Cycles::new(600);
