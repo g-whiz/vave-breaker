@@ -921,25 +921,25 @@ The test normalizes the sequence numbers and the order of the project slots, so 
 | Search | States | Recipe |
 | --- | --- | --- |
 | 1 project slot, with each fault, and 2 without a fault | 4,000 to 29,000 each | `just test-host` |
-| 2 project slots, with each fault, and with a bad place and an interruption together | 123,015 to 1,852,480 each | `just test-host-long` |
+| 2 project slots, with each fault, and with a bad place and an interruption together | 123,015 to 1,797,778 each | `just test-host-long` |
 | 3 and 4 project slots, the same | The next table | `just test-host-store-search` |
 
 The searches with 4 project slots begin with a stored project in each, so one place is free. The others begin with empty slots.
 
-The searches of the first two rows run in CI, so they cover the present `Save` and `Delete`. The large ones do not run in CI, and they have to run again after each change to the order of the writes. The results below are from 2026-12-24. The store has changed since then: it has a note for each header, reads each erase of sector 0 back, and forgets its last completed write only at the next erase. The rule for the damaged project slot after a completed write is newer too. The searches of the third row have not run with the present store yet. These are the results:
+The searches of the first two rows run in CI, so they cover the present `Save` and `Delete`. The large ones do not run in CI, and they have to run again after each change to the order of the writes or to what the store remembers. They ran on 2026-12-25 with the present store. These are the results:
 
 | Project slots | Fault | States | Result |
 | --- | --- | --- | --- |
 | 3 | An interruption | 1,679,699 | All visited, every property holds |
-| 3 | Damage | 3,041,859 | The same |
+| 3 | Damage | 3,221,602 | The same |
 | 3 | A bad place | 550,991 | The same |
-| 3 | A bad place and an interruption together | 9,484,237 | The same |
+| 3 | A bad place and an interruption together | 9,304,835 | The same |
 | 4 | An interruption | 2,350,835 | The same |
-| 4 | Damage | 1,262,160 | The same |
+| 4 | Damage | 1,323,330 | The same |
 | 4 | A bad place | 186,925 | The same |
-| 4 | A bad place and an interruption together | 8,145,083 | All that sequences of up to 8 operations reach, every property holds |
+| 4 | A bad place and an interruption together | 8,086,337 | All that sequences of up to 8 operations reach, every property holds |
 
-An operation is a save, a deletion, a start, or a fault that hits between them. The last search did not reach its end, so longer sequences with 4 project slots are not covered. The test stops at the same limit. Every search allows at most one bad place, so only the named tests below cover two.
+An operation is a save, a deletion, a start, or a fault that hits between them. The last search did not reach its end, so longer sequences with 4 project slots are not covered. The test stops at the same limit. Every search allows at most one bad place, so only the named tests below cover two. The damage in a search hits only headers that the store has read, so a header that it has written and not read yet is covered by a named test, too.
 
 These sequences are also named tests. A, B, and the numbers stand for projects and flash places:
 
@@ -949,6 +949,7 @@ These sequences are also named tests. A, B, and the numbers stand for projects a
 | `deleted_project_stays_away` | The same, with a deletion of A in place of its second save | B goes to place 4, and A is empty |
 | `a_new_copy_never_shares_its_number_with_a_weak_one` | Save A. Cut the next save of A in step 7, and start with an invalid confirmation. Cut a further save of A in the zeros of step 1, and start with that header invalid. Save A or delete it. Start, with every weak bit that is left reading as before the zeros. | The cleaning has erased the old header before the new number is chosen, and A is the last saved version or deleted |
 | `an_unreadable_header_does_not_come_back_after_a_save` | In one session, save A at 0 and 1, and C at 0 and 2. The header at 1 cannot be read. Save A, which goes to place 0, or delete it. Start with the header at 1 valid. In a second case, a start comes before the last write. | A opens as the version that was saved last, or is empty |
+| `a_dropped_copy_in_a_dead_place_does_not_share_its_number` | Save A at 0. Drop the next save of A at 1 after step 7. Then the header at 1 cannot be read, and every erase and program there fails. Save A twice, and start with the header at 1 valid. | `Flash`, then `Done`, and A opens as the version that was saved last |
 | `a_deletion_covers_a_copy_with_a_weak_header` | Cut the first save of A in step 5, so that the header reads as invalid. Delete A, and start with the header valid. | `Store::delete` does not return `None`, and A stays empty |
 | `a_deletion_works_when_the_numbers_are_exhausted` | With `0xFFFFFFFF` as the highest number and unconfirmed or weak copies in the free places, delete A. In a second case, each erase or program in turn reports an error. | A is empty and stays empty at each later start, also after the errors, because of the zeros |
 | `a_deletion_makes_room_when_the_only_free_place_is_bad` | With 4 projects, every erase in the free place fails. Save A, delete B, and save A again. | `NoGoodPlace`, then B is deleted by erasing without an attempt to write a mark, then A is saved |

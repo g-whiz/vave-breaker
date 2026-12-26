@@ -618,6 +618,31 @@ fn an_unreadable_header_does_not_come_back_after_a_save() {
     }
 }
 
+/// A save that is dropped before its last check, so that the store has never read its header.
+/// The header then cannot be read, and its place takes neither an erase nor zeros.
+#[test]
+fn a_dropped_copy_in_a_dead_place_does_not_share_its_number() {
+    let mut unit = with_projects(&[(0, "First")]);
+    let has_confirmed_copy =
+        |unit: &Unit| StoredCopy::read(unit.place(1)).is_some_and(|copy| copy.is_confirmed());
+    let dropped = (1..100).find_map(|steps| {
+        let mut unit = unit.clone();
+        let progress = unit.save_partly((0, None), &named("Second"), steps);
+        assert_eq!(progress.unwrap(), Progress::Working);
+        has_confirmed_copy(&unit).then_some(unit)
+    });
+    unit = dropped.unwrap();
+    unit.flip(1, 0);
+    unit.kill_places(vec![1]);
+    unit.save(0, &named("Third")).unwrap_err();
+    unit.save(0, &named("Third")).unwrap();
+    assert_eq!(name(&unit, 0), "Third");
+    unit.flip(1, 0);
+    unit.start();
+    assert!(has_confirmed_copy(&unit));
+    assert_eq!(name(&unit, 0), "Third");
+}
+
 /// A place whose erase fails for good after an interruption, and a save that is dropped
 /// right after it.
 #[test]
