@@ -1,6 +1,6 @@
 //! The channel of a track, which sets its level, its place, and its sends.
 
-use vave_dsp::StereoGain;
+use vave_dsp::{Ramp, StereoGain};
 use vave_mod::{Patch, Place, TrackModulation};
 
 use crate::{
@@ -51,15 +51,101 @@ mod number {
 #[derive(Clone, Debug)]
 pub struct Channel {
     table: ParameterTable<{ table_size(&CHANNEL) }>,
-    /// The gains of both sides, or `None` before the first tick.
-    gain: Option<StereoGain>,
+    /// What moves the sound, or `None` before the first tick.
+    motion: Option<Motion>,
+}
+
+/// The gains of both sides, and the ramps whose products they are.
+///
+/// The ramps move one step in each tick.
+#[derive(Clone, Debug)]
+struct Motion {
+    level: Ramp,
+    /// The pan that `balance` reaches.
+    pan: f32,
+    /// The factors with which the pan lowers the left and the right side.
+    balance: [Ramp; 2],
+    gain: StereoGain,
+}
+
+impl Motion {
+    fn new(level: f32, pan: f32) -> Self {
+        let [left, right] = balance(pan);
+        Self {
+            level: Ramp::new(level),
+            pan,
+            balance: [Ramp::new(left), Ramp::new(right)],
+            gain: StereoGain::new(level * left, level * right),
+        }
+    }
+
+    /// Moves the gains one tick ahead towards `level` and `pan`.
+    ///
+    /// `is_moved` tells for the number of a parameter whether something else than the user
+    /// has given it its value.
+    #[expect(
+        clippy::float_cmp,
+        reason = "a value that differs at all needs a new ramp"
+    )]
+    fn advance(&mut self, level: f32, pan: f32, is_moved: impl Fn(u8) -> bool) {
+        let level_rests = level == self.level.target() && !self.level.is_ramping();
+        let pan_rests = pan == self.pan && !self.balance.iter().any(Ramp::is_ramping);
+        if level_rests && pan_rests {
+            return;
+        }
+        let level = if level_rests {
+            level
+        } else {
+            advance(&mut self.level, level, is_moved(number::LEVEL))
+        };
+        let [left, right] = &mut self.balance;
+        let [left, right] = if pan_rests {
+            [left.target(), right.target()]
+        } else {
+            self.pan = pan;
+            let is_moved = is_moved(number::PAN);
+            let ends = balance(pan);
+            [
+                advance(left, ends[0], is_moved),
+                advance(right, ends[1], is_moved),
+            ]
+        };
+        self.gain.set(level * left, level * right);
+    }
+}
+
+fn balance(pan: f32) -> [f32; 2] {
+    [(1.0 - pan).min(1.0), (1.0 + pan).min(1.0)]
+}
+
+/// The number of ticks in which a change that nothing but the user makes is over.
+const TURN_TICKS: u16 = 4;
+
+/// Moves a ramp one tick ahead towards `end` and returns its new value.
+///
+/// If something else than the user has given the parameter its value, the ramp is at its end
+/// after this tick, also if it was on its way there.
+#[expect(
+    clippy::float_cmp,
+    reason = "an end that differs at all needs a new ramp"
+)]
+#[inline]
+fn advance(ramp: &mut Ramp, end: f32, is_moved: bool) -> f32 {
+    if is_moved {
+        ramp.set_target(end, 0);
+        return end;
+    }
+    if end != ramp.target() {
+        ramp.set_target(end, TURN_TICKS);
+    }
+    ramp.advance()
 }
 
 impl Channel {
     /// The channel of a track without a patch, which is silent.
     pub(crate) const EMPTY: Self = Self {
         table: ParameterTable::EMPTY,
-        gain: None,
+        motion: None,
     };
 
     /// Finds the parameters again after the module of the channel has changed. The gains move
@@ -75,23 +161,28 @@ impl Channel {
     pub fn new(patch: &Patch) -> Self {
         Self {
             table: ParameterTable::new(patch, Place::Channel),
-            gain: None,
+            motion: None,
         }
     }
 
     /// Changes the level and the place of a tick, and sets its sends.
     ///
-    /// `modulation` has computed the values for the end of the tick. The gains move there in
-    /// a straight line, except in the first tick, in which they are there at once. The
-    /// function is safe to call in the audio path.
+    /// `modulation` has computed the values for the end of the tick. The gains reach a level
+    /// or a pan that a lane, a modulator, or a new note has given its value at that end, as
+    /// [`TrackModulation::is_moved`] says. Any other change of them takes 128 frames, because
+    /// a turned knob or macro would click in a single tick. The level and the pan each move
+    /// in a straight line. While both move, the gains move in a straight line over each
+    /// tick. In the first tick, they are there at once. The function is safe to call in the
+    /// audio path.
     pub fn process(&mut self, modulation: &TrackModulation, tick: &mut TickAudio<'_>) {
         let value = |number| self.table.track_value(modulation, number);
         let (level, pan) = (value(number::LEVEL), value(number::PAN));
-        let left = level * (1.0 - pan).min(1.0);
-        let right = level * (1.0 + pan).min(1.0);
         *tick.sends = number::SENDS.map(value);
-        let gain = self.gain.get_or_insert(StereoGain::new(left, right));
-        gain.set(left, right);
-        gain.process(tick.left, tick.right);
+        let motion = self.motion.get_or_insert_with(|| Motion::new(level, pan));
+        motion.advance(level, pan, |number| {
+            let parameter = self.table.get(number);
+            parameter.is_some_and(|parameter| modulation.is_moved(parameter))
+        });
+        motion.gain.process(tick.left, tick.right);
     }
 }

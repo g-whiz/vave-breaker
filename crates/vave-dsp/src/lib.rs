@@ -33,6 +33,7 @@
 #![forbid(unsafe_code)]
 
 pub mod compressor;
+pub mod dc_blocker;
 mod decibels;
 pub mod decoder;
 pub mod delay;

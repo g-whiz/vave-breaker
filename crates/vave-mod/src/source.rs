@@ -30,6 +30,13 @@ impl SourceIndex {
     pub(crate) const OFFSETS: [Self; NOTE_VALUES] =
         [Self::at(OFFSET), Self::at(OFFSET + 1), Self::at(OFFSET + 2)];
 
+    /// The outputs of all modulators, one [`bit`](Self::bit) for each.
+    pub(crate) const SLOT_BITS: u32 = (1 << SLOTS) - 1;
+
+    /// The values of a note, which change only when one starts, one [`bit`](Self::bit) for
+    /// each.
+    pub(crate) const NOTE_BITS: u32 = ((1 << NOTE_VALUES) - 1) << NOTE;
+
     #[inline]
     pub(crate) fn of(source: Source) -> Self {
         Self::at(match source {

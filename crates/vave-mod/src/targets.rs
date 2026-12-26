@@ -573,6 +573,19 @@ impl Targets {
         })
     }
 
+    /// Returns whether a connection with an amount other than 0 moves a parameter for the
+    /// whole track and reads one of `sources` or is scaled by one. `sources` has one bit for
+    /// each source.
+    pub(crate) fn reads(&self, parameter: ParameterIndex, sources: u32) -> bool {
+        let reads = |link: &Link| {
+            link.amount != 0.0 && (link.source.bit() | link.scaling.bit()) & sources != 0
+        };
+        self.of(parameter).is_some_and(|target| {
+            let links = &target.links;
+            reads(&links.first) || links.others(&self.links).iter().any(reads)
+        })
+    }
+
     /// Returns the target of a parameter, if a connection or a note moves it.
     #[inline]
     pub(crate) fn of(&self, parameter: ParameterIndex) -> Option<&Target> {

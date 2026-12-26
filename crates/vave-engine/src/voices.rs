@@ -5,12 +5,16 @@
 //! notes of a voice start and end. A [`Tail`] is a chop of a sampler that fades out after
 //! another one has taken its voice.
 
+mod last_ticks;
 mod tail;
 
 use vave_dsp::{FadeOut, TICK_FRAMES};
 use vave_mod::{VOICES, VoiceIndex};
 use vave_seq::{Frame, NoteEnd, NoteId, NoteNumber, NoteStart};
 
+use crate::overload::{Cycles, TrackPlan, VoiceLoad, VoiceState};
+
+pub(crate) use last_ticks::LastTicks;
 pub use tail::Tail;
 
 /// What the voice of a new note did before.
@@ -68,9 +72,9 @@ impl Placement {
 /// They follow each other in the order of the functions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NoteFrames {
-    previous_end: Option<u16>,
-    start: Option<u16>,
-    end: Option<u16>,
+    previous_end: Option<u8>,
+    start: Option<u8>,
+    end: Option<u8>,
 }
 
 impl NoteFrames {
@@ -82,20 +86,20 @@ impl NoteFrames {
 
     /// Returns where the note ends that a new one takes over in this tick.
     #[must_use]
-    pub const fn previous_end(self) -> Option<u16> {
-        self.previous_end
+    pub fn previous_end(self) -> Option<u16> {
+        self.previous_end.map(u16::from)
     }
 
     /// Returns where the note of the voice starts, if it starts in this tick.
     #[must_use]
-    pub const fn start(self) -> Option<u16> {
-        self.start
+    pub fn start(self) -> Option<u16> {
+        self.start.map(u16::from)
     }
 
     /// Returns where the note of the voice ends, if it ends in this tick.
     #[must_use]
-    pub const fn end(self) -> Option<u16> {
-        self.end
+    pub fn end(self) -> Option<u16> {
+        self.end.map(u16::from)
     }
 }
 
@@ -109,6 +113,8 @@ struct Sounding {
     frames: NoteFrames,
     /// Whether the voice only fades out, because fewer voices may sound.
     is_leaving: bool,
+    /// Whether the plan of the block ends the voice. It sounds until a new note takes it over.
+    is_given_up: bool,
 }
 
 impl Sounding {
@@ -121,13 +127,6 @@ impl Sounding {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Voice {
-    sounding: Option<Sounding>,
-    /// The number of voices on which a note has started since the last one of this voice.
-    order: u8,
-}
-
 /// The voices of an instrument, and the rules by which a note gets one of them.
 ///
 /// Each instrument uses one of the three functions that start a note. The caller tells
@@ -138,6 +137,9 @@ struct Voice {
 /// When fewer voices may sound than before, the caller removes some with
 /// [`surplus_hit`](Self::surplus_hit) or [`surplus_note`](Self::surplus_note). Those are
 /// leaving: they fade out and no longer count towards the limit.
+///
+/// If a [plan](crate::overload::plan) ends voices so that a block is not late, the caller
+/// passes it to [`follow`](Self::follow) before the first tick of the block.
 ///
 /// # Examples
 ///
@@ -160,13 +162,31 @@ struct Voice {
 /// # Ok::<(), Box<dyn core::error::Error>>(())
 /// ```
 #[derive(Clone, Copy, Debug)]
-pub struct Voices([Voice; VOICES]);
+pub struct Voices {
+    states: [Option<Sounding>; VOICES],
+    /// The number of voices on which a note has started since the last one of each voice. The
+    /// numbers lie apart from the states, where the alignment would take 4 bytes for each.
+    orders: [u8; VOICES],
+    /// The plan of the present block.
+    plan: TrackPlan,
+    /// The number of notes of the block that [`skips_next`](Self::skips_next) has counted.
+    notes: u8,
+}
 
 impl Default for Voices {
     fn default() -> Self {
         Self::new()
     }
 }
+
+/// [`TICK_FRAMES`] in the type in which the voices keep the places of a tick.
+#[expect(clippy::cast_possible_truncation, reason = "a tick has few frames")]
+const TICK: u8 = TICK_FRAMES as u8;
+
+const _: () = assert!(
+    TICK as u16 == TICK_FRAMES,
+    "each frame of a tick fits its place"
+);
 
 /// The number of frames after its start before which no other chop replaces a chop.
 #[expect(clippy::cast_possible_truncation, reason = "a fade has few frames")]
@@ -181,19 +201,21 @@ impl Voices {
     /// Creates voices that are all free.
     #[must_use]
     pub const fn new() -> Self {
-        let mut voices = [Voice {
-            sounding: None,
-            order: 0,
-        }; VOICES];
+        let mut orders = [0; VOICES];
         let mut place = 0;
         while place < VOICES {
             #[expect(clippy::cast_possible_truncation, reason = "a track has few voices")]
             {
-                voices[place].order = place as u8;
+                orders[place] = place as u8;
             }
             place += 1;
         }
-        Self(voices)
+        Self {
+            states: [None; VOICES],
+            orders,
+            plan: TrackPlan::NOTHING,
+            notes: 0,
+        }
     }
 
     /// Finds the voice for a chop, which is always the first one.
@@ -210,7 +232,7 @@ impl Voices {
         let Some((voice, state)) = self.all().next() else {
             return Placement::Dropped;
         };
-        if let Some(sounding) = state.sounding {
+        if let Some(sounding) = state {
             let start = sounding.frames.start.unwrap_or(0);
             let age = sounding
                 .age
@@ -256,8 +278,10 @@ impl Voices {
     /// The note gets the free voice with the lowest index while fewer than `limit` voices
     /// sound, and then the quietest leaving voice while fewer than `limit` stay. If `limit`
     /// voices stay, it takes over the quietest one of them whose note has ended, or else
-    /// the one with the oldest note. A note that starts in this tick is not taken over. The
-    /// function is safe to call in the audio path.
+    /// the one with the oldest note. A note that starts in this tick is not taken over.
+    ///
+    /// A voice that the [plan](Self::follow) of the block ends comes before all of these, by
+    /// the same rule. The function is safe to call in the audio path.
     pub fn start_note(
         &mut self,
         note: NoteStart,
@@ -268,8 +292,9 @@ impl Voices {
             return Placement::Silent;
         }
         let voice = self
-            .vacant(limit, &loudness)
-            .or_else(|| self.next_note_to_end(&loudness));
+            .given_up(limit, &loudness)
+            .or_else(|| self.vacant(limit, &loudness))
+            .or_else(|| self.next_note_to_end(&loudness, Sounding::may_be_replaced));
         let Some(voice) = voice else {
             return Placement::Dropped;
         };
@@ -333,9 +358,92 @@ impl Voices {
         if !self.is_above(limit) {
             return None;
         }
-        let voice = self.next_note_to_end(loudness)?;
+        let voice = self.next_note_to_end(loudness, Sounding::may_be_replaced)?;
         self.sounding_mut(voice)?.is_leaving = true;
         Some(voice)
+    }
+
+    /// Takes the plan for the next block, in place of the one before.
+    ///
+    /// The caller uses the function before the first tick of the block, and then calls
+    /// [`next_to_end`](Self::next_to_end) until the result is `None`. For each note, it
+    /// asks [`skips_next`](Self::skips_next). A caller without plans uses none of these. The
+    /// function is safe to call in the audio path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_engine::{
+    ///     overload::{Cycles, Sharing, TrackLoad, plan},
+    ///     voices::Voices,
+    /// };
+    /// use vave_mod::VoiceIndex;
+    /// use vave_seq::{FineOffset, Frame, Key, NoteId, NoteNumber, NoteStart, Tuning};
+    ///
+    /// let mut voices = Voices::new();
+    /// for number in 0..3 {
+    ///     let (id, number) = (NoteId::new(number), NoteNumber::new(60)?);
+    ///     let pitch = Tuning::EQUAL.pitch(number, FineOffset::ZERO, Key::C);
+    ///     voices.start_note(NoteStart::new(Frame::new(0)?, id, number, pitch, 0), 4, |_| 1.0);
+    ///     voices.finish_tick();
+    /// }
+    ///
+    /// let loads = voices.loads(|_| Cycles::new(30_000));
+    /// let track = TrackLoad::new(Sharing::Voices(4), Cycles::ZERO).with_voices(loads);
+    /// let [plan] = plan(&[track], Cycles::new(80_000)).tracks();
+    /// voices.follow(plan);
+    /// assert_eq!(voices.next_to_end(4, |_| 1.0), Some(VoiceIndex::new(0)?));
+    /// assert_eq!(voices.next_to_end(4, |_| 1.0), None);
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    pub fn follow(&mut self, plan: TrackPlan) {
+        self.plan = plan;
+        self.notes = 0;
+        for (index, voice) in VoiceIndex::all().zip(&mut self.states) {
+            if let Some(sounding) = voice {
+                sounding.is_given_up = plan.ends(index);
+            }
+        }
+    }
+
+    /// Frees a voice that the plan ends and that no new note takes over, and returns it.
+    ///
+    /// The caller silences it at once, for example with a
+    /// [`RingDown`](vave_dsp::RingDown). As many ended voices of a synthesizer stay as new
+    /// notes can take over, and these are the loudest ones. `limit` is the one of the notes of
+    /// the block. The function is safe to call in the audio path.
+    pub fn next_to_end(
+        &mut self,
+        limit: u8,
+        loudness: impl Fn(VoiceIndex) -> f32,
+    ) -> Option<VoiceIndex> {
+        let given_up = |is_leaving| {
+            move |sounding: &Sounding| sounding.is_given_up && sounding.is_leaving == is_leaving
+        };
+        let takeovers = usize::from(self.plan.takeovers());
+        let staying = self.count(given_up(false));
+        let vacancies = usize::from(limit).saturating_sub(self.staying());
+        let voice = if staying > takeovers {
+            self.quietest(loudness, given_up(false))
+        } else if self.count(given_up(true)) > vacancies.min(takeovers - staying) {
+            self.quietest(loudness, given_up(true))
+        } else {
+            None
+        }?;
+        self.end_voice(voice);
+        Some(voice)
+    }
+
+    /// Counts a new note, and returns whether the plan of the block leaves it out.
+    ///
+    /// The caller asks once for each note that the [`NewNote`](crate::overload::NewNote)s of
+    /// the block describe, in their order, and [drops](Placement::Dropped) the note if the
+    /// result is `true`. The function is safe to call in the audio path.
+    #[must_use]
+    pub fn skips_next(&mut self) -> bool {
+        let place = self.notes;
+        self.notes = place.saturating_add(1);
+        self.plan.skips(place.into())
     }
 
     /// Ends a note and returns its voice, which goes on sounding.
@@ -358,8 +466,8 @@ impl Voices {
     ///
     /// The function is safe to call in the audio path.
     pub fn end_voice(&mut self, voice: VoiceIndex) {
-        if let Some(voice) = self.0.get_mut(usize::from(voice.number())) {
-            voice.sounding = None;
+        if let Some(voice) = self.states.get_mut(usize::from(voice.number())) {
+            *voice = None;
         }
     }
 
@@ -367,13 +475,9 @@ impl Voices {
     ///
     /// The function is safe to call in the audio path.
     pub fn finish_tick(&mut self) {
-        for sounding in self
-            .0
-            .iter_mut()
-            .filter_map(|voice| voice.sounding.as_mut())
-        {
+        for sounding in self.states.iter_mut().flatten() {
             let start = sounding.frames.start.unwrap_or(0);
-            sounding.age = sounding.age.saturating_add((TICK_FRAMES - start).into());
+            sounding.age = sounding.age.saturating_add((TICK - start).into());
             sounding.frames = NoteFrames::NONE;
         }
     }
@@ -391,21 +495,64 @@ impl Voices {
         self.get(voice).map(|sounding| sounding.number)
     }
 
-    /// Returns the frames from the start of the note that a voice plays to that of the present
-    /// tick, or `None` for a free voice.
-    ///
-    /// The number stops at its largest value, which is after more than a day.
-    #[must_use]
-    pub fn age(&self, voice: VoiceIndex) -> Option<u32> {
-        self.get(voice).map(|sounding| sounding.age)
-    }
-
     /// Returns whether a voice only fades out, because fewer voices may sound than before.
     ///
     /// A new note that takes the voice ends this state.
     #[must_use]
     pub fn is_leaving(&self, voice: VoiceIndex) -> bool {
         self.get(voice).is_some_and(|sounding| sounding.is_leaving)
+    }
+
+    /// Returns the number of frames from the start of the note of a voice to that of the
+    /// present tick, or `None` for a free voice. It is 0 for a note that starts in this tick.
+    ///
+    /// The count stops after 27 hours.
+    #[must_use]
+    pub fn age(&self, voice: VoiceIndex) -> Option<u32> {
+        self.get(voice).map(|sounding| sounding.age)
+    }
+
+    /// Describes the voices for the plan of the next block. `cost` returns what a voice costs
+    /// in each block.
+    ///
+    /// The caller uses the function between two blocks. It is safe to call in the audio path.
+    #[must_use]
+    pub fn loads(&self, cost: impl Fn(VoiceIndex) -> Cycles) -> [Option<VoiceLoad>; VOICES] {
+        self.loads_with(cost, |sounding| {
+            if sounding.held.is_some() {
+                VoiceState::Held
+            } else {
+                VoiceState::Released
+            }
+        })
+    }
+
+    /// Describes the voices like [`loads`](Self::loads), for drum hits, which sound on after
+    /// the end of their note.
+    ///
+    /// The caller uses the function between two blocks. It is safe to call in the audio path.
+    #[must_use]
+    pub fn hit_loads(&self, cost: impl Fn(VoiceIndex) -> Cycles) -> [Option<VoiceLoad>; VOICES] {
+        self.loads_with(cost, |_| VoiceState::Held)
+    }
+
+    fn loads_with(
+        &self,
+        cost: impl Fn(VoiceIndex) -> Cycles,
+        state_of_staying: impl Fn(&Sounding) -> VoiceState,
+    ) -> [Option<VoiceLoad>; VOICES] {
+        let mut loads = [None; VOICES];
+        for ((index, voice), load) in self.all().zip(&mut loads) {
+            *load = voice.map(|sounding| {
+                let state = if sounding.is_leaving {
+                    VoiceState::Leaving
+                } else {
+                    state_of_staying(sounding)
+                };
+                VoiceLoad::new(sounding.age, sounding.number, cost(index), state)
+            });
+        }
+        loads
     }
 
     /// Returns the voices that sound, in the order in which their notes were placed.
@@ -420,28 +567,32 @@ impl Voices {
     }
 
     fn get(&self, voice: VoiceIndex) -> Option<&Sounding> {
-        self.0.get(usize::from(voice.number()))?.sounding.as_ref()
+        self.states.get(usize::from(voice.number()))?.as_ref()
     }
 
     fn sounding_mut(&mut self, voice: VoiceIndex) -> Option<&mut Sounding> {
-        let voice = self.0.get_mut(usize::from(voice.number()))?;
-        voice.sounding.as_mut()
+        self.states.get_mut(usize::from(voice.number()))?.as_mut()
     }
 
-    fn all(&self) -> impl Iterator<Item = (VoiceIndex, &Voice)> {
-        VoiceIndex::all().zip(&self.0)
+    fn all(&self) -> impl Iterator<Item = (VoiceIndex, Option<&Sounding>)> {
+        VoiceIndex::all().zip(self.states.iter().map(Option::as_ref))
     }
 
     fn sounding(&self) -> impl Iterator<Item = (VoiceIndex, u8, &Sounding)> {
         self.all()
-            .filter_map(|(index, voice)| Some((index, voice.order, voice.sounding.as_ref()?)))
+            .zip(&self.orders)
+            .filter_map(|((index, voice), order)| Some((index, *order, voice?)))
     }
 
     /// Returns how many voices sound and are not leaving.
     fn staying(&self) -> usize {
+        self.count(|sounding| !sounding.is_leaving)
+    }
+
+    fn count(&self, belongs: impl Fn(&Sounding) -> bool) -> usize {
         let sounding = self.sounding();
         sounding
-            .filter(|(_, _, sounding)| !sounding.is_leaving)
+            .filter(|(_, _, sounding)| belongs(sounding))
             .count()
     }
 
@@ -456,7 +607,7 @@ impl Voices {
             return None;
         }
         let free = if self.sounding().count() < limit {
-            self.all().find(|(_, voice)| voice.sounding.is_none())
+            self.all().find(|(_, voice)| voice.is_none())
         } else {
             None
         };
@@ -464,13 +615,32 @@ impl Voices {
             .or_else(|| self.quietest(loudness, |sounding| sounding.is_leaving))
     }
 
-    /// Returns the quietest staying voice whose note has ended, or else the one with the
-    /// oldest note.
-    fn next_note_to_end(&self, loudness: impl Fn(VoiceIndex) -> f32) -> Option<VoiceIndex> {
-        self.quietest(loudness, |sounding| {
-            sounding.may_be_replaced() && sounding.held.is_none()
+    /// Returns a voice that the plan ends. A leaving one counts only if fewer than `limit`
+    /// voices stay.
+    fn given_up(&self, limit: u8, loudness: impl Fn(VoiceIndex) -> f32) -> Option<VoiceIndex> {
+        if self.plan.takeovers() == 0 {
+            return None;
+        }
+        self.next_note_to_end(&loudness, |sounding| {
+            sounding.is_given_up && sounding.may_be_replaced()
         })
-        .or_else(|| self.oldest(Sounding::may_be_replaced))
+        .or_else(|| {
+            let has_room = self.staying() < usize::from(limit);
+            self.quietest(loudness, |sounding| has_room && sounding.is_given_up)
+        })
+    }
+
+    /// Returns the quietest voice that `may_give_way` and whose note has ended, or else the
+    /// one with the oldest note.
+    fn next_note_to_end(
+        &self,
+        loudness: impl Fn(VoiceIndex) -> f32,
+        may_give_way: impl Fn(&Sounding) -> bool,
+    ) -> Option<VoiceIndex> {
+        self.quietest(loudness, |sounding| {
+            may_give_way(sounding) && sounding.held.is_none()
+        })
+        .or_else(|| self.oldest(may_give_way))
     }
 
     fn oldest(&self, may_give_way: impl Fn(&Sounding) -> bool) -> Option<VoiceIndex> {
@@ -492,21 +662,18 @@ impl Voices {
             .map(|(voice, ..)| voice)
     }
 
-    fn start(
-        &mut self,
-        voice: VoiceIndex,
-        note: NoteStart,
-        previous_end: Option<u16>,
-    ) -> Placement {
-        let Some(chosen) = self.0.get_mut(usize::from(voice.number())) else {
+    fn start(&mut self, voice: VoiceIndex, note: NoteStart, previous_end: Option<u8>) -> Placement {
+        let place = usize::from(voice.number());
+        let (Some(chosen), Some(order)) = (self.states.get_mut(place), self.orders.get_mut(place))
+        else {
             return Placement::Dropped;
         };
-        let previous = match chosen.sounding {
+        let previous = match chosen {
             None => Previous::Nothing,
             Some(sounding) if sounding.frames.start.is_some() => Previous::Unstarted,
             Some(_) => Previous::Sounding,
         };
-        chosen.sounding = Some(Sounding {
+        *chosen = Some(Sounding {
             number: note.number(),
             held: Some(note.id()),
             age: 0,
@@ -516,11 +683,12 @@ impl Voices {
                 end: None,
             },
             is_leaving: false,
+            is_given_up: false,
         });
-        let order = core::mem::replace(&mut chosen.order, 0);
-        for (index, other) in VoiceIndex::all().zip(&mut self.0) {
-            if index != voice && other.order < order {
-                other.order += 1;
+        let order = core::mem::replace(order, 0);
+        for (index, other) in VoiceIndex::all().zip(&mut self.orders) {
+            if index != voice && *other < order {
+                *other += 1;
             }
         }
         Placement::Started { voice, previous }
@@ -532,6 +700,31 @@ pub(crate) fn is_silent(note: NoteStart) -> bool {
 }
 
 /// Returns the place of a frame of a block in its control tick.
-fn offset(frame: Frame) -> u16 {
-    u16::from(frame.number()) % TICK_FRAMES
+fn offset(frame: Frame) -> u8 {
+    frame.number() % TICK
+}
+
+#[cfg(test)]
+mod tests {
+    use vave_mod::{TICK_FRAMES, VoiceIndex};
+    use vave_seq::{FineOffset, Frame, Key, NoteId, NoteNumber, NoteStart, Tuning};
+
+    use super::Voices;
+
+    /// The public functions reach this age only after 134 million ticks.
+    #[test]
+    fn the_age_of_a_voice_stops_at_the_largest_value() {
+        let number = NoteNumber::new(60).unwrap();
+        let pitch = Tuning::EQUAL.pitch(number, FineOffset::ZERO, Key::C);
+        let note = NoteStart::new(Frame::new(0).unwrap(), NoteId::new(0), number, pitch, 0);
+        let mut voices = Voices::new();
+        voices.start_note(note, 1, |_| 1.0);
+        voices.finish_tick();
+        let voice = VoiceIndex::new(0).unwrap();
+        voices.sounding_mut(voice).unwrap().age = u32::MAX - u32::from(TICK_FRAMES) - 5;
+        for expected in [u32::MAX - 5, u32::MAX, u32::MAX] {
+            voices.finish_tick();
+            assert_eq!(voices.age(voice), Some(expected));
+        }
+    }
 }

@@ -1,5 +1,8 @@
+use core::array;
+
 use vave_dsp::{
     SAMPLE_RATE,
+    dc_blocker::DcBlocker,
     delay::{Delay, Feedback, Time},
     limiter::Limiter,
     reverb::{Decay, Reverb},
@@ -102,6 +105,7 @@ fn a_steady_tempo_leaves_the_time_of_the_delay_at_rest() {
     stage.warm_up();
     let [first, second, third, _] = SILENT;
     stage.render([first, second, third, &audio(|_| 0.0, [1.0, 0.0])]);
+    let mut blocker = DcBlocker::new();
     let mut largest = 0.0_f32;
     for block in 0..400 {
         let sine = |frame| (0.05 * to_f32(block * BLOCK + frame)).sin() * 0.125;
@@ -110,8 +114,12 @@ fn a_steady_tempo_leaves_the_time_of_the_delay_at_rest() {
         let [left, right] = input.channels();
         let (mut left, mut right) = (left.to_vec(), right.to_vec());
         kernel.process(&mut left, &mut right, &mut line);
-        for ((output, repeat), dry) in output.iter().zip(&left).zip(input.channels()[0]) {
-            largest = largest.max((output - dry - repeat).abs());
+        for (repeat, dry) in left.iter_mut().zip(input.channels()[0]) {
+            *repeat += dry;
+        }
+        blocker.process(&mut left, &mut right);
+        for (output, expected) in output.iter().zip(&left) {
+            largest = largest.max((output - expected).abs());
         }
     }
     assert!(largest < 1e-4, "{largest}");
@@ -125,16 +133,23 @@ fn the_output_rises_at_the_start_and_then_follows_its_level() {
     for _ in 0..40 {
         output.extend(stage.render([&input; TRACKS]).left());
     }
-    for (frame, sample) in output.iter().enumerate() {
-        let expected = 0.5 * (to_f32(frame + 1) / 4096.0).min(1.0);
+    stage.set(6, Norm::HALF);
+    output.extend(stage.render([&input; TRACKS]).left());
+    let mut expected: Vec<f32> = (0..output.len())
+        .map(|frame| {
+            let fall = to_f32(frame.saturating_sub(40 * BLOCK - 1)) / to_f32(BLOCK);
+            let rise = (to_f32(frame + 1) / 4096.0).min(1.0);
+            0.5 * rise * (1.0 - fall * (1.0 - 0.031_622_8))
+        })
+        .collect();
+    let mut other = expected.clone();
+    DcBlocker::new().process(&mut expected, &mut other);
+    for (frame, (sample, expected)) in output.iter().zip(&expected).enumerate() {
         assert!(
             (sample - expected).abs() < 1e-5,
             "{frame}: {sample} {expected}"
         );
     }
-    stage.set(6, Norm::HALF);
-    let block = stage.render([&input; TRACKS]);
-    assert!((block.left()[BLOCK - 1] - 0.5 * 0.031_622_8).abs() < 1e-5);
 }
 
 #[test]
@@ -306,23 +321,29 @@ fn the_master_adds_the_tracks_and_both_effects_on_each_side() {
     stage.set(0, Norm::ZERO);
     stage.warm_up();
     let mut peaks = [0.0_f32; 2];
+    let mut blocker = DcBlocker::new();
     for block in 0..200 {
         let output = stage
             .render([&different_sides(block, 0.04); TRACKS])
             .clone();
         let (sum, delay, reverb, _) = stage.mixer.split();
         let inputs = [sum.dry(), delay.output(), reverb.output()];
-        let sides = [
-            (output.left(), inputs.map(StereoBlock::left)),
-            (output.right(), inputs.map(StereoBlock::right)),
-        ];
-        for ((output, [dry, delay, reverb]), peak) in sides.into_iter().zip(&mut peaks) {
-            for (frame, sample) in output.iter().enumerate() {
-                let expected = dry[frame] + delay[frame] + reverb[frame];
-                *peak = peak.max(reverb[frame].abs());
+        let add = |side: fn(&StereoBlock) -> &[f32; BLOCK]| {
+            let [dry, delay, reverb] = inputs.map(side);
+            array::from_fn(|frame| dry[frame] + delay[frame] + reverb[frame])
+        };
+        let mut expected: [[f32; BLOCK]; 2] = [add(StereoBlock::left), add(StereoBlock::right)];
+        let [left, right] = &mut expected;
+        blocker.process(left, right);
+        let echoes = [reverb.output().left(), reverb.output().right()];
+        for (peak, echoes) in peaks.iter_mut().zip(echoes) {
+            *peak = echoes.iter().fold(*peak, |peak, echo| peak.max(echo.abs()));
+        }
+        for (output, expected) in [output.left(), output.right()].into_iter().zip(&expected) {
+            for (sample, expected) in output.iter().zip(expected) {
                 assert!(
                     (sample - expected).abs() < 1e-6,
-                    "{block} {frame}: {sample} {expected}"
+                    "{block}: {sample} {expected}"
                 );
             }
         }
@@ -332,12 +353,38 @@ fn the_master_adds_the_tracks_and_both_effects_on_each_side() {
 
 #[test]
 fn the_level_of_the_mix_acts_ahead_of_the_limiter() {
-    let input = audio(|_| 1.0, [0.0, 0.0]);
+    let input = audio(|frame| if frame % 2 == 0 { 1.0 } else { -1.0 }, [0.0, 0.0]);
     let mut stage = Stage::new();
     stage.set(6, Norm::HALF);
     stage.warm_up();
     let output = stage.render([&input; TRACKS]);
     for sample in output.left() {
-        assert!((sample - 4.0 * 0.031_622_8).abs() < 1e-5, "{sample}");
+        assert!((sample.abs() - 4.0 * 0.031_622_8).abs() < 1e-4, "{sample}");
+    }
+}
+
+#[test]
+fn an_offset_takes_no_headroom_from_the_mix() {
+    let tone = |block: usize, offset: f32| {
+        let sine = |frame| (0.01 * to_f32(block * BLOCK + frame)).sin() * 0.7 + offset;
+        audio(sine, [0.0, 0.0])
+    };
+    let play = |offset: f32| {
+        let mut stage = Stage::new();
+        stage.warm_up();
+        let [first, second, third, _] = SILENT;
+        let mut last = Vec::new();
+        for block in 0..400 {
+            let output = stage.render([first, second, third, &tone(block, offset)]);
+            if block >= 300 {
+                last.extend_from_slice(output.left());
+            }
+        }
+        last
+    };
+    let (clean, shifted) = (play(0.0), play(0.5));
+    assert!(clean.iter().any(|sample| *sample > 0.69));
+    for (clean, shifted) in clean.iter().zip(&shifted) {
+        assert!((clean - shifted).abs() < 0.001, "{clean} {shifted}");
     }
 }

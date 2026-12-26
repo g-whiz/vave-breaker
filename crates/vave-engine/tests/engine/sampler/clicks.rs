@@ -1,7 +1,10 @@
 use core::{f64::consts::TAU, ops::Range};
 
 use vave_dsp::{SAMPLE_RATE, decoder::STEP_SIZES};
-use vave_engine::{Recording, SampleFormat};
+use vave_engine::{
+    Recording, SampleFormat,
+    overload::{Cycles, Sharing, TrackLoad, plan},
+};
 
 use super::stage::{PLAIN, Press, Stage, chop, down, parts, recording, up};
 
@@ -21,6 +24,9 @@ pub(crate) const PHASES: usize = 16;
 /// decibels relative to all energy.
 pub(crate) const REPLACED: f64 = -54.5;
 const RELEASED: f64 = -44.5;
+
+/// The same for a chop that a plan ends in the ring-down, measured with sines.
+const STOPPED: f64 = -49.5;
 
 /// The same for a release that begins with the fade at the end of a chop.
 const RELEASED_AT_THE_END: f64 = -43.5;
@@ -139,6 +145,23 @@ fn window(data: &[u8], presses: &[Press]) -> Vec<f64> {
     part.iter().map(|sample| f64::from(*sample)).collect()
 }
 
+/// Returns the sound in the window if a plan ends the chop at the event.
+fn window_with_plan(data: &[u8]) -> Vec<f64> {
+    let samples = u32::try_from(data.len() / 192 * 505).unwrap();
+    let rate = SAMPLE_RATE * f32::from(SPEED);
+    let recording = Recording::new(SampleFormat::ThreeBit, data, rate, samples, 1).unwrap();
+    let mut stage = Stage::new(&[recording], &parts(samples, 2), &PLAIN);
+    stage.press(&[down(0, 0)]);
+    stage.run(EVENT);
+    let loads = stage.sampler.voice_loads(Cycles::new(30_000));
+    let track = TrackLoad::new(Sharing::Single, Cycles::ZERO).with_voices(loads);
+    let [plan] = plan(&[track], Cycles::ZERO).tracks();
+    stage.sampler.follow_plan(plan, &mut stage.modulation);
+    stage.run(u32::try_from(LENGTH).unwrap());
+    let part = &stage.audio[0][LENGTH - WINDOW..LENGTH];
+    part.iter().map(|sample| f64::from(*sample)).collect()
+}
+
 /// Returns the loudest click of `event` for sines of 40 and 55 Hz at all phases.
 fn worst_click(event: impl Fn(&[u8], &[f64]) -> Vec<f64>) -> f64 {
     let mut worst = f64::NEG_INFINITY;
@@ -159,6 +182,17 @@ fn the_noise_of_the_format_lies_far_below_a_click() {
         let (of_band, all) = energies(&held);
         assert!(decibels(of_band, all) < REPLACED - 10.0);
     }
+}
+
+#[test]
+fn a_chop_that_a_plan_ends_clicks_far_less_than_a_cut() {
+    let worst = worst_click(|data, _| window_with_plan(data));
+    let cut = worst_click(|_, held| {
+        let (before, _) = held.split_at(WINDOW / 2);
+        before.iter().copied().chain([0.0; WINDOW / 2]).collect()
+    });
+    assert!(worst < STOPPED, "{worst} dB");
+    assert!(worst < cut - 18.0, "{worst} dB beside {cut} dB");
 }
 
 #[test]

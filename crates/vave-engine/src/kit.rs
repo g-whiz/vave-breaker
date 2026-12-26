@@ -14,7 +14,7 @@ use crate::{
     note::note_values,
     overload::costs::VoiceKind,
     tables::kit::HITS,
-    voices::{Placement, Previous, Voices},
+    voices::{LastTicks, Placement, Previous, Voices},
 };
 use hit::{Entrance, Hit, Note, Squares};
 use settings::Parameters;
@@ -24,11 +24,6 @@ pub use crate::tables::models::model_descriptor;
 const TICK: usize = TICK_FRAMES as usize;
 
 const SILENCE: TickBuffer = [0.0; TICK];
-
-const _: () = assert!(
-    TICK == RingDown::PART_FRAMES,
-    "the last two ticks of a hit are what the ring-down reads"
-);
 
 /// What the plan of a block needs to know of a sounding hit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,7 +103,7 @@ impl SoundingHit {
 pub struct Kit {
     voices: Voices,
     slots: [Slot; SOUNDING_HITS],
-    /// The place of the older one of the last two ticks in the samples of each slot.
+    /// The place of the older one of the last two ticks in the [`LastTicks`] of each slot.
     older: usize,
     ring_down: RingDown,
     /// The oscillators that all metal hits share.
@@ -123,7 +118,7 @@ pub struct Kit {
 #[derive(Clone, Debug)]
 struct Slot {
     state: State,
-    samples: [TickBuffer; 2],
+    last_ticks: LastTicks,
 }
 
 #[expect(
@@ -142,7 +137,7 @@ enum State {
 impl Slot {
     const EMPTY: Self = Self {
         state: State::Free,
-        samples: [[0.0; TICK]; 2],
+        last_ticks: LastTicks::SILENT,
     };
 
     const fn hit(&self) -> Option<&Hit> {
@@ -156,12 +151,7 @@ impl Slot {
     /// `ring_down`.
     fn stop(&mut self, older: usize, ring_down: &mut RingDown) {
         if let State::Sounding(hit) = &self.state {
-            let [first, second] = &self.samples;
-            let [before, last] = if older == 0 {
-                [first, second]
-            } else {
-                [second, first]
-            };
+            let [before, last] = self.last_ticks.in_order(older);
             let before = if hit.has_sounded() { before } else { &SILENCE };
             ring_down.stop([before, last], hit.gain());
         }
@@ -261,8 +251,7 @@ impl Kit {
             let State::Sounding(hit) = &mut slot.state else {
                 continue;
             };
-            let [first, second] = &mut slot.samples;
-            let samples = if self.older == 0 { first } else { second };
+            let [_, samples] = slot.last_ticks.parts_mut(self.older);
             let start = self.voices.frames(voice).start();
             let mut has_failed = false;
             if start.is_some() {

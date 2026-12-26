@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-23 |
+| Date | 2026-12-25 |
 | Applies to | The portable crate `vave-mod`: parameters, modulators, connections, and automation curves |
 
 ## Abstract
@@ -257,7 +257,7 @@ A segment knows the tempo only as its increment. After a change of tempo, `vave-
 
 A `Linear` segment may instead start again from the present value, but a `Smooth` one would change its shape.
 
-At a change of clip, the new lanes start at their own position. A parameter without a lane in the new clip returns to its base value, as all do when playback stops, and the ramp of one tick is the only transition. An edit of the base value under a lane is stored and heard when the lane ends.
+At a change of clip, the new lanes start at their own position. A parameter without a lane in the new clip returns to its base value, as all do when playback stops. The ramp of one tick is the only transition, except for the level and the pan of the channel, which take 128 frames (Section 8.2 of `docs/design/engine.md`). An edit of the base value under a lane is stored and heard when the lane ends.
 
 ## 8. Interfaces
 

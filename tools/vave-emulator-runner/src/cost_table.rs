@@ -151,14 +151,17 @@ impl Display for CostFigure {
 
 /// Compares the costs with which the engine plans a block with those that kernels take.
 ///
-/// The figures for a drum hit with a tone alone or with noise, and for the ring-down of a
-/// synthesizer or a sampler, have no kernel, so nothing compares them.
+/// The figures for a drum hit with a tone alone or with noise have no kernel, so nothing
+/// compares them. A sampler uses the figures for the ring-down of a synthesizer. The chop of
+/// its kernel has no low part, so its end costs less, and the comparison leaves it out.
 ///
 /// # Errors
 ///
 /// Returns a [`CostTableError`] if a kernel or a stage is missing.
 pub fn compare_cost_table(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> {
     let mut figures = instruments(kernels)?;
+    figures.push(tail(kernels)?);
+    figures.extend(ring_downs(kernels)?);
     figures.extend(kits(kernels)?);
     figures.extend(single_hits(kernels)?);
     figures.extend(effects(kernels)?);
@@ -207,6 +210,17 @@ impl KernelCycles {
             .map(|(_, cycles)| *cycles)
             .max()
             .ok_or(CostTableError::Stage(self.name, stage))
+    }
+
+    /// Returns what a stage takes in one block, in which it can come more than once.
+    fn of_block(&self, stage: Stage, place: usize) -> Result<u64, CostTableError> {
+        let stages = self.blocks.get(place).into_iter().flatten();
+        let costs = stages.filter(|(known, _)| *known == stage);
+        let costs: Vec<u64> = costs.map(|(_, cycles)| *cycles).collect();
+        if costs.is_empty() {
+            return Err(CostTableError::Stage(self.name, stage));
+        }
+        Ok(costs.iter().sum())
     }
 
     fn total(&self, place: usize) -> u64 {
@@ -267,24 +281,30 @@ fn instruments(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableErr
             figure(format!("{name}, modulation"), modulation, of_running),
         ]);
     }
-    for (name, kind, modulation) in [
+    for (name, name_of_replaced, kind, modulation) in [
         (
             "sampler",
+            "sampler-tail",
             VoiceKind::ReplacingChop,
             costs::SAMPLER_MODULATION,
         ),
         (
+            "sampler-plain",
             "sampler-plain",
             VoiceKind::PlainChop,
             costs::PLAIN_SAMPLER_MODULATION,
         ),
     ] {
         let kernel = find(kernels, name)?;
-        let start = kernel.largest(Stage::Sampler, is_replacing)?;
+        let start = find(kernels, name_of_replaced)?.largest(Stage::Sampler, is_replacing)?;
         let later = kernel.largest(Stage::Sampler, is_after_tail)?;
         let of_modulation = kernel.largest(Stage::Modulation, is_replacing)?;
         figures.extend([
-            figure(format!("{name}, replaced"), kind.cost().start(), start),
+            figure(
+                format!("{name_of_replaced}, replaced"),
+                kind.cost().start(),
+                start,
+            ),
             figure(format!("{name}, later"), kind.cost().running(), later),
             figure(format!("{name}, modulation"), modulation, of_modulation),
         ]);
@@ -293,6 +313,33 @@ fn instruments(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableErr
     let chop = VoiceKind::Chop.cost();
     figures.push(figure("sampler, start", chop.start(), first));
     Ok(figures)
+}
+
+/// Compares what the tail of a replaced chop adds to the chop after it. In the second block of
+/// that chop, the tail sounds in all ticks, and in the third one in none.
+fn tail(kernels: &[KernelCycles]) -> Result<CostFigure, CostTableError> {
+    let kernel = find(kernels, "sampler-tail")?;
+    let block = |after| kernel.of_block(Stage::Sampler, BLOCKS_PER_NOTE + after);
+    let estimate = block(1)?.saturating_sub(block(2)?);
+    Ok(figure("sampler-tail", costs::TAIL, estimate))
+}
+
+/// Compares what the end of voices costs by the differences between blocks, because the other
+/// voices sound on. The kernel ends one voice, and then two others while that one rings down.
+fn ring_downs(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> {
+    let kernel = find(kernels, "synthesizer-endings")?;
+    let block = |place| kernel.of_block(Stage::Synthesizer, place);
+    let later = block(5)?.saturating_sub(block(15)?);
+    let first = block(2)?.saturating_sub(block(3)?) + later;
+    let two = block(4)?.saturating_sub(block(5)?);
+    let table_of_two = costs::RING_DOWN_FIRST
+        .minus(costs::RING_DOWN_LATER)
+        .plus(costs::RING_DOWN_FURTHER);
+    Ok(vec![
+        figure("ring-down, end of a voice", costs::RING_DOWN_FIRST, first),
+        small_figure("ring-down, two further ends", table_of_two, two),
+        small_figure("ring-down, later block", costs::RING_DOWN_LATER, later),
+    ])
 }
 
 fn kits(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> {

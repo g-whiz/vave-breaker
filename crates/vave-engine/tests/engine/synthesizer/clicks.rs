@@ -1,8 +1,19 @@
 use vave_dsp::Crossfade;
-use vave_mod::{Norm, TICK_FRAMES};
+use vave_engine::{
+    overload::{Cycles, Sharing, TrackLoad, TrackPlan, plan},
+    voices::Previous,
+};
+use vave_mod::{
+    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place, Scope,
+    SlotIndex, Source, TICK_FRAMES,
+};
 use vave_seq::Balance;
 
-use crate::clicks::{LIMIT, WINDOW, click, to_f64};
+use crate::{
+    clicks::{LIMIT, WINDOW, click, to_f64},
+    model::started,
+    random::Random,
+};
 
 use super::stage::{Press, Stage, cutoff, down, number, plain, share, up};
 
@@ -127,6 +138,172 @@ fn a_voice_that_is_too_many_clicks_no_more_than_a_release() {
         let click = click(&play(false), &play(true));
         assert!(click < LIMIT, "{click} dB for {number} from {start}");
     });
+}
+
+/// The most energy that the ring-down of a dark tone may put between 500 Hz and 2 kHz, in
+/// decibels relative to all energy. It is measured and lies above the limit for a release.
+const RING_DOWN: f64 = -37.5;
+
+/// Settings for a saw through a low-pass at 120 Hz.
+fn dark() -> Vec<(u8, Norm)> {
+    let mut settings = plain();
+    settings.push((number::CUTOFF, cutoff(120.0)));
+    settings
+}
+
+/// Returns the plan for a block without new notes that has room for this number of voices.
+fn plan_for(stage: &Stage, staying: u32) -> TrackPlan {
+    let voices = stage.synthesizer.voice_loads(Cycles::new(30_000));
+    let track = TrackLoad::new(Sharing::Voices(4), Cycles::ZERO).with_voices(voices);
+    let [plan] = plan(&[track], Cycles::new(30_000 * staying + 25_000)).tracks();
+    plan
+}
+
+fn follow_plan(stage: &mut Stage, staying: u32) {
+    let plan = plan_for(stage, staying);
+    stage.synthesizer.follow_plan(plan, &mut stage.modulation);
+}
+
+/// Returns the window around `event`, at which a plan leaves this number of voices.
+fn window_with_plan(presses: &[Press], event: u32, staying: u32) -> Vec<f64> {
+    let mut stage = Stage::new(&dark());
+    stage.press(presses);
+    window_of(stage, event, staying)
+}
+
+fn window_of(mut stage: Stage, event: u32, staying: u32) -> Vec<f64> {
+    stage.run(event);
+    follow_plan(&mut stage, staying);
+    stage.run(event + 1024);
+    let end = usize::try_from(event).unwrap() + WINDOW / 2;
+    let part = &stage.audio[0][end - WINDOW..end];
+    part.iter().map(|sample| f64::from(*sample)).collect()
+}
+
+#[test]
+fn a_voice_that_a_plan_ends_clicks_far_less_than_a_cut() {
+    let (mut worst, mut worst_cut) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for_each_phase(|number, start| {
+        let notes = [down(start, 0, number, 128)];
+        let held = window_with_plan(&notes, 4096, 4);
+        worst = worst.max(click(&held, &window_with_plan(&notes, 4096, 0)));
+        let (before, _) = held.split_at(WINDOW / 2);
+        let cut: Vec<f64> = before.iter().copied().chain([0.0; WINDOW / 2]).collect();
+        worst_cut = worst_cut.max(click(&held, &cut));
+    });
+    assert!(worst < RING_DOWN, "{worst} dB");
+    assert!(worst < worst_cut - 18.0, "{worst} beside {worst_cut} dB");
+}
+
+#[test]
+fn voices_that_end_together_ring_down_like_each_one_alone() {
+    let mut random = Random::new(3);
+    for staying in [0, 1, 2, 3].repeat(5) {
+        let mut notes: Vec<Press> = (0..4)
+            .map(|key| {
+                let (start, number) = (random.below(2048), 28 + 9 * key + random.byte_below(9));
+                down(start, key, number, 32 + random.byte_below(97))
+            })
+            .collect();
+        notes.sort_by_key(|note| note.frame);
+        let together = window_with_plan(&notes, 4096, staying);
+        let mut sum = vec![0.0; WINDOW];
+        for (place, note) in (0..).zip(&notes) {
+            let has_ended = place < 4 - staying;
+            let alone = window_with_plan(&[*note], 4096, u32::from(!has_ended));
+            for (sum, sample) in sum.iter_mut().zip(alone) {
+                *sum += sample;
+            }
+        }
+        for (sample, sum) in together.iter().zip(sum) {
+            assert!((sample - sum).abs() < 1e-5, "{sample} and not {sum}");
+        }
+    }
+}
+
+/// The samples of the voice before the takeover belong to another gain than those after it.
+#[test]
+fn a_voice_that_ends_shortly_after_a_takeover_clicks_no_more() {
+    let mut worst = f64::NEG_INFINITY;
+    for_each_phase(|number, start| {
+        for frames in [10, 20, 40, 60] {
+            let mut notes = vec![down(start, 0, number, 128)];
+            notes.extend((1..4).map(|key| down(start, key, number + 21 + 3 * key, 1)));
+            let taken = 4096 - frames;
+            notes.extend([up(taken - 1, 0), down(taken, 4, number, 16)]);
+            let mut stage = Stage::new(&dark());
+            stage.press(&notes);
+            stage.run(4096);
+            assert_eq!(
+                stage.placements.last(),
+                Some(&started(0, Previous::Sounding))
+            );
+            let held = window_with_plan(&notes, 4096, 4);
+            worst = worst.max(click(&held, &window_with_plan(&notes, 4096, 0)));
+        }
+    });
+    assert!(worst < RING_DOWN, "{worst} dB");
+}
+
+/// Plays a note from frame `start` on, which a plan ends at 8192 if `is_short`. If `has_first`,
+/// a plan has ended another note on the same voice before. Returns the sound from `start` on.
+fn second_note(
+    settings: &[(u8, Norm)],
+    changes: &[PatchChange],
+    start: u32,
+    is_short: bool,
+    has_first: bool,
+) -> Vec<f32> {
+    let mut stage = Stage::new(settings);
+    for change in changes {
+        stage.apply(*change);
+    }
+    if has_first {
+        stage.press(&[down(0, 0, 28, 128)]);
+    }
+    stage.run(4096);
+    follow_plan(&mut stage, 0);
+    stage.press(&[down(start, 1, 33, 128)]);
+    stage.run(8192);
+    let last = stage.placements.last();
+    assert_eq!(last, Some(&started(0, Previous::Nothing)));
+    if is_short {
+        follow_plan(&mut stage, 0);
+    }
+    stage.run(12_288);
+    stage.audio[0][usize::try_from(start).unwrap()..].to_vec()
+}
+
+/// A pulse rises evenly at its start, so the ring-down does not take it for a bright sound,
+/// for which the samples before would hardly matter.
+#[test]
+fn a_voice_that_has_just_started_rings_down_without_the_note_before_it() {
+    let mut settings = plain();
+    settings.push((number::FIRST_SHAPE, Norm::for_choice(1, 2)));
+    for start in (8160..8192).step_by(4) {
+        let play = |has_first| second_note(&settings, &[], start, true, has_first);
+        assert_eq!(play(true), play(false), "a start at {start}");
+    }
+}
+
+/// An envelope starts from the level that it has on a voice that still sounds.
+#[test]
+fn a_voice_that_a_plan_ends_is_free_for_its_modulators_too() {
+    let slot = SlotIndex::new(0).unwrap();
+    let envelope = Modulator::new(ModulatorKind::Envelope, Scope::Voice);
+    let stage = Stage::new(&plain());
+    let patch = stage.modulation.patch();
+    let cutoff = patch.parameter(Place::Instrument, number::CUTOFF).unwrap();
+    let connection = Connection::new(Source::Slot(slot), cutoff, Amount::new(16_384).unwrap());
+    let changes = [
+        PatchChange::Slot(slot, Some(envelope)),
+        PatchChange::Connection(ConnectionIndex::new(0).unwrap(), Some(connection)),
+    ];
+    let mut settings = plain();
+    settings.push((number::CUTOFF, share(0.3)));
+    let play = |count, has_first| second_note(&settings, &changes[..count], 8184, false, has_first);
+    assert_ne!(play(2, false), play(1, false), "the envelope has no effect");
+    assert_eq!(play(2, true), play(2, false));
 }
 
 /// The harmonics of the saw differ in each output of the filter, so the energy between

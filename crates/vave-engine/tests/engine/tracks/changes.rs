@@ -77,7 +77,7 @@ fn a_loaded_level_is_reached_from_the_one_before() {
     let (rising, steady) = (play(Norm::ZERO), play(Norm::ONE));
     assert!(steady[1..].iter().any(|sample| sample.abs() > 0.01));
     for (frame, (rising, steady)) in (1_u8..).zip(rising.iter().zip(&steady)) {
-        let gain = (f32::from(frame) / 32.0).min(1.0);
+        let gain = f32::from(frame) / 128.0;
         assert!((rising - gain * steady).abs() < 1e-6, "frame {frame}");
     }
 }
@@ -93,9 +93,11 @@ fn a_change_is_heard_in_its_block() {
     render(&mut stage, &mut track, 20);
     stage.set(0, Place::Channel, LEVEL, Norm::ZERO);
     let sound = render(&mut stage, &mut track, 1);
-    let later = sound.iter().flat_map(|channel| &channel[32..]);
-    assert!(sound[0][0] != 0.0, "the level moves over a tick");
-    assert!(later.into_iter().all(|sample| *sample == 0.0));
+    let has_sound = |samples: &[f32]| samples.iter().any(|sample| *sample != 0.0);
+    assert!(sound[0][0] != 0.0, "the level moves over the block");
+    assert!(has_sound(&sound[0][96..127]), "it moves in the last tick");
+    assert!(sound.iter().all(|channel| channel[127] == 0.0));
+    assert!(is_silent(&render(&mut stage, &mut track, 1)));
 }
 
 #[test]

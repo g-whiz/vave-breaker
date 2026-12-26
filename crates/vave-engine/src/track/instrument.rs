@@ -7,10 +7,6 @@ use crate::{
 };
 
 /// The instrument of a track with its state.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "an instrument lives in its track, because nothing here allocates"
-)]
 #[derive(Clone, Debug)]
 pub(super) enum Instrument {
     /// No instrument. Notes are silent.
@@ -45,12 +41,16 @@ impl Instrument {
     #[inline(never)]
     pub(super) fn replace(&mut self, kind: Option<ModuleKind>, patch: &Patch) {
         const NEW_KIT: Instrument = Instrument::Kit(Kit::new());
+        const NEW_SYNTHESIZER: Instrument = Instrument::Synthesizer(Synthesizer::EMPTY);
         if kind == Some(KIT.kind()) {
             *self = NEW_KIT;
         } else if kind == Some(SAMPLER.kind()) {
             *self = Self::Sampler(Sampler::new(patch));
         } else if kind == Some(SYNTHESIZER.kind()) {
-            *self = Self::Synthesizer(Synthesizer::new(patch));
+            *self = NEW_SYNTHESIZER;
+            if let Self::Synthesizer(synthesizer) = self {
+                synthesizer.follow(patch);
+            }
         } else {
             *self = Self::Empty;
         }

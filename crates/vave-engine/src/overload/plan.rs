@@ -10,6 +10,8 @@ use super::{
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TrackPlan {
     ended: u8,
+    /// The number of ended voices that new notes can take over.
+    takeovers: u8,
     skipped: u16,
 }
 
@@ -22,10 +24,15 @@ impl TrackPlan {
     /// The plan of a track that keeps everything.
     pub const NOTHING: Self = Self {
         ended: 0,
+        takeovers: 0,
         skipped: 0,
     };
 
-    /// Returns whether a voice ends before the first tick of the block.
+    /// Returns whether the plan ends a voice.
+    ///
+    /// The voice ends before the first tick of the block, unless a new note of a synthesizer
+    /// takes it over. [`Voices::next_to_end`](crate::voices::Voices::next_to_end) tells these
+    /// cases apart.
     #[must_use]
     pub fn ends(self, voice: VoiceIndex) -> bool {
         self.ended >> voice.number() & 1 == 1
@@ -36,6 +43,12 @@ impl TrackPlan {
     #[must_use]
     pub fn skips(self, place: usize) -> bool {
         place < NOTE_STARTS && self.skipped >> place & 1 == 1
+    }
+
+    /// Returns how many of the ended voices sound on until a new note takes them over. The
+    /// others end before the first tick of the block.
+    pub(crate) const fn takeovers(self) -> u8 {
+        self.takeovers
     }
 }
 
@@ -155,7 +168,10 @@ pub fn plan<const TRACKS: usize>(
     let mut drafts = tracks.each_ref().map(Draft::new);
     let spent = decide(&mut drafts, budget.minus(own));
     CorePlan {
-        tracks: drafts.map(|draft| draft.plan),
+        tracks: drafts.map(|draft| TrackPlan {
+            takeovers: draft.tally.takeovers(),
+            ..draft.plan
+        }),
         cost: spent.plus(own),
     }
 }
@@ -186,10 +202,10 @@ fn most(track: &TrackLoad<'_>) -> Estimate {
         }
     }
     let voices = staying.plus(leaving);
-    let (mut count, mut starts, mut sum, mut dearest) = (0, Cycles::ZERO, voices, Cycles::ZERO);
+    let count = count_of(track.new_notes());
+    let (mut starts, mut sum, mut dearest) = (Cycles::ZERO, voices, Cycles::ZERO);
     for note in track.new_notes() {
         let cost = note.cost.running();
-        count += 1;
         numbers |= bit_of(note.number);
         starts = starts.plus(note.cost.of_start());
         dearest = dearest.max(cost);
@@ -227,6 +243,14 @@ fn most(track: &TrackLoad<'_>) -> Estimate {
         cost: track.fixed.plus(starts).plus(sounding_together),
         is_exact,
     }
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a block has at most 16 new notes"
+)]
+const fn count_of(notes: &[NewNote]) -> u8 {
+    notes.len() as u8
 }
 
 /// Returns a bit for the number of a hit. Different hits can have the same one.
@@ -370,7 +394,7 @@ impl Room {
 }
 
 /// Decides about every voice and every note, and returns what is spent.
-fn decide(drafts: &mut [Draft<'_>], budget: Cycles) -> Cycles {
+fn decide<const TRACKS: usize>(drafts: &mut [Draft<'_>; TRACKS], budget: Cycles) -> Cycles {
     let mut spent = Cycles::ZERO;
     for draft in drafts.iter_mut() {
         if let Some((place, note)) = draft.take_note() {
@@ -399,8 +423,8 @@ fn decide(drafts: &mut [Draft<'_>], budget: Cycles) -> Cycles {
 
 /// Keeps the voices that `next` finds in each track, as long as they fit, the most recently
 /// triggered one first.
-fn keep_voices<'a>(
-    drafts: &mut [Draft<'a>],
+fn keep_voices<'a, const TRACKS: usize>(
+    drafts: &mut [Draft<'a>; TRACKS],
     room: &mut Room,
     next: impl for<'b> Fn(&'b mut Draft<'a>) -> Option<&'b mut Option<Placed<'a>>>,
 ) {

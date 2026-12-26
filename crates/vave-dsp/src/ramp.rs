@@ -97,7 +97,15 @@ impl Ramp {
         blend(rest, other_rest, || target);
     }
 
+    /// Returns the value that the ramp reaches or has reached.
+    #[inline]
+    #[must_use]
+    pub const fn target(&self) -> f32 {
+        self.target
+    }
+
     /// Returns whether the value has yet to reach its target.
+    #[inline]
     #[must_use]
     pub const fn is_ramping(&self) -> bool {
         self.remaining > 0

@@ -128,6 +128,14 @@ impl Tally {
         self.cost
     }
 
+    /// Returns how many of the voices that go are taken over by a new note.
+    pub(super) fn takeovers(&self) -> u8 {
+        match self.sharing {
+            Sharing::Voices(_) => self.counts.ended.min(self.counts.notes),
+            Sharing::Hits | Sharing::Single => 0,
+        }
+    }
+
     /// Returns what happens if a voice stays that goes so far.
     pub(super) fn with_voice(&self, voice: &VoiceLoad) -> Change {
         let is_leaving = voice.state == VoiceState::Leaving;

@@ -8,6 +8,7 @@ use crate::{
     cycles::Cycles,
     hash::RandomStream,
     modulator::{Inputs, NoteStart, Restart, Settings, SlotValues, State},
+    place::macro_number,
     source::{SourceIndex, Sources},
     targets::{Entry, Moved, SlotTargets, Targets},
     voice::{Column, Voices},
@@ -64,6 +65,8 @@ pub struct TrackModulation {
     voices: Voices,
     latest: Option<VoiceIndex>,
     latest_note: NoteStart,
+    /// Whether the last tick was the first one of a note.
+    has_new_note: bool,
     position: Cycles,
     clip_start: Cycles,
 }
@@ -118,6 +121,7 @@ impl TrackModulation {
             voices: Voices::IDLE,
             latest: None,
             latest_note: NoteStart::NONE,
+            has_new_note: false,
             position: Cycles::ZERO,
             clip_start: Cycles::ZERO,
         }
@@ -365,6 +369,7 @@ impl TrackModulation {
     /// [`set_position`](Self::set_position) comes first.
     pub fn tick(&mut self, position: SongPosition) {
         self.position = position.0;
+        self.has_new_note = self.moved.notes;
         if !self.is_sorted {
             self.sort_targets();
         }
@@ -420,6 +425,69 @@ impl TrackModulation {
     #[must_use]
     pub fn modulation(&self, parameter: ParameterIndex) -> f32 {
         self.targets.modulation(parameter, &self.sources)
+    }
+
+    /// Returns whether a lane, a modulator, or a new note has given a parameter its value for
+    /// the whole track in the last [`tick`](Self::tick).
+    ///
+    /// These sources count:
+    ///
+    /// - A lane while it has a segment, also one that has come after the tick.
+    /// - A modulator whose connection has an amount other than 0, also if it only scales the
+    ///   connection. A new connection counts from the next tick on.
+    /// - A macro that a lane with a segment moves, through such a connection.
+    /// - The level, the key, or the random value of a note through such a connection, in the
+    ///   first tick of a note.
+    ///
+    /// A macro that only the user turns does not count. Without one of these sources, a new
+    /// value comes from the user or from the end of a lane, so a caller can give it more time.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_mod::{
+    ///     Curve, Descriptor, Interpolation, Lane, LaneIndex, ModuleDescriptor, ModuleKind, Norm,
+    ///     PatchChange, Place, Segment, SongPosition, TrackModulation, Unit,
+    /// };
+    ///
+    /// static MODULE: ModuleDescriptor = ModuleDescriptor::declare(ModuleKind::new(1), &[
+    ///     Descriptor::new(0, "Mix", Unit::Percent, Curve::Linear { min: 0.0, max: 1.0 }, Norm::ZERO),
+    /// ]);
+    /// let mut track = TrackModulation::new();
+    /// track.apply(&PatchChange::Module(Place::Instrument, Some(&MODULE)))?;
+    /// let mix = track.patch().parameter(Place::Instrument, 0).ok_or("no parameter")?;
+    /// let lane = LaneIndex::new(0)?;
+    /// track.apply(&PatchChange::Lane(lane, Some(Lane::new(mix))))?;
+    /// track.tick(SongPosition::START);
+    /// assert!(!track.is_moved(mix));
+    ///
+    /// let segment = Segment::new(Norm::ZERO, Norm::ONE, Interpolation::Linear, 0, 1 << 30);
+    /// track.set_segment(lane, Some(segment));
+    /// assert!(track.is_moved(mix));
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn is_moved(&self, parameter: ParameterIndex) -> bool {
+        let mut sources = SourceIndex::SLOT_BITS;
+        if self.has_new_note {
+            sources |= SourceIndex::NOTE_BITS;
+        }
+        if self.targets.reads(parameter, sources) {
+            return true;
+        }
+        let mut macros = 0;
+        for (lane, segment) in self.patch.lanes().iter().zip(&self.segments) {
+            let (Some(lane), Some(_)) = (lane, segment) else {
+                continue;
+            };
+            if lane.parameter() == parameter {
+                return true;
+            }
+            if let Some(number) = macro_number(lane.parameter()) {
+                macros |= SourceIndex::of(Source::Macro(number)).bit();
+            }
+        }
+        macros != 0 && self.targets.reads(parameter, macros)
     }
 
     /// Returns the value of a parameter for a voice after its curve.

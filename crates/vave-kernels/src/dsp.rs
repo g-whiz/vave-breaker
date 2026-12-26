@@ -1,4 +1,5 @@
 mod compressor;
+mod dc_blocker;
 mod decoder;
 mod delay;
 mod distortion;
@@ -32,6 +33,7 @@ pub(crate) const GROUPS: &[&[Kernel]] = &[
     noise::KERNELS,
     ring_down::KERNELS,
     envelope::KERNELS,
+    dc_blocker::KERNELS,
     limiter::KERNELS,
     engine::KERNELS,
     three_bit::KERNELS,

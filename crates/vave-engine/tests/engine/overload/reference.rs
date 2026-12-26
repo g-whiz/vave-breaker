@@ -15,35 +15,35 @@ use crate::random::Random;
 const TRACKS: usize = 2;
 
 #[derive(Clone, Copy, Debug)]
-struct Voice {
-    age: u32,
-    cost: u32,
-    hit: u8,
-    state: VoiceState,
+pub(crate) struct Voice {
+    pub(crate) age: u32,
+    pub(crate) cost: u32,
+    pub(crate) hit: u8,
+    pub(crate) state: VoiceState,
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Note {
-    frame: u8,
+pub(crate) struct Note {
+    pub(crate) frame: u8,
     /// What the start adds to the running cost.
-    start: u32,
-    cost: u32,
-    hit: u8,
+    pub(crate) start: u32,
+    pub(crate) cost: u32,
+    pub(crate) hit: u8,
 }
 
 /// A track in plain numbers.
 #[derive(Clone, Debug)]
-struct Track {
-    sharing: Sharing,
-    fixed: u32,
-    has_ring_down: bool,
-    has_chokes: bool,
-    voices: [Option<Voice>; VOICES],
-    notes: Vec<Note>,
+pub(crate) struct Track {
+    pub(crate) sharing: Sharing,
+    pub(crate) fixed: u32,
+    pub(crate) has_ring_down: bool,
+    pub(crate) has_chokes: bool,
+    pub(crate) voices: [Option<Voice>; VOICES],
+    pub(crate) notes: Vec<Note>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Item {
+pub(crate) enum Item {
     Voice(usize),
     Note(usize),
 }
@@ -89,7 +89,7 @@ impl Track {
         }
     }
 
-    fn items(&self) -> Vec<Item> {
+    pub(crate) fn items(&self) -> Vec<Item> {
         let voices = (0..VOICES).filter(|place| self.voices[*place].is_some());
         let voices = voices.map(Item::Voice);
         voices
@@ -125,7 +125,7 @@ impl Track {
     ///
     /// The members of a group sound one after another, so only the dearest one counts. Leaving
     /// voices of [`Sharing::Single`] sound beside a new note.
-    fn cost(&self, kept: &[Item]) -> u32 {
+    pub(crate) fn cost(&self, kept: &[Item]) -> u32 {
         let counted = |voice: Voice| voice.cost.max(self.least());
         let voices = || self.voices.iter().flatten();
         let is_staying = |voice: &&Voice| voice.state != VoiceState::Leaving;

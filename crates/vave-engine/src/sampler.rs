@@ -2,7 +2,8 @@
 
 mod voice;
 
-use vave_mod::{Patch, Place, TrackModulation, VoiceIndex};
+use vave_dsp::RingDown;
+use vave_mod::{Patch, Place, TrackModulation, VOICES, VoiceIndex};
 use vave_seq::{NoteEnd, NoteStart};
 
 use crate::{
@@ -10,7 +11,8 @@ use crate::{
     chops::{Chop, Chops},
     context::{ParameterTable, TickContext, table_size},
     note::note_values,
-    voices::{Placement, Previous, Tail, Voices, is_silent},
+    overload::{Cycles, TrackPlan, VoiceLoad},
+    voices::{LastTicks, Placement, Previous, Tail, Voices, is_silent},
 };
 use voice::{Values, Voice};
 
@@ -68,6 +70,10 @@ pub struct Sampler {
     voice: Option<Voice>,
     next: Option<Next>,
     tail: Tail,
+    last_ticks: LastTicks,
+    /// The place of the older one of the last two ticks in `last_ticks`.
+    older: usize,
+    ring_down: RingDown,
 }
 
 /// A note that starts in the present tick, and what it plays.
@@ -96,6 +102,9 @@ impl Sampler {
             voice: None,
             next: None,
             tail: Tail::new(),
+            last_ticks: LastTicks::SILENT,
+            older: 0,
+            ring_down: RingDown::new(),
         }
     }
 
@@ -117,6 +126,7 @@ impl Sampler {
     ///   the chop starts.
     /// - The sounding chop started less than [`FadeOut::FRAMES`](vave_dsp::FadeOut::FRAMES)
     ///   frames before.
+    /// - The [plan](Self::follow_plan) of the block leaves the note out.
     ///
     /// The next [`TickContext`] has to hold the same recordings.
     pub fn note_on(
@@ -125,18 +135,20 @@ impl Sampler {
         recordings: &[Recording<'_>],
         modulation: &mut TrackModulation,
     ) -> Placement {
-        let number = start.number().number();
-        if usize::from(number) >= Chops::COUNT && !is_silent(start) {
+        if self.is_silent(start) {
+            return Placement::Silent;
+        }
+        if self.voices.skips_next() {
             return Placement::Dropped;
         }
-        let Some(chop) = self.chops.get(number) else {
-            return Placement::Silent;
+        let Some(chop) = self.chops.get(start.number().number()) else {
+            return Placement::Dropped;
         };
         let recording = recordings.get(usize::from(chop.recording()));
         let can_play = recording.is_some_and(|recording| {
             recording.format() == SampleFormat::ThreeBit && chop.start() < recording.samples()
         });
-        if !can_play && !is_silent(start) {
+        if !can_play {
             return Placement::Dropped;
         }
         let placement = self.voices.start_chop(start);
@@ -148,6 +160,15 @@ impl Sampler {
             self.next = Some(Next { note: start, chop });
         }
         placement
+    }
+
+    /// Returns whether a note is [silent](Placement::Silent), so that a plan does not count
+    /// it. It has the level 0, or its chop is not set.
+    #[must_use]
+    pub fn is_silent(&self, start: NoteStart) -> bool {
+        let number = start.number().number();
+        let is_unset = usize::from(number) < Chops::COUNT && self.chops.get(number).is_none();
+        is_unset || is_silent(start)
     }
 
     /// Releases a note. The end of a note that no longer sounds does nothing.
@@ -178,6 +199,7 @@ impl Sampler {
             replaced.fade_out(&mut self.tail);
         }
         self.tail.add(recordings, left, right);
+        self.ring_down.add(left, right);
 
         let Some(index) = VoiceIndex::all().next() else {
             return;
@@ -188,6 +210,8 @@ impl Sampler {
         let values = Values::read(&self.table, context.modulation(), index);
         if let Some(next) = next {
             self.voice = Some(Voice::new(next.note, next.chop, &values));
+            let [last, _] = self.last_ticks.parts_mut(self.older);
+            last.fill(0.0);
         }
         let Some(voice) = &mut self.voice else {
             return;
@@ -200,8 +224,10 @@ impl Sampler {
             let recording = recording.up_to(chop.end());
             let frames_left = voice.set_speed(speed, &recording);
             let frames = self.voices.frames(index);
-            voice.add(&recording, frames_left, frames, left, right)
+            let [_, samples] = self.last_ticks.parts_mut(self.older);
+            voice.add(&recording, frames_left, frames, samples, [left, right])
         });
+        self.older = 1 - self.older;
         if !is_sounding {
             self.voice = None;
             if next.is_some() {
@@ -221,5 +247,43 @@ impl Sampler {
             }
         }
         self.voices.finish_tick();
+    }
+
+    /// Carries out the plan for the next block.
+    ///
+    /// The caller uses the function before the first tick of the block and before its
+    /// notes. A chop that the plan ends stops at once in a [`RingDown`]. The notes that the
+    /// plan leaves out never start. They are counted in the order of the calls of
+    /// [`note_on`](Self::note_on), without those that are [silent](Self::is_silent).
+    pub fn follow_plan(&mut self, plan: TrackPlan, modulation: &mut TrackModulation) {
+        self.voices.follow(plan);
+        while let Some(index) = self.voices.next_to_end(1, |_| 0.0) {
+            if let Some(voice) = self.voice.take() {
+                let last = self.last_ticks.in_order(self.older);
+                self.ring_down.stop(last, &voice.gain());
+            }
+            modulation.end_voice(index);
+        }
+    }
+
+    /// Describes the voices for the plan of the next block, if a chop costs `cost` in a
+    /// block. The caller uses the function between two blocks.
+    #[must_use]
+    pub fn voice_loads(&self, cost: Cycles) -> [Option<VoiceLoad>; VOICES] {
+        self.voices.loads(|_| cost)
+    }
+
+    /// Returns whether a replaced chop still fades out in its [`Tail`].
+    ///
+    /// It then costs up to [`TAIL`](crate::overload::costs::TAIL) in the next block.
+    #[must_use]
+    pub const fn has_tail(&self) -> bool {
+        self.tail.is_sounding()
+    }
+
+    /// Returns whether a chop that a plan has ended still rings down.
+    #[must_use]
+    pub const fn is_ringing_down(&self) -> bool {
+        !self.ring_down.is_silent()
     }
 }
