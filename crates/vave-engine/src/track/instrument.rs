@@ -7,6 +7,10 @@ use crate::{
 };
 
 /// The instrument of a track with its state.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "an instrument lives in its track, because nothing here allocates"
+)]
 #[derive(Clone, Debug)]
 pub(super) enum Instrument {
     /// No instrument. Notes are silent.

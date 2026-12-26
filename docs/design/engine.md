@@ -1709,10 +1709,10 @@ These sizes were measured with `size_of` on a target with addresses of 32 bits:
 
 | Type | Bytes |
 | --- | --- |
-| `Engine` | 46,892 |
-| `Track` | 10,248, of the 15,360 that the limits allow without the reserved rows |
+| `Engine` | 46,812 |
+| `Track` | 10,228, of the 15,360 that the limits allow without the reserved rows |
 | `TrackModulation` | 5,732 |
-| `Kit`, `Synthesizer`, `Sampler` | 2,816, 2,476, and 860 |
+| `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,476, and 860 |
 | `InsertSlot` | 164 |
 | `TrackAudio` | 1,056 |
 | `TrackReport`, `Channel` | 64 and 80 |
@@ -1722,7 +1722,7 @@ A track has one instrument at present, so the second instrument of the table is 
 
 The largest parts of the kit are the last two ticks of its 4 voices, with 1,024 bytes, and the state of 4 hits, with 372 each. The largest model, `Metal`, takes 328 bytes. A hit shares its memory between a model and the parts of a hybrid hit, because it never has both, and the noise shares the memory of the decoder. The kit needs no `ParameterTable`, because its parameters follow each other in the patch.
 
-The kit takes all that an instrument may take. The next part that a kit needs has to save bytes elsewhere or take them from the reserve. On a host with addresses of 64 bits, the crate allows 2,912.
+The kit takes all but 20 bytes of what an instrument may take. The next part that a kit needs has to save bytes elsewhere or take them from the reserve. On a host with addresses of 64 bits, the crate allows 2,912.
 
 The last two ticks of the voices and the ring-down take 1,072 bytes of the synthesizer and 304 of the sampler (calculated).
 
